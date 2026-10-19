@@ -17,6 +17,7 @@ display_name هم برمی‌گردونه) رو برای همون مسیر خا�
 شد؛ routes.py از قبل همین مسیر رو (همراه با /site/auth و /site/webapp-auth)
 به همون handle_webapp_auth کامل وصل می‌کنه.
 """
+import sqlite3
 import json
 import logging
 
@@ -25,7 +26,21 @@ from aiohttp import web
 from signal_bot.config import settings
 from signal_bot.site import routes as site_routes
 from signal_bot.db import prize_repo, caller_donations_repo
-from signal_bot.services.ipn_signature import verify_signature
+from signal_bot.services.ipn_signature import matched_variant
+from signal_bot.logger import logger as ipn_logger
+
+_IPN_MAX_BODY = 64 * 1024
+
+
+async def _read_limited(request, limit):
+    """بدنه را تا limit بایت می‌خواند؛ بیشتر ⇒ None (قبل از هر پردازش)."""
+    buf = b""
+    while len(buf) <= limit:
+        chunk = await request.content.read(limit + 1 - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return None if len(buf) > limit else buf
 from signal_bot.services.notify import safe_send_message
 
 STATUS_MAP = {"finished": "paid", "confirmed": "paid", "sending": "paid",
@@ -79,19 +94,28 @@ def create_web_app(bot) -> web.Application:
     می‌شه (دیگه به هیچ کلید Supabase نیاز نداره)؛ IPN فقط اگه سکرتش ست باشه."""
 
     async def handle_ipn(request: web.Request) -> web.Response:
-        raw_body = await request.read()
+        if request.content_length and request.content_length > _IPN_MAX_BODY:
+            return web.Response(status=413, text="body too large")
+        raw_body = await _read_limited(request, _IPN_MAX_BODY)
+        if raw_body is None:
+            return web.Response(status=413, text="body too large")
         signature = request.headers.get("x-nowpayments-sig", "")
 
         try:
             payload = json.loads(raw_body)
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             logging.warning(f"IPN: بدنه‌ی نامعتبر JSON دریافت شد: {e}")
             return web.Response(status=400, text="invalid json")
 
-        if not verify_signature(payload, signature, settings.NOWPAYMENTS_IPN_SECRET):
+        try:
+            variant = matched_variant(payload, signature, settings.NOWPAYMENTS_IPN_SECRET, raw_body)
+        except (UnicodeError, RecursionError, ValueError, TypeError):
+            variant = None  # بدنه‌ی خصمانه (surrogate، تودرتوی عمیق) ⇒ امضا نامعتبر، نه ۵۰۰
+        if not variant:
             logging.warning("IPN: امضای نامعتبر — درخواست رد شد (شاید جعلی یا سکرت اشتباه)")
             return web.Response(status=401, text="invalid signature")
 
+        ipn_logger.info(f"IPN sig ok: variant={variant}")
         order_id   = str(payload.get("order_id", ""))
         payment_id = str(payload.get("payment_id", "")) or None
         raw_status = payload.get("payment_status", "")
@@ -105,6 +129,9 @@ def create_web_app(bot) -> web.Application:
             else:
                 logging.warning(f"IPN: order_id با پیشوند ناشناخته: {order_id!r}")
                 return web.Response(status=200, text="ignored: unknown order_id prefix")
+        except (sqlite3.OperationalError, TimeoutError) as e:
+            logging.error(f"IPN: خطای موقت order_id={order_id}: {e} — 500 تا NOWPayments دوباره بفرستد")
+            return web.Response(status=500, text="transient error, please retry")
         except Exception as e:
             # هر خطای غیرمنتظره‌ای (DB، تلگرام و...) رو لاگ می‌کنیم ولی همچنان 200
             # برمی‌گردونیم تا NOWPayments دوباره و دوباره retry نکنه برای چیزی که

@@ -95,7 +95,7 @@ const Modals = {
       document.getElementById('modalBody').innerHTML = `
         <p style="font-size:12.5px; line-height:1.9; color:var(--text); margin-bottom:18px;">${escapeHtml(message)}</p>
         <div style="display:flex; gap:8px;">
-          <button class="btn btn-secondary" style="flex:1;" onclick="Modals._resolveConfirm(false)">انصراف</button>
+          ${opts.hideCancel ? '' : '<button class="btn btn-secondary" style="flex:1;" onclick="Modals._resolveConfirm(false)">انصراف</button>'}
           <button class="btn btn-primary" style="flex:1; ${opts.danger !== false ? 'background:var(--red); border-color:var(--red);' : ''}"
                   onclick="Modals._resolveConfirm(true)">${opts.confirmText || 'بله، تأیید می‌کنم'}</button>
         </div>
@@ -113,17 +113,61 @@ const Modals = {
   },
 
   // ================= مدال ثبت سیگنال با آپلود تصویر =================
+  // فیلدهای کم‌اهمیت (عکس، لینک، توضیحات) را بعد از رندر فرم زیر «جزئیات بیشتر» می‌برد.
+  // با DOM کار می‌کند نه با بریدن HTML: هر فیلد با closest('.field') پیدا و جابه‌جا می‌شود،
+  // پس ساختار div ها سالم می‌ماند و id ها (که submitNewSignal می‌خواند) دست‌نخورده‌اند.
+  // انتخاب فایل با دکمه‌ی فارسی: کنترل بومی (انگلیسی) مخفی می‌شود ولی رویداد onchange آن
+  // دست‌نخورده می‌ماند، پس handleImageUpload همچنان اجرا می‌شود.
+  _enhanceFileInputs() {
+    document.querySelectorAll('#modalBody input[type=file]').forEach((inp) => {
+      if (inp.dataset.enhanced) return;
+      inp.dataset.enhanced = '1';
+      inp.classList.add('file-native-hidden');
+      const wrap = document.createElement('div');
+      wrap.className = 'file-pick';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-secondary file-pick-btn';
+      btn.textContent = '📎 انتخاب تصویر';
+      const name = document.createElement('span');
+      name.className = 'file-pick-name';
+      name.textContent = 'هیچ فایلی انتخاب نشده';
+      btn.addEventListener('click', () => inp.click());
+      inp.addEventListener('change', () => {
+        const f = inp.files && inp.files[0];
+        name.textContent = f ? f.name : 'هیچ فایلی انتخاب نشده';
+      });
+      inp.parentNode.insertBefore(wrap, inp);
+      wrap.appendChild(btn);
+      wrap.appendChild(name);
+      wrap.appendChild(inp);
+    });
+  },
+
+  _groupSignalMoreFields() {
+    const body = document.getElementById('modalBody');
+    if (!body || body.querySelector('details.form-more')) return;
+    const fieldOf = (id) => { const el = document.getElementById(id); return el ? el.closest('.field') : null; };
+    const more = ['signalPhotoFileInput', 'newBuyLink', 'newNote'].map(fieldOf).filter(Boolean);
+    if (!more.length) return;
+    const det = document.createElement('details');
+    det.className = 'form-more';
+    det.innerHTML = '<summary>جزئیات بیشتر (اختیاری): عکس، لینک، توضیحات</summary>';
+    more[0].parentNode.insertBefore(det, more[0]);
+    more.forEach(f => det.appendChild(f));
+  },
+
   openAddSignalModal() {
     this.haptic('selection');
 
     document.getElementById('modalTitle').textContent = 'ثبت سیگنال تحلیلی';
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
-        <label>نماد دارایی (Coin / Ticker):</label>
-        <input id="newCoin" placeholder="مثلاً $PEPE یا SOL" autocomplete="off">
+        <label>نماد دارایی</label>
+        <input dir="ltr" id="newCoin" placeholder="PEPE" autocomplete="off">
       </div>
       <div class="field">
-        <label>شبکه / دسته‌بندی:</label>
+        <label>شبکه / دسته‌بندی</label>
         <select id="newChannel">
           <option value="dex">دکس (Solana / EVM)</option>
           <option value="alt">آلت‌کوین</option>
@@ -132,25 +176,28 @@ const Modals = {
         </select>
       </div>
       <div class="field">
-        <label>تصویر چارت (واترمارک و بهینه‌سازی):</label>
+        <label>تصویر چارت</label>
         <input type="file" id="signalPhotoFileInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'signalBeforeImg', 'uploadStatusText')">
         <input type="hidden" id="signalBeforeImg">
         <div id="uploadStatusText" style="font-size:11px; color:var(--text-muted); margin-top:5px;">فرمت‌های مجاز: JPG, PNG (حداکثر ۸MB)</div>
       </div>
       <div class="field">
-        <label>آدرس کانترکت (Contract Address):</label>
-        <input id="newCA" class="mono" placeholder="0x... یا آدرس سالید">
+        <label>آدرس قرارداد (اختیاری)</label>
+        <input dir="ltr" id="newCA" class="mono" placeholder="0x... / Solana address">
       </div>
       <div class="field">
-        <label>لینک مرجع / صرافی (GMGN / Raydium):</label>
-        <input id="newBuyLink" class="mono" placeholder="https://...">
+        <label>لینک خرید / صرافی</label>
+        <input dir="ltr" id="newBuyLink" class="mono" placeholder="https://...">
       </div>
       <div class="field">
-        <label>توضیحات و تارگت‌ها:</label>
+        <label>توضیحات و تارگت‌ها</label>
         <textarea id="newNote" rows="3" placeholder="سطوح ورود، حد ضرر و تارگت‌های تحلیلی..."></textarea>
       </div>
+      <div id="sigFormMsg" role="alert" style="display:none; font-size:12px; line-height:1.7; padding:8px 10px; border-radius:var(--radius-sm); background:var(--red-subtle); color:var(--red); margin-bottom:10px;"></div>
       <button class="btn btn-primary" id="btnSubmitSignal" onclick="Modals.submitNewSignal()">ثبت نهایی سیگنال</button>
     `;
+    this._groupSignalMoreFields();
+    this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
   },
 
@@ -200,10 +247,49 @@ const Modals = {
     }
   },
 
-  async submitNewSignal() {
+  // ══════════════════════════════════════════════════════════════════════
+  //  محافظ دوبار-ارسال و پیام خطای داخل فرم
+  //  ⚠️ قبلاً هیچ‌کدام از توابع ارسال محافظ نداشت: دوبار ضربه روی «ثبت سیگنال» یا
+  //  «انتشار مقاله» دو ردیف می‌ساخت (روی موبایل زیاد پیش می‌آید). حالا تا وقتی درخواست
+  //  قبلی تمام نشده، ضربه‌ی بعدی نادیده گرفته می‌شود و دکمه‌ی درحال‌ارسال غیرفعال است.
+  //  خطای فرم داخل خود فرم نشان داده می‌شود تا داده‌ی کاربر از بین نرود.
+  // ══════════════════════════════════════════════════════════════════════
+  _busy: {},
+  _once(key, onclickFragment, fn) {
+    if (this._busy[key]) return Promise.resolve();
+    this._busy[key] = true;
+    const btn = onclickFragment ? document.querySelector(`[onclick*="${onclickFragment}"]`) : null;
+    const prev = btn ? { html: btn.innerHTML, disabled: btn.disabled } : null;
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = '⏳ در حال ارسال…';
+    }
+    return Promise.resolve().then(fn).finally(() => {
+      this._busy[key] = false;
+      if (btn && btn.isConnected) {
+        btn.disabled = prev.disabled;
+        btn.removeAttribute('aria-busy');
+        btn.innerHTML = prev.html;
+      }
+    });
+  },
+  _formMsg(id, text) {
+    const el = document.getElementById(id);
+    if (!el) { if (text) this.notice(text); return; }
+    el.textContent = String(text || '');
+    el.style.display = text ? 'block' : 'none';
+  },
+
+  submitNewSignal() {
+    return this._once('signal', 'Modals.submitNewSignal()', () => this._submitNewSignal_impl());
+  },
+
+  async _submitNewSignal_impl() {
     const coin = document.getElementById('newCoin').value.trim();
+    this._formMsg('sigFormMsg', '');
     if (!coin) {
-      if (window.TGBridge) TGBridge.showAlert('نماد کوین الزامی است');
+      this._formMsg('sigFormMsg', 'نماد کوین الزامی است');
       return;
     }
 
@@ -218,7 +304,15 @@ const Modals = {
       outcome_status: 'open'
     };
 
-    const res = await API.createSignal(payload);
+    let res;
+    try {
+      res = await API.createSignal(payload);
+    } catch (e) {
+      // قطع شبکه: فرم باز می‌ماند و اطلاعات کاربر حفظ می‌شود
+      this.haptic('error');
+      this._formMsg('sigFormMsg', 'اتصال به سرور برقرار نشد. اطلاعات شما حفظ شده؛ دوباره تلاش کنید.');
+      return;
+    }
     if (res.ok) {
       this.haptic('success');
       this.closeModal();
@@ -232,13 +326,86 @@ const Modals = {
     } else {
       const data = await res.json().catch(() => ({}));
       this.haptic('error');
-      if (window.TGBridge) {
-        TGBridge.showAlert(data.error || 'خطا در ثبت سیگنال');
-      }
+      this._formMsg('sigFormMsg', data.error || 'خطا در ثبت سیگنال');
     }
   },
 
   // ================= مدال افزودن مقاله و انتشار =================
+  // ══════════════════════════════════════════════════════════════════════
+  //  ارسال مقاله به کاربران بات (فاز C — تیک ادمین)
+  //  فقط مدیر ارشد؛ پیش‌فرض خاموش؛ همیشه با تأییدیه‌ی تعداد دقیق. اگر شمارش
+  //  دریافت‌کنندگان ممکن نشد، *چیزی منتشر/ارسال نمی‌شود* (fail-safe).
+  // ══════════════════════════════════════════════════════════════════════
+  isSuperAdmin() {
+    return Boolean(window.App?.state?.session?.is_super_admin === true);
+  },
+
+  // پیام تک‌دکمه‌ای — جایگزین TGBridge.showAlert (که روی بعضی کلاینت‌ها قابل‌اتکا نیست)
+  notice(message) {
+    return this.confirmAction(message, { title: 'اطلاع', confirmText: 'باشه', danger: false, hideCancel: true });
+  },
+
+  // برمی‌گرداند: 'yes' (ارسال شود) | 'publish-only' (فقط انتشار، ارسال خاموش است) | 'no'
+  async _confirmAnnounce({ allowPublishOnly = true } = {}) {
+    const { headers } = this.getAuthContext();
+    let pv;
+    try {
+      const r = await fetch('/site/content/announce-preview', { headers });
+      if (!r.ok) throw new Error('http ' + r.status);
+      pv = await r.json();
+    } catch (e) {
+      if (window.MHLog) MHLog.warn('MODALS', 'announcePreviewFail', { err: e.message || String(e) });
+      await this.notice('شمارش دریافت‌کنندگان ممکن نشد؛ هیچ اقدامی انجام نشد. دوباره تلاش کنید.');
+      return 'no';
+    }
+    if (!pv.enabled) {
+      if (!allowPublishOnly) {
+        await this.notice('ارسال اعلان‌ها خاموش است (دستور /notifyctl on در ربات).');
+        return 'no';
+      }
+      const ok = await this.confirmAction('ارسال اعلان‌ها خاموش است. مقاله بدون ارسال به کاربران منتشر شود؟',
+        { title: 'ارسال خاموش است', confirmText: 'انتشار بدون ارسال', danger: false });
+      return ok ? 'publish-only' : 'no';
+    }
+    const msg = pv.dry_run
+      ? `حالت آزمایشی روشن است: فقط برای ${pv.will_send_to} مدیر ارسال می‌شود. ادامه؟`
+      : `این مقاله برای ${pv.audience} کاربر ارسال می‌شود (حدود ${pv.eta_minutes} دقیقه، در ساعت سکوت ۲۳ تا ۸ به تأخیر می‌افتد). ادامه می‌دهید؟`;
+    const ok = await this.confirmAction(msg, { title: 'ارسال به کاربران بات', confirmText: 'بله، ارسال کن', danger: false });
+    return ok ? 'yes' : 'no';
+  },
+
+  _announceMessage(a) {
+    if (!a) return null;
+    if (a.status === 'queued') return a.dry_run ? 'آزمایشی: برای مدیران در صف ارسال قرار گرفت ✅'
+                                                 : `ارسال شروع شد ✅ — ${a.queued} پیام در صف قرار گرفت.`;
+    if (a.status === 'already') return 'این مقاله قبلاً برای کاربران ارسال شده است.';
+    if (a.status === 'disabled') return 'ارسال اعلان‌ها خاموش است؛ مقاله ارسال نشد.';
+    return 'ارسال با خطا مواجه شد. از صفحه‌ی مقاله دوباره تلاش کنید.';
+  },
+
+  announceArticleAction(articleId) {
+    return this._once(`ann-${articleId}`, `Modals.announceArticleAction(${articleId})`, () => this._announceArticleAction_impl(articleId));
+  },
+
+  async _announceArticleAction_impl(articleId) {
+    const decision = await this._confirmAnnounce({ allowPublishOnly: false });
+    if (decision !== 'yes') return;
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch(`/site/content/articles/${articleId}/announce`, { method: 'POST', headers });
+      const d = await resp.json().catch(() => ({}));
+      if (window.MHLog) MHLog.info('MODALS', 'announceHttp', { id: articleId, status: resp.status, st: d.status });
+      this.haptic(resp.ok ? 'success' : 'error');
+      if (window.Views) Views.closeBottomSheet();
+      App.state.articles = [];
+      if (window.Views) await Views.renderAcademy();
+      await this.notice(resp.ok ? this._announceMessage(d) : (d.error || 'ارسال ناموفق بود'));
+    } catch (e) {
+      this.haptic('error');
+      await this.notice('خطا در برقراری ارتباط با سرور');
+    }
+  },
+
   openAddArticleModal() {
     this.haptic('selection');
 
@@ -258,19 +425,40 @@ const Modals = {
         <label>متن کامل مقاله:</label>
         <textarea id="articleBody" rows="7" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
       </div>
+      ${this.isSuperAdmin() ? `
+      <label style="display:flex; gap:8px; align-items:flex-start; margin:4px 0 12px; font-size:12px; cursor:pointer;">
+        <input type="checkbox" id="articleAnnounce" style="margin-top:2px; width:22px; height:22px; flex-shrink:0; accent-color:var(--accent);">
+        <span>📣 ارسال به همه‌ی کاربران بات در پیام خصوصی<br>
+          <small style="color:var(--text-muted);">پیش‌فرض خاموش — برای هر مقاله جدا. قبل از ارسال، تعداد دقیق و تأییدیه نشان داده می‌شود.</small></span>
+      </label>` : ''}
+      <div id="artFormMsg" role="alert" style="display:none; font-size:12px; line-height:1.7; padding:8px 10px; border-radius:var(--radius-sm); background:var(--red-subtle); color:var(--red); margin-bottom:10px;"></div>
       <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitNewArticle()">انتشار مقاله</button>
     `;
+    this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
   },
 
-  async submitNewArticle() {
+  submitNewArticle() {
+    return this._once('article', 'Modals.submitNewArticle()', () => this._submitNewArticle_impl());
+  },
+
+  async _submitNewArticle_impl() {
     const title = document.getElementById('articleTitle').value.trim();
     const body = document.getElementById('articleBody').value.trim();
     const image = document.getElementById('articleHeaderImg').value || null;
 
     if (!title || !body) {
-      if (window.TGBridge) TGBridge.showAlert('عنوان و متن مقاله الزامی است');
+      this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
       return;
+    }
+
+    // تیک ارسال همگانی: فقط مدیر ارشد؛ و فقط بعد از تأییدیه‌ی صریح با تعداد دقیق.
+    let announce = false;
+    const tick = document.getElementById('articleAnnounce');
+    if (tick && tick.checked && this.isSuperAdmin()) {
+      const decision = await this._confirmAnnounce();
+      if (decision === 'no') return;            // کاربر منصرف شد/شمارش ممکن نشد ⇒ هیچ‌چیز منتشر نمی‌شود
+      announce = decision === 'yes';
     }
 
     const { token, initData, telegramId, headers } = this.getAuthContext();
@@ -282,6 +470,7 @@ const Modals = {
       init_data: initData,
       telegram_id: telegramId
     };
+    if (announce) payload.announce = true;
 
     try {
       const resp = await fetch('/site/content/articles', {
@@ -293,21 +482,27 @@ const Modals = {
       if (!resp.ok) {
         const d = await resp.json().catch(() => ({}));
         this.haptic('error');
-        if (window.TGBridge) TGBridge.showAlert(d.error || 'خطا در دسترسی و انتشار مقاله (۴۰۳)');
+        this._formMsg('artFormMsg', d.error || ('خطا در انتشار مقاله (کد ' + resp.status + ')'));
         return;
       }
 
+      const result = await resp.json().catch(() => ({}));
       this.haptic('success');
       this.closeModal();
       App.state.articles = [];
       await Views.renderAcademy();
+      if (announce && result.announce) await this.notice('مقاله منتشر شد. ' + this._announceMessage(result.announce));
     } catch (e) {
       this.haptic('error');
-      if (window.TGBridge) TGBridge.showAlert('خطا در برقراری ارتباط با سرور');
+      this._formMsg('artFormMsg', 'اتصال به سرور برقرار نشد. مطالب شما حفظ شده؛ دوباره تلاش کنید.');
     }
   },
 
-  async deleteArticleAction(articleId) {
+  deleteArticleAction(articleId) {
+    return this._once(`delart-${articleId}`, `Modals.deleteArticleAction(${articleId})`, () => this._deleteArticleAction_impl(articleId));
+  },
+
+  async _deleteArticleAction_impl(articleId) {
     const conf = await this.confirmAction('آیا از حذف این مقاله مطمئن هستید؟');
     if (!conf) return;
 
@@ -361,11 +556,22 @@ const Modals = {
     document.getElementById('modalOverlay').classList.add('show');
   },
 
-  async submitUpdateResult(signalId) {
+  submitUpdateResult(signalId) {
+    return this._once(`result-${signalId}`, 'Modals.submitUpdateResult(', () => this._submitUpdateResult_impl(signalId));
+  },
+
+  async _submitUpdateResult_impl(signalId) {
     const result = document.getElementById('updResult').value.trim();
     const status = document.getElementById('updStatus').value;
 
-    const res = await API.updateSignalResult(signalId, result, status);
+    let res;
+    try {
+      res = await API.updateSignalResult(signalId, result, status);
+    } catch (e) {
+      this.haptic('error');
+      this.notice('اتصال به سرور برقرار نشد. دوباره تلاش کنید.');
+      return;
+    }
     if (res.ok) {
       this.haptic('success');
       this.closeModal();
@@ -377,7 +583,11 @@ const Modals = {
     }
   },
 
-  async deleteSignalAction(id) {
+  deleteSignalAction(id) {
+    return this._once(`delsig-${id}`, `Modals.deleteSignalAction(${id})`, () => this._deleteSignalAction_impl(id));
+  },
+
+  async _deleteSignalAction_impl(id) {
     if (window.MHLog) MHLog.info('MODALS', 'deleteConfirmShown', { sid: id });
     const conf = await this.confirmAction('آیا از حذف این سیگنال مطمئن هستید؟ این عمل قابل بازگشت نیست.');
     if (window.MHLog) MHLog.info('MODALS', 'deleteConfirmResult', { sid: id, confirmed: conf });
@@ -546,7 +756,11 @@ const Modals = {
     }).join('');
   },
 
-  async submitAddStaff() {
+  submitAddStaff() {
+    return this._once('staff', 'Modals.submitAddStaff(', () => this._submitAddStaff_impl());
+  },
+
+  async _submitAddStaff_impl() {
     const uid = document.getElementById('staffUserId').value.trim();
     const role = document.getElementById('staffRole').value;
     if (!uid || !/^\d+$/.test(uid)) {
@@ -597,6 +811,10 @@ const Modals = {
   closeModal() {
     const modal = document.getElementById('modalOverlay');
     if (modal) modal.classList.remove('show');
+    // فوکوس به عنصری برمی‌گردد که مودال را باز کرد (کاربر صفحه‌کلید سر جای قبلی‌اش می‌ماند)
+    const back = window.__modalTrigger;
+    window.__modalTrigger = null;
+    if (back && back.isConnected && typeof back.focus === 'function') { try { back.focus({ preventScroll: true }); } catch (e) {} }
     // اگه یه confirmAction معلقه و کاربر با دکمه‌ی ✕ (نه دو دکمه‌ی داخل
     // مودال) بست، Promise باید false برگرده، وگرنه برای همیشه معلق می‌مونه.
     if (this._confirmResolve) {

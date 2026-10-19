@@ -18,6 +18,7 @@ settings.setup_logging()
 from signal_bot.db import connection as bot_db, signals_repo, users_repo, staff_repo
 from signal_bot.site import db as site_db, signals as site_signals, auth as site_auth, traders
 from signal_bot.services import site_sync, image_upload
+image_upload._UPLOAD_DIR = tempfile.mkdtemp(prefix="memeland_test_uploads_")  # T2: پوشه‌ی موقت، نه static/uploads
 from signal_bot.services.watermark import apply_watermark
 
 bot_db.init_db(); site_db.init_db()
@@ -35,8 +36,16 @@ class FakeFile:
         return bytearray(self._payload)
 
 
+def _real_jpeg() -> bytes:
+    """T3: JPEG واقعی به‌جای بایت‌های تقلبی؛ فیلتر جدید عکس، بایت‌های تقلبی را درست رد می‌کند."""
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (30, 120, 200)).save(buf, "JPEG", quality=85)
+    return buf.getvalue()
+
+
 class FakeBot:
-    def __init__(self, payload=b"\xff\xd8\xff\xe0fake-jpeg-bytes"):
+    def __init__(self, payload=_real_jpeg()):
         self._payload = payload
     async def get_file(self, file_id):
         return FakeFile(self._payload)
@@ -113,7 +122,7 @@ async def main():
           str([r.get("created_at") for r in recents]))
 
     print("\n=== ۷) سخت‌سازی check_entry_alerts در برابر entry_price نامعتبر ===")
-    from signal_bot.jobs.scheduled import check_entry_alerts
+    from signal_bot.jobs.scheduled import update_signal_prices
     from signal_bot.config import settings as cfg
     cfg.CHANNEL_ID = "-100123456"  # برای عبور از گارد اولیه‌ی تابع
 
@@ -134,12 +143,12 @@ async def main():
         bot = None
 
     try:
-        await check_entry_alerts(FakeContext())
+        await update_signal_prices(FakeContext())
         crashed = False
     except Exception as e:
         crashed = True
         crash_err = e
-    check("جاب با entry_price نامعتبر کرش نکرد (رکورد بد رد و لاگ شد)",
+    check("جاب (update_signal_prices) با entry_price نامعتبر کرش نکرد (رکورد بد رد و لاگ شد)",
           not crashed, "" if not crashed else str(crash_err))
 
     await cli_noop()

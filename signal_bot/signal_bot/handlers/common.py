@@ -25,6 +25,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if users_repo.is_blocked(user.id):
         await update.message.reply_text("⛔️  دسترسی شما مسدود شده.")
         return
+    # کاربری که بات را بلاک کرده بود و حالا /start زده، دوباره مخاطب اعلان‌هاست.
+    # ⚠️ هرگز نباید /start را بشکند — اعلان‌ها یک قابلیت جانبی‌اند.
+    try:
+        from signal_bot.db import notify_repo
+        if notify_repo.get_prefs(user.id)["bot_blocked"]:
+            notify_repo.mark_bot_blocked(user.id, False)
+    except Exception as e:   # noqa: BLE001
+        logging.warning("StartUnblockHookErr: %s", e)
 
     # تو گروه، منوی دکمه‌ای (تعاملی) نشون داده نمی‌شه — چون دکمه‌هاش از طریق
     # guard_callback فقط تو دایرکت جواب می‌دن (رجوع کن به کامنت guard_callback).

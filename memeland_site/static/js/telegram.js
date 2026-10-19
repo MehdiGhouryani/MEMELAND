@@ -178,7 +178,8 @@ const TGBridge = {
     if (tg && tg.showAlert) {
       tg.showAlert(message);
     } else {
-      alert(message);
+      // alert() داخل iframe تلگرام مسدود است و پیام بی‌صدا گم می‌شد؛ مودال خودمان.
+      if (window.Modals && typeof window.Modals.notice === 'function') window.Modals.notice(message);
     }
   },
 

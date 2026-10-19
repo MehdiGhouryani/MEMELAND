@@ -2,10 +2,7 @@
 ماژول احراز هویت، مدیریت نشست‌ها و دسترسی‌های وب‌سرور Memeland
 """
 
-import hashlib
-import hmac
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -29,7 +26,8 @@ def get_admin_ids() -> List[int]:
         c = conn.cursor()
         c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='staff'")
         if c.fetchone():
-            c.execute("SELECT user_id FROM staff WHERE role IN ('admin', 'vip_helper')")
+            c.execute("SELECT user_id FROM staff WHERE role = 'admin'")  # VIP Helper عمداً جزو مدیران نیست
+
             db_admins = [r[0] for r in c.fetchall()]
             admin_ids.extend(db_admins)
     except Exception as e:
@@ -73,7 +71,7 @@ def _staff_row_in_site_db(telegram_id: int) -> bool:
         c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='staff'")
         if not c.fetchone():
             return False
-        c.execute("SELECT role FROM staff WHERE user_id=? AND role IN ('admin', 'vip_helper')", (telegram_id,))
+        c.execute("SELECT role FROM staff WHERE user_id=? AND role = 'admin'", (telegram_id,))  # VIP Helper عمداً ادمین نیست (فقط تأیید سیگنال)
         return c.fetchone() is not None
     except Exception as e:
         logger.warning(f"StaffChkErr: db=site uid={telegram_id} err={e}")
@@ -93,7 +91,7 @@ def _staff_row_in_bot_db(telegram_id: int) -> bool:
         c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='staff'")
         if not c.fetchone():
             return False
-        c.execute("SELECT role FROM staff WHERE user_id=? AND role IN ('admin', 'vip_helper')", (telegram_id,))
+        c.execute("SELECT role FROM staff WHERE user_id=? AND role = 'admin'", (telegram_id,))  # VIP Helper عمداً ادمین نیست (فقط تأیید سیگنال)
         return c.fetchone() is not None
     except Exception as e:
         logger.warning(f"StaffChkErr: db=bot uid={telegram_id} err={e}")
@@ -597,37 +595,6 @@ def authenticate_webapp(init_data: str, bot_token: str, max_age_seconds: int = 8
         "quota": quota_info,
         "start_param": payload.get("start_param"),
     }
-
-
-def verify_login_widget_payload(payload: dict, bot_token: str, max_age_seconds: int = 86400) -> Optional[Dict[str, Any]]:
-    if not payload or not bot_token:
-        return None
-
-    data = dict(payload)
-    received_hash = data.pop("hash", None)
-    if not received_hash:
-        return None
-
-    pairs = sorted((k, str(v)) for k, v in data.items() if v is not None)
-    check_string = "\n".join(f"{k}={v}" for k, v in pairs)
-
-    secret_key = hashlib.sha256(bot_token.encode("utf-8")).digest()
-    computed_hash = hmac.new(secret_key, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
-
-    if not hmac.compare_digest(computed_hash, received_hash):
-        return None
-
-    auth_date = data.get("auth_date")
-    try:
-        auth_date = int(auth_date)
-    except (TypeError, ValueError):
-        return None
-
-    now = int(time.time())
-    if auth_date > now + 300 or (max_age_seconds > 0 and (now - auth_date) > max_age_seconds):
-        return None
-
-    return data
 
 
 def create_session(

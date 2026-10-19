@@ -38,6 +38,14 @@ function safeUrl(url) {
   return '';
 }
 
+// مسیر JS (نه HTML): URL خام برای TGBridge.openLink و window.open. escape نمی‌کنیم، چون
+// `&` را به `&amp;` تبدیل می‌کرد و لینک خرید داخل تلگرام پارامترهایش را از دست می‌داد (U1).
+function safeUrlRaw(url) {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+}
+
 const API = {
   baseUrl: '/site',
 
@@ -180,7 +188,7 @@ const API = {
       const resp = await fetch(`${this.baseUrl}/signals?limit=200`, { headers: this.getHeaders() });
       if (!resp.ok) {
         window.logEvent('SIGNALS', 'httpFail', { status: resp.status });
-        return [];
+        return null;
       }
       const data = await resp.json();
 
@@ -199,7 +207,7 @@ const API = {
       return list;
     } catch (e) {
       window.logEvent('SIGNALS', 'fetchErr', { err: e.message || e });
-      return [];
+      return null;
     }
   },
 
@@ -208,12 +216,12 @@ const API = {
       const resp = await fetch(`${this.baseUrl}/leaderboard?period=week`, { headers: this.getHeaders() });
       if (!resp.ok) {
         window.logEvent('LEADERBOARD', 'httpFail', { status: resp.status });
-        return { callers: [], signal_givers: [] };
+        return null;
       }
       return await resp.json();
     } catch (e) {
       window.logEvent('LEADERBOARD', 'fetchErr', { err: e.message || e });
-      return { callers: [], signal_givers: [] };
+      return null;
     }
   },
 
@@ -222,12 +230,12 @@ const API = {
       const resp = await fetch(`${this.baseUrl}/content/${key}`, { headers: this.getHeaders() });
       if (!resp.ok) {
         window.logEvent('CONTENT', 'httpFail', { key: key, status: resp.status });
-        return [];
+        return null;
       }
       return await resp.json();
     } catch (e) {
       window.logEvent('CONTENT', 'fetchErr', { key: key, err: e.message || e });
-      return [];
+      return null;
     }
   },
 
@@ -275,4 +283,5 @@ const API = {
 window.API = API;
 window.escapeHtml = escapeHtml;
 window.safeUrl = safeUrl;
+window.safeUrlRaw = safeUrlRaw;
 if (window.MHLog) MHLog.info('BOOT', 'api.js ready', { build: window.__MH_BUILD });

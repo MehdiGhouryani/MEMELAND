@@ -117,7 +117,15 @@ def init_db():
     # همون آدرس می‌تونه رو چند شبکه‌ی EVM مختلف، توکن‌های کاملاً نامرتبط باشه).
     # entry_alert_sent: 0/1، برای این‌که هر سیگنال فقط یه‌بار آلارم بده.
     for col, typ in [("chain", "TEXT"), ("entry_price", "REAL"), ("entry_alert_sent", "INTEGER DEFAULT 0"),
-                      ("risk_level", "TEXT DEFAULT 'low'")]:
+                      ("risk_level", "TEXT DEFAULT 'low'"),
+                      # ⚠️ ردیابی قیمت لحظه‌ای برای نمایش (جدا از آلارم ورود بالا):
+                      # current_price هر بار جاب اجرا می‌شه آپدیت می‌شه، تا وقتی
+                      # سیگنال باز و داخل پنجره‌ی ۷روزه‌ست (site/signals.py::
+                      # _PRICE_TRACK_DAYS). price_updated_at دقیقاً همون لحظه‌ی
+                      # آخرین آپدیت رو نگه می‌داره تا UI بتونه «۳ دقیقه پیش» نشون بده.
+                      ("current_price", "REAL"), ("price_updated_at", "TEXT"),
+                      # نشانگر «اعلام شد» (فاز B اعلان‌ها) — اتمیک، جلوی اعلام دوباره را می‌گیرد
+                      ("announced_at", "TEXT")]:
         try:
             c.execute(f"ALTER TABLE signals ADD COLUMN {col} {typ}")
         except sqlite3.OperationalError as e:
@@ -186,3 +194,8 @@ def init_db():
 
     conn.commit()
     conn.close()
+
+    # محتوای آکادمی: جدول واقعی + مهاجرت یک‌باره‌ی آرایه‌ی JSON قدیمی (site/content.py)
+    from signal_bot.site import content as _content
+    _content.init_table()
+    _content.migrate_legacy_kv()

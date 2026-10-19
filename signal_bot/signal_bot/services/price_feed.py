@@ -21,6 +21,7 @@ optimism) مطمئنم، ولی برای شبکه‌های کم‌رایج‌ت�
 chain جدید لازم شد که این‌جا نیست، قبل از اعتماد بهش با یه فراخوانی واقعی
 GeckoTerminal تست کن.
 """
+from urllib.parse import quote
 import asyncio
 import logging
 
@@ -59,7 +60,7 @@ async def _geckoterminal_prices(session, network: str, addresses: list) -> dict:
     out = {}
     for i in range(0, len(addresses), _BATCH_SIZE):
         chunk = addresses[i:i + _BATCH_SIZE]
-        url = GECKOTERMINAL_URL.format(network=network, addresses=",".join(chunk))
+        url = GECKOTERMINAL_URL.format(network=quote(str(network), safe=""), addresses=",".join(quote(a, safe="") for a in chunk))
         data = await _get_json(session, url)
         if not data:
             continue

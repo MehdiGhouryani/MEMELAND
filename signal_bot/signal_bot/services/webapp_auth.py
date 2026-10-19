@@ -82,7 +82,8 @@ def verify_webapp_data(
         secret_key, check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
 
-    if not hmac.compare_digest(computed_hash, received_hash):
+    # compare_digest روی رشته‌ی غیر-ASCII خطا می‌دهد (در قبل پاسخ ۵۰۰)؛ hash غیر-ASCII یعنی جعلی.
+    if not received_hash.isascii() or not hmac.compare_digest(computed_hash, received_hash):
         return None
 
     auth_date_raw = data_dict.get("auth_date", "")

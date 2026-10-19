@@ -1,7 +1,7 @@
 """
 سرویس دانلود، اعمال خودکار واترمارک کپسولی و آپلود به Storage
 """
-import io
+import asyncio
 import os
 import uuid
 import aiohttp
@@ -9,7 +9,7 @@ from telegram import Bot
 
 from signal_bot.config import settings
 from signal_bot.logger import logger
-from signal_bot.services.watermark import apply_watermark
+from signal_bot.services.watermark import apply_watermark, ImageRejected
 
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 BUCKET = "signal-images"
@@ -22,6 +22,16 @@ _SITE_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "memeland_site")
 )
 _UPLOAD_DIR = os.path.join(_SITE_DIR, "static", "uploads")
+
+# ⚠️ S1: decode + واترمارک + encode سنگین‌اند. در ترد جدا اجرا می‌شوند تا حلقه‌ی رویداد
+# (که بات و API هر دو روی آن‌اند) بلاک نشود، و فقط یکی هم‌زمان: آپلودهای همزمان رم را
+# چند برابر نمی‌کنند.
+_IMAGE_SLOT = asyncio.Semaphore(1)
+
+
+async def _process_image(image_bytes: bytes) -> bytes:
+    async with _IMAGE_SLOT:
+        return await asyncio.to_thread(apply_watermark, image_bytes)
 
 
 def _enabled() -> bool:
@@ -97,8 +107,12 @@ async def upload_telegram_photo(bot: Bot, file_id: str, signal_id: int) -> str |
         logger.warning(f"TGPhotoDlErr: sig#{signal_id} err={e}")
         return None
 
-    # تزریق واترمارک قبل از ذخیره‌سازی و ارسال به سایت
-    processed_bytes = apply_watermark(raw_bytes)
+    # تزریق واترمارک قبل از ذخیره‌سازی و ارسال به سایت (S1/S2: عکس نامعتبر رد می‌شود)
+    try:
+        processed_bytes = await _process_image(raw_bytes)
+    except ImageRejected as e:
+        logger.warning(f"TGPhotoRejected: sig#{signal_id} err={e}")
+        return None
 
     filename = f"signal-{signal_id}-{uuid.uuid4().hex[:8]}.jpg"
     return await _upload_bytes(processed_bytes, filename)
@@ -107,6 +121,7 @@ async def upload_telegram_photo(bot: Bot, file_id: str, signal_id: int) -> str |
 async def upload_web_image(image_bytes: bytes, filename: str, content_type: str = "image/jpeg") -> str | None:
     """
     اعمال واترمارک و آپلود مستقیم تصویر ارسالی از مینی‌اپ وب.
+    اگر تصویر معتبر نباشد یا بزرگ‌تر از سقف باشد، ImageRejected بالا می‌آید.
     """
-    processed_bytes = apply_watermark(image_bytes)
+    processed_bytes = await _process_image(image_bytes)
     return await _upload_bytes(processed_bytes, filename, content_type)

@@ -13,10 +13,11 @@
   /* Typography */
   --text: #f1f5f9;
   --text-muted: #8a93a6;
-  --text-dim: #525a6c;
+  --text-dim: #757f96;
 
   /* Accents */
   --accent: #6366f1;
+  --accent-solid: #6265f1; /* رنگ تأکید برای سطوح پرشده با متن سفید (WCAG AA ≥ 4.5) */
   --accent-glow: rgba(99, 102, 241, 0.22);
   --accent-light: #818cf8;
   --gold: #f59e0b;
@@ -668,6 +669,7 @@ body {
 
 /* ================= Buttons ================= */
 .btn {
+  min-height: 44px;
   width: 100%;
   padding: 11px 14px;
   border-radius: var(--radius-md);
@@ -897,3 +899,84 @@ body {
   margin-bottom: 6px;
 }
 .splash-status { font-size: 11.5px; color: var(--text-muted); }
+
+/* ── دسترس‌پذیری لمسی (بازبینی دور نهایی) ──
+   ورودی‌ها روی گوشی حداقل ۱۶px: iOS Safari زیر این اندازه روی فوکوس زوم خودکار می‌کند.
+   قبلاً این مشکل با user-scalable=no دور زده می‌شد که زوم کاربر را هم می‌بست؛ حالا
+   فقط روی دستگاه‌های لمسی فونت ورودی بزرگ می‌شود و دسکتاپ بدون تغییر می‌ماند. */
+@media (pointer: coarse) {
+  /* !important: قوانین خاص‌تری مثل «.search-wrap input» وجود دارند که با specificity
+     بالاتر، قانون عمومی را بازنویسی می‌کردند (اندازه‌گیری واقعی در Chromium: ۱۲px). این
+     قانون فقط روی دستگاه‌های لمسی (pointer: coarse) است و دسکتاپ را تغییر نمی‌دهد. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* ── بازبینی UI کارت سیگنال (قیمت ورود/فعلی، ریسک همیشه‌نمایان، زمان) ── */
+.card-prices {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  font-size: 12px; color: var(--text-muted); margin: 0 0 8px;
+}
+.card-prices b { color: var(--text); font-weight: 600; font-family: 'JetBrains Mono', monospace; }
+.card-prices-arrow { color: var(--text-dim); }
+.card-atomic-bottom { font-size: 12px; flex-wrap: wrap; gap: 6px 8px; }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.meta-sep { color: var(--text-dim); }
+.risk-tag { font-weight: 600; }
+.risk-tag.risk-low { color: var(--green); }
+.risk-tag.risk-medium { color: var(--gold); }
+.risk-tag.risk-high { color: var(--red); }
+.card-when { color: var(--text-dim); }
+
+/* ── لمس: هدف حداقل ۴۴px برای کنترل‌های اصلی ── */
+.filter-chip { min-height: 44px; }
+#tokenSearchInput { min-height: 44px; }
+.view-switch button { min-height: 44px; }
+
+/* ── ردیف فیلترها: نشانه‌ی اسکرول (لبه‌ها محو می‌شوند) ── */
+.filter-chips-row {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+          mask-image: linear-gradient(to left, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+}
+
+/* ── فاز ۲: کنتراست و لمس ── */
+.card-when { color: var(--text-muted); }           /* زمان متن است، نه جداکننده (قبلاً text-dim با نسبت ۲.۶) */
+.nav-icon svg { width: 22px; height: 22px; display: block; margin: 0 auto; }
+.ca-chip, .caller-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
+.btn-close { min-width: 44px; min-height: 44px; }
+
+/* فرم ثبت سیگنال: فیلدهای اصلی باز، بقیه زیر «جزئیات بیشتر» */
+details.form-more { margin: 2px 0 10px; }
+details.form-more > summary {
+  cursor: pointer; list-style: none; min-height: 44px; display: flex; align-items: center;
+  font-size: 13px; font-weight: 600; color: var(--accent-light);
+}
+details.form-more > summary::-webkit-details-marker { display: none; }
+details.form-more > summary::after { content: '▾'; margin-inline-start: 6px; }
+details.form-more[open] > summary::after { content: '▴'; }
+
+/* ── فاز ۳ ── */
+/* ناحیه‌ی لمسی چیپ‌های کارت به ۴۴px گسترش می‌یابد؛ ظاهر دست‌نخورده است */
+.ca-chip, .caller-chip { position: relative; }
+.ca-chip::after, .caller-chip::after { content: ''; position: absolute; inset: -4px -6px; }
+
+/* انتخاب فایل: دکمه‌ی فارسی؛ ورودی بومی هنوز کار می‌کند ولی دیده نمی‌شود */
+.file-native-hidden { position: absolute !important; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.file-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.file-pick-btn { width: auto; min-height: 44px; padding: 0 14px; }
+.file-pick-name { font-size: 12px; color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
+
+/* حذف سیگنال: لینک قرمز زیر اقدام اصلی؛ تک‌ستونه تا «ثبت نتیجه» تمام‌عرض باشد */
+.admin-actions-grid { grid-template-columns: 1fr; }
+.btn-link-danger {
+  display: block; width: 100%; min-height: 44px; margin-top: 4px;
+  background: none; border: none; color: var(--red); font-family: inherit;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+}
+
+/* ── فاز ۴: کنتراست سطوح پرشده، اندازه‌ی برچسب‌ها، و سرعت خواندن ── */
+.btn-primary, .admin-chip, .count-badge { background: var(--accent-solid); }
+.admin-chip, .count-badge { font-size: 10px; }

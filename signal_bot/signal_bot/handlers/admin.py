@@ -712,7 +712,8 @@ async def cmd_resync_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     synced = await site_sync.push_signal_created(
         bot_signal_id=sid, owner_telegram_id=uid, coin=coin, direction=direction,
         signal_type=signal_type, note=description or "", photo_url=photo_url, channel=channel,
-        caller_name=users_repo.get_full_name(uid), risk_level=risk_level or "low"
+        caller_name=users_repo.get_full_name(uid), risk_level=risk_level or "low",
+        created_at=signals_repo.get_created_at(sid),
     )
     if synced:
         await update.message.reply_text(f"✅  سیگنال #{sid} الان با موفقیت با سایت سینک شد.")

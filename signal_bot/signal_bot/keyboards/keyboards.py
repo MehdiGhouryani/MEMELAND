@@ -46,6 +46,7 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False):
          btn("👤  پروفایل",    "menu_profile","primary")],
         [btn("📡  ثبت سیگنال", "menu_signal", "success"),
          btn("🤝  حمایت از ما","menu_donate", "success")],
+        [btn("🔔  اعلان‌ها", "menu_notifications", "primary")],
     ]
     if is_signal_giver or is_admin:
         kb.append([btn("🎙️  منوی سیگنال‌دهنده", "menu_caller_hub", "primary")])

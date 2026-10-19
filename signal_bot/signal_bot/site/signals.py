@@ -40,14 +40,148 @@ def _iso_utc(value):
     return text + "Z"
 
 
+# ══════════════════════════════════════════════════════════════════════════
+#  ردیابی قیمت لحظه‌ای (طرح: PRICE_TRACKING_DESIGN.md، تصمیم «ترکیبی»)
+#
+#  یک سیگنال باز با contract_address+chain، تا این پنجره‌ی زمانی *یا* تا
+#  بسته‌شدن نتیجه (win/loss) — هرکدام زودتر برسد — قیمتش دنبال می‌شود.
+#  بعد از آن، current_price/price_updated_at همان مقدار آخر را نگه می‌دارند
+#  (فریز می‌شوند، پاک نمی‌شوند) و UI باید صریح بگوید «آپدیت متوقف شد».
+# ══════════════════════════════════════════════════════════════════════════
+_PRICE_TRACK_DAYS = 7
+
+
+def _is_price_tracking_active(row) -> bool:
+    """
+    ⚠️ فراخوان باید row["created_at"] را *بعد* از _iso_utc() (یعنی با Z در
+    انتها) بدهد — چون در get_feed دقیقاً همان لحظه صدا زده می‌شود. این تابع
+    خودش Z را قبل از fromisoformat می‌بُرد تا با قرارداد naive-UTC بقیه‌ی
+    پروژه (datetime.utcnow() بدون tzinfo) یکی بماند، وگرنه تفریق دو
+    datetime آگاه/ناآگاه از منطقه‌ی زمانی خطا می‌دهد.
+    """
+    if row.get("outcome_status") != "open":
+        return False
+    if not row.get("contract_address") or not row.get("chain"):
+        return False
+    raw = row.get("created_at")
+    if not raw:
+        return False
+    try:
+        created = datetime.fromisoformat(str(raw).rstrip("Z"))
+    except (TypeError, ValueError):
+        return False
+    return (datetime.utcnow() - created) < timedelta(days=_PRICE_TRACK_DAYS)
+
+
+def set_entry_price(signal_id: int, chain: str, entry_price: float, current_price: float = None) -> bool:
+    """
+    قیمت لحظه‌ی ثبت سیگنال — یک‌بار، درست بعد از اینکه contract_address ثبت
+    یا ویرایش شد (به‌صورت async، نگاه کن به routes.py::_fetch_and_store_entry_price
+    تا مسدود نکنه پاسخ HTTP رو). current_price هم همون لحظه با همون مقدار پر
+    می‌شه تا فوراً یه نقطه‌ی شروع برای درصد تغییر داشته باشیم، نه اینکه تا
+    اجرای بعدیِ جاب (حداکثر ۴۵ ثانیه) خالی بمونه.
+    """
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        c.execute(
+            "UPDATE signals SET chain=?, entry_price=?, current_price=?, price_updated_at=? WHERE id=?",
+            (chain, entry_price, current_price if current_price is not None else entry_price, now, signal_id),
+        )
+        updated = c.rowcount > 0
+        conn.commit()
+        return updated
+    finally:
+        conn.close()
+
+
+def update_signal_price(signal_id: int, price: float) -> bool:
+    """آپدیت دوره‌ای قیمت لحظه‌ای — از جاب (jobs/scheduled.py) صدا زده می‌شه."""
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute(
+            "UPDATE signals SET current_price=?, price_updated_at=? WHERE id=?",
+            (price, datetime.utcnow().isoformat(), signal_id),
+        )
+        updated = c.rowcount > 0
+        conn.commit()
+        return updated
+    finally:
+        conn.close()
+
+
+def get_price_tracking_eligible_signals():
+    """
+    سیگنال‌های باز با chain+contract_address، داخل پنجره‌ی ۷روزه — برای
+    آپدیت current_price نمایشی. برخلاف get_alert_eligible_signals، اینجا
+    entry_alert_sent مهم نیست (یه سیگنال بعد از آلارم ورود هم باید قیمتش
+    برای UI دنبال بشه) و entry_price هم شرط نیست (اگه هنوز واکشی نشده،
+    current_price را داشته باش تا وقتی entry_price هم رسید، بشه فوراً
+    درصد تغییر محاسبه کرد).
+    """
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        since = (datetime.utcnow() - timedelta(days=_PRICE_TRACK_DAYS)).isoformat()
+        c.execute(
+            """SELECT id, contract_address, chain FROM signals
+           WHERE outcome_status='open'
+             AND contract_address IS NOT NULL AND contract_address != ''
+             AND chain IS NOT NULL AND chain != ''
+             AND created_at >= ?""",
+            (since,),
+        )
+        rows = [{"id": r[0], "contract_address": r[1], "chain": r[2]} for r in c.fetchall()]
+        return rows
+    finally:
+        conn.close()
+
+
+def get_announce_candidates(since_iso: str):
+    """سیگنال‌های باز و تأییدشده‌ی اعلام‌نشده که از since_iso به بعد ساخته شدند (UTC)."""
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """SELECT id, source, owner_telegram_id, caller_name, channel, coin, direction, tier,
+                  risk_level, contract_address, entry_price, chain, before_img, created_at
+           FROM signals
+           WHERE announced_at IS NULL AND outcome_status='open' AND review_status='approved'
+             AND created_at >= ?
+           ORDER BY id""", (since_iso,))
+        cols = [d[0] for d in c.description]
+        rows = [dict(zip(cols, r)) for r in c.fetchall()]
+        return rows
+    finally:
+        conn.close()
+
+
+def mark_announced(signal_id: int) -> bool:
+    """اتمیک: True فقط برای فراخوانی‌ای که واقعاً علامت زد."""
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE signals SET announced_at=? WHERE id=? AND announced_at IS NULL",
+                  (datetime.utcnow().isoformat(), signal_id))
+        changed = c.rowcount > 0
+        conn.commit()
+        return changed
+    finally:
+        conn.close()
+
+
 def set_bot_signal_id(site_signal_id: int, bot_signal_id: int):
     """لینک معکوس سایت → ربات (برای سیگنال‌هایی که تو وب‌اپ ساخته شدن)."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("UPDATE signals SET bot_signal_id=?, source='site' WHERE id=?",
-              (bot_signal_id, site_signal_id))
-    conn.commit()
-    conn.close()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE signals SET bot_signal_id=?, source='site' WHERE id=?",
+                  (bot_signal_id, site_signal_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def get_unlinked_rows():
@@ -56,15 +190,17 @@ def get_unlinked_rows():
     (bot_signal_id NULL یعنی نه از ربات اومده، نه به ربات رفته.)
     """
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""SELECT id, owner_telegram_id, coin, direction, note, channel,
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT id, owner_telegram_id, coin, direction, note, channel,
                         risk_level, created_at, caller_name, result, outcome_status
                  FROM signals WHERE bot_signal_id IS NULL AND owner_telegram_id IS NOT NULL
                  ORDER BY id""")
-    cols = [d[0] for d in c.description]
-    rows = [dict(zip(cols, r)) for r in c.fetchall()]
-    conn.close()
-    return rows
+        cols = [d[0] for d in c.description]
+        rows = [dict(zip(cols, r)) for r in c.fetchall()]
+        return rows
+    finally:
+        conn.close()
 
 
 def get_by_id_full(signal_id: int):
@@ -76,25 +212,31 @@ def get_by_id_full(signal_id: int):
     اون لینک رو در همون لحظه فراهم می‌کنه.
     """
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""SELECT id, owner_telegram_id, coin, direction, note, channel,
-                        risk_level, created_at, caller_name, result, outcome_status
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT id, owner_telegram_id, coin, direction, note, channel,
+                        risk_level, created_at, caller_name, result, outcome_status,
+                        contract_address, chain, entry_price, current_price, price_updated_at
                  FROM signals WHERE id=?""", (signal_id,))
-    row = c.fetchone()
-    conn.close()
-    if not row:
-        return None
-    cols = ["id", "owner_telegram_id", "coin", "direction", "note", "channel",
-            "risk_level", "created_at", "caller_name", "result", "outcome_status"]
-    return dict(zip(cols, row))
+        row = c.fetchone()
+        if not row:
+            return None
+        cols = ["id", "owner_telegram_id", "coin", "direction", "note", "channel",
+                "risk_level", "created_at", "caller_name", "result", "outcome_status",
+                "contract_address", "chain", "entry_price", "current_price", "price_updated_at"]
+        return dict(zip(cols, row))
+    finally:
+        conn.close()
 
 
 def count_all() -> int:
     conn = get_db()
-    c = conn.cursor()
-    n = c.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
-    conn.close()
-    return n
+    try:
+        c = conn.cursor()
+        n = c.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        return n
+    finally:
+        conn.close()
 
 
 def get_id_by_bot_signal_id(bot_signal_id: int):
@@ -102,22 +244,26 @@ def get_id_by_bot_signal_id(bot_signal_id: int):
     یکتاست، طبق UNIQUE INDEX تو db.py) — لازم برای push_signal_result که فقط
     bot_signal_id رو داره، نه id خودِ سایت."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT id FROM signals WHERE bot_signal_id=?", (bot_signal_id,))
-    row = c.fetchone()
-    conn.close()
-    return row[0] if row else None
+    try:
+        c = conn.cursor()
+        c.execute("SELECT id FROM signals WHERE bot_signal_id=?", (bot_signal_id,))
+        row = c.fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
 
 
 def get_owner(signal_id: int):
     """owner_telegram_id یه سیگنال رو برمی‌گردونه (یا None اگه سیگنال نبود
     یا owner نداشت) — برای چک «فقط صاحبش یا ادمین» رو ثبت نتیجه/toggle entry."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT owner_telegram_id FROM signals WHERE id=?", (signal_id,))
-    row = c.fetchone()
-    conn.close()
-    return row[0] if row else None
+    try:
+        c = conn.cursor()
+        c.execute("SELECT owner_telegram_id FROM signals WHERE id=?", (signal_id,))
+        row = c.fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
 
 
 def create_signal(
@@ -141,47 +287,53 @@ def create_signal(
     موقع ساخت پر نمی‌کنه (می‌شه بعداً هم از طریق آپدیت ست بشن).
     risk_level: فیچر جدید (خواسته‌ی شریک) — 'low' یا 'high'، پیش‌فرض کم‌ریسک."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute(
-        """INSERT INTO signals
+    try:
+        c = conn.cursor()
+        c.execute(
+            """INSERT INTO signals
            (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
             tier, entry_open, review_status, outcome_status, note, hashtag,
             before_img, buy_link, contract_address, dex_type, chain, entry_price,
             hold_period, thesis, risk_level, created_at)
            VALUES (?,?,?,?,?,?,?,?,1,'approved','open',?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
-         tier, note, hashtag, before_img, buy_link, contract_address, dex_type, chain, entry_price,
-         hold_period, thesis, risk_level, created_at or datetime.utcnow().isoformat()),
-    )
-    signal_id = c.lastrowid
-    conn.commit()
-    conn.close()
-    return signal_id
+            (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
+             tier, note, hashtag, before_img, buy_link, contract_address, dex_type, chain, entry_price,
+             hold_period, thesis, risk_level, created_at or datetime.utcnow().isoformat()),
+        )
+        signal_id = c.lastrowid
+        conn.commit()
+        return signal_id
+    finally:
+        conn.close()
 
 
 def get_alert_eligible_signals():
     """سیگنال‌های باز (outcome_status='open') که chain+contract_address+entry_price
     دارن و هنوز آلارم نخوردن — ورودی services/price_feed.get_current_prices."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""SELECT id, contract_address, chain, entry_price, direction, coin
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT id, contract_address, chain, entry_price, direction, coin
                  FROM signals
                  WHERE outcome_status='open' AND entry_alert_sent=0
                    AND contract_address IS NOT NULL AND contract_address != ''
                    AND chain IS NOT NULL AND chain != ''
                    AND entry_price IS NOT NULL""")
-    rows = [{"id": r[0], "contract_address": r[1], "chain": r[2], "entry_price": r[3],
-             "direction": r[4], "coin": r[5]} for r in c.fetchall()]
-    conn.close()
-    return rows
+        rows = [{"id": r[0], "contract_address": r[1], "chain": r[2], "entry_price": r[3],
+                 "direction": r[4], "coin": r[5]} for r in c.fetchall()]
+        return rows
+    finally:
+        conn.close()
 
 
 def mark_entry_alert_sent(signal_id: int):
     conn = get_db()
-    c = conn.cursor()
-    c.execute("UPDATE signals SET entry_alert_sent=1 WHERE id=?", (signal_id,))
-    conn.commit()
-    conn.close()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE signals SET entry_alert_sent=1 WHERE id=?", (signal_id,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def edit_signal(signal_id: int, **fields):
@@ -243,12 +395,14 @@ def toggle_entry_open(signal_id: int):
 
 def delete_signal(signal_id: int) -> bool:
     conn = get_db()
-    c = conn.cursor()
-    c.execute("DELETE FROM signals WHERE id=?", (signal_id,))
-    deleted = c.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted
+    try:
+        c = conn.cursor()
+        c.execute("DELETE FROM signals WHERE id=?", (signal_id,))
+        deleted = c.rowcount > 0
+        conn.commit()
+        return deleted
+    finally:
+        conn.close()
 
 
 # SEC-02: فیلدهای «محتوای پولی» یه سیگنال VIP — چیزی که پی‌وال واقعاً باید
@@ -258,6 +412,11 @@ _VIP_GATED_FIELDS = [
     "coin", "direction", "note", "hashtag", "thesis", "hold_period",
     "before_img", "after_img", "buy_link", "contract_address", "dex_type",
     "chain", "entry_price",
+    # ⚠️ current_price/price_updated_at هم باید همراه entry_price/contract_address
+    # قفل بشن — وگرنه یه بیننده‌ی بدون دسترسی، با اینکه CA و قیمت ورود رو نمی‌بینه،
+    # همچنان می‌تونست درصد سود/ضرر لحظه‌ای (که خودش همون اطلاعات پولی رو لو می‌ده)
+    # رو ببینه. پی‌وال باید کل بسته رو با هم قفل کنه، نه تکه‌تکه.
+    "current_price", "price_updated_at",
 ]
 
 
@@ -290,74 +449,85 @@ def get_feed(limit: int = 200, offset: int = 0, status: str = None, channel: str
     خروجی حالا {"items": [...], "total": N} هست، نه یه آرایه‌ی خام — total
     برای ساخت UI صفحه‌بندی لازمه (چندتا صفحه هست، نه فقط این صفحه)."""
     conn = get_db()
-    c = conn.cursor()
+    try:
+        c = conn.cursor()
 
-    where, params = [], []
-    if status == "open":
-        where.append("outcome_status = 'open'")
-    elif status == "closed":
-        where.append("outcome_status IN ('win', 'loss')")
-    if channel:
-        where.append("channel = ?")
-        params.append(channel)
-    if q:
-        where.append("coin LIKE ?")
-        params.append(f"%{q}%")
-    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+        where, params = [], []
+        if status == "open":
+            where.append("outcome_status = 'open'")
+        elif status == "closed":
+            where.append("outcome_status IN ('win', 'loss')")
+        if channel:
+            where.append("channel = ?")
+            params.append(channel)
+        if q:
+            where.append("coin LIKE ?")
+            params.append(f"%{q}%")
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
-    c.execute(f"SELECT COUNT(*) FROM signals {where_sql}", params)
-    total = c.fetchone()[0]
+        c.execute(f"SELECT COUNT(*) FROM signals {where_sql}", params)
+        total = c.fetchone()[0]
 
-    c.execute(
-        f"""SELECT id, source, bot_signal_id, owner_telegram_id, caller_name, channel, coin,
+        c.execute(
+            f"""SELECT id, source, bot_signal_id, owner_telegram_id, caller_name, channel, coin,
                   direction, tier, entry_open, review_status, outcome_status, result, note,
                   hashtag, hold_period, thesis, rating, before_img, after_img, buy_link,
-                  contract_address, dex_type, chain, entry_price, risk_level, created_at
+                  contract_address, dex_type, chain, entry_price, risk_level, created_at,
+                  current_price, price_updated_at
            FROM signals {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?""",
-        params + [limit, offset],
-    )
-    cols = [d[0] for d in c.description]
-    rows = [dict(zip(cols, r)) for r in c.fetchall()]
-    for row in rows:
-        if not row["caller_name"] and row["owner_telegram_id"]:
-            c.execute(
-                "SELECT username, first_name FROM sessions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 1",
-                (row["owner_telegram_id"],),
-            )
-            sess = c.fetchone()
-            if sess:
-                row["owner_username"], row["owner_first_name"] = sess[0], sess[1]
-        c.execute(
-            "SELECT result, outcome_status, changed_at FROM signal_result_history WHERE signal_id=? ORDER BY changed_at",
-            (row["id"],),
+            params + [limit, offset],
         )
-        # ⚠️ همون فیکس _iso_utc که created_at گرفت، اینجا هم لازمه: changed_at
-        # هم با datetime.utcnow() بدون نشانگر منطقه‌ی زمانی ذخیره می‌شه، پس
-        # new Date() سمت کلاینت بدونش به‌غلط به‌عنوان ساعت محلی می‌خوندش.
-        row["history"] = [{"result": r[0], "outcome_status": r[1], "changed_at": _iso_utc(r[2])} for r in c.fetchall()]
-        row["created_at"] = _iso_utc(row.get("created_at"))
-        if row["tier"] == "vip" and not _viewer_has_vip_access(viewer, row["owner_telegram_id"]):
-            for f in _VIP_GATED_FIELDS:
-                row[f] = None
-            row["locked"] = True
-    conn.close()
-    return {"items": rows, "total": total}
+        cols = [d[0] for d in c.description]
+        rows = [dict(zip(cols, r)) for r in c.fetchall()]
+        for row in rows:
+            if not row["caller_name"] and row["owner_telegram_id"]:
+                c.execute(
+                    "SELECT username, first_name FROM sessions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 1",
+                    (row["owner_telegram_id"],),
+                )
+                sess = c.fetchone()
+                if sess:
+                    row["owner_username"], row["owner_first_name"] = sess[0], sess[1]
+            c.execute(
+                "SELECT result, outcome_status, changed_at FROM signal_result_history WHERE signal_id=? ORDER BY changed_at",
+                (row["id"],),
+            )
+            # ⚠️ همون فیکس _iso_utc که created_at گرفت، اینجا هم لازمه: changed_at
+            # هم با datetime.utcnow() بدون نشانگر منطقه‌ی زمانی ذخیره می‌شه، پس
+            # new Date() سمت کلاینت بدونش به‌غلط به‌عنوان ساعت محلی می‌خوندش.
+            row["history"] = [{"result": r[0], "outcome_status": r[1], "changed_at": _iso_utc(r[2])} for r in c.fetchall()]
+            row["created_at"] = _iso_utc(row.get("created_at"))
+            # ⚠️ ردیابی قیمت لحظه‌ای: باید *قبل* از ماسک VIP محاسبه بشه، چون
+            # price_tracking_active خودش یه فیلد حساسه (نشون می‌ده سیگنال هنوز
+            # زیر نظره یا نه) و باید همراه بقیه‌ی بسته‌ی VIP قفل بشه.
+            row["price_tracking_active"] = _is_price_tracking_active(row)
+            row["price_updated_at"] = _iso_utc(row.get("price_updated_at"))
+            if row["tier"] == "vip" and not _viewer_has_vip_access(viewer, row["owner_telegram_id"]):
+                for f in _VIP_GATED_FIELDS:
+                    row[f] = None
+                row["price_tracking_active"] = False
+                row["locked"] = True
+        return {"items": rows, "total": total}
+    finally:
+        conn.close()
 
 
 def get_stats():
     """فاز ۵ (لندینگ‌پیج): آمار کلان — کل سیگنال‌های بسته‌شده، win rate کلی،
     تعداد سیگنال‌دهنده‌های متمایز (owner_telegram_id یکتا، همه‌ی زمان‌ها)."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT COUNT(*) FROM signals WHERE outcome_status IN ('win','loss')")
-    total_closed = c.fetchone()[0]
-    c.execute("SELECT COUNT(*) FROM signals WHERE outcome_status='win'")
-    wins = c.fetchone()[0]
-    c.execute("SELECT COUNT(DISTINCT owner_telegram_id) FROM signals WHERE owner_telegram_id IS NOT NULL")
-    active_signal_givers = c.fetchone()[0]
-    conn.close()
-    win_rate = round(100.0 * wins / total_closed, 1) if total_closed else 0
-    return {"total_closed": total_closed, "win_rate": win_rate, "active_signal_givers": active_signal_givers}
+    try:
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM signals WHERE outcome_status IN ('win','loss')")
+        total_closed = c.fetchone()[0]
+        c.execute("SELECT COUNT(*) FROM signals WHERE outcome_status='win'")
+        wins = c.fetchone()[0]
+        c.execute("SELECT COUNT(DISTINCT owner_telegram_id) FROM signals WHERE owner_telegram_id IS NOT NULL")
+        active_signal_givers = c.fetchone()[0]
+        win_rate = round(100.0 * wins / total_closed, 1) if total_closed else 0
+        return {"total_closed": total_closed, "win_rate": win_rate, "active_signal_givers": active_signal_givers}
+    finally:
+        conn.close()
 
 
 def get_top_recent_wins(days: int = 7, limit: int = 5, viewer=None):

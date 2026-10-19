@@ -15,25 +15,29 @@ RATING_MAX_PER_HOUR = 20  # قبلاً هیچ throttling ای رو امتیاز�
 
 def _check_rate_limit(actor_telegram_id) -> bool:
     conn = get_db()
-    c = conn.cursor()
-    one_hour_ago = (datetime.utcnow() - timedelta(hours=1)).isoformat()
-    c.execute(
-        "SELECT COUNT(*) FROM attempt_log WHERE kind='rating' AND actor_telegram_id=? AND created_at > ?",
-        (actor_telegram_id, one_hour_ago),
-    )
-    count = c.fetchone()[0]
-    conn.close()
-    return count < RATING_MAX_PER_HOUR
+    try:
+        c = conn.cursor()
+        one_hour_ago = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+        c.execute(
+            "SELECT COUNT(*) FROM attempt_log WHERE kind='rating' AND actor_telegram_id=? AND created_at > ?",
+            (actor_telegram_id, one_hour_ago),
+        )
+        count = c.fetchone()[0]
+        return count < RATING_MAX_PER_HOUR
+    finally:
+        conn.close()
 
 
 def _log_attempt(actor_telegram_id):
     conn = get_db()
-    conn.execute(
-        "INSERT INTO attempt_log (kind, actor_telegram_id, created_at) VALUES ('rating', ?, ?)",
-        (actor_telegram_id, datetime.utcnow().isoformat()),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            "INSERT INTO attempt_log (kind, actor_telegram_id, created_at) VALUES ('rating', ?, ?)",
+            (actor_telegram_id, datetime.utcnow().isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def submit_rating(rater_telegram_id: int, rating: int, caller_telegram_id: int = None,
@@ -106,19 +110,21 @@ def delete_rating(rating_id: int, actor_telegram_id: int, is_admin: bool = False
 
 def get_ratings_for_caller(caller_telegram_id: int = None, caller_name: str = None):
     conn = get_db()
-    c = conn.cursor()
-    if caller_telegram_id:
-        c.execute(
-            "SELECT id, rater_telegram_id, rating, comment, created_at FROM caller_ratings "
-            "WHERE caller_telegram_id=? ORDER BY created_at DESC", (caller_telegram_id,))
-    else:
-        c.execute(
-            "SELECT id, rater_telegram_id, rating, comment, created_at FROM caller_ratings "
-            "WHERE caller_name=? AND caller_telegram_id IS NULL ORDER BY created_at DESC", (caller_name,))
-    cols = ["id", "rater_telegram_id", "rating", "comment", "created_at"]
-    rows = [dict(zip(cols, r)) for r in c.fetchall()]
-    conn.close()
-    return rows
+    try:
+        c = conn.cursor()
+        if caller_telegram_id:
+            c.execute(
+                "SELECT id, rater_telegram_id, rating, comment, created_at FROM caller_ratings "
+                "WHERE caller_telegram_id=? ORDER BY created_at DESC", (caller_telegram_id,))
+        else:
+            c.execute(
+                "SELECT id, rater_telegram_id, rating, comment, created_at FROM caller_ratings "
+                "WHERE caller_name=? AND caller_telegram_id IS NULL ORDER BY created_at DESC", (caller_name,))
+        cols = ["id", "rater_telegram_id", "rating", "comment", "created_at"]
+        rows = [dict(zip(cols, r)) for r in c.fetchall()]
+        return rows
+    finally:
+        conn.close()
 
 
 def get_all_ratings():
@@ -129,35 +135,37 @@ def get_all_ratings():
     می‌کنه، تا کلاینت بتونه رأی‌ها رو با همون اسمی که رو کارت سیگنال
     می‌بینه match کنه."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""SELECT id, caller_telegram_id, caller_name, rater_telegram_id, rating, comment, created_at
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT id, caller_telegram_id, caller_name, rater_telegram_id, rating, comment, created_at
                  FROM caller_ratings ORDER BY created_at DESC""")
-    cols = ["id", "caller_telegram_id", "caller_name", "rater_telegram_id", "rating", "comment", "created_at"]
-    rows = [dict(zip(cols, r)) for r in c.fetchall()]
-    for row in rows:
-        display_name = None
-        if row["caller_telegram_id"]:
-            # ⚠️ عمداً session رو *همیشه* دوباره چک می‌کنیم، نه فقط وقتی
-            # caller_name خالیه — چون هدف اینه همه‌ی ردیف‌های یه
-            # caller_telegram_id واحد، دقیقاً یه display_name یکسان بگیرن
-            # (از یه منبع تازه)، نه هرکدوم اسمی که موقع ثبت همون ردیف خاص
-            # ذخیره شده بود. وگرنه گروه‌بندی سمت کلاینت (بر اساس اسم) دوباره
-            # همون کالر رو به چندتا گروه جدا می‌شکافت.
+        cols = ["id", "caller_telegram_id", "caller_name", "rater_telegram_id", "rating", "comment", "created_at"]
+        rows = [dict(zip(cols, r)) for r in c.fetchall()]
+        for row in rows:
+            display_name = None
+            if row["caller_telegram_id"]:
+                # ⚠️ عمداً session رو *همیشه* دوباره چک می‌کنیم، نه فقط وقتی
+                # caller_name خالیه — چون هدف اینه همه‌ی ردیف‌های یه
+                # caller_telegram_id واحد، دقیقاً یه display_name یکسان بگیرن
+                # (از یه منبع تازه)، نه هرکدوم اسمی که موقع ثبت همون ردیف خاص
+                # ذخیره شده بود. وگرنه گروه‌بندی سمت کلاینت (بر اساس اسم) دوباره
+                # همون کالر رو به چندتا گروه جدا می‌شکافت.
+                c.execute(
+                    "SELECT username, first_name FROM sessions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 1",
+                    (row["caller_telegram_id"],),
+                )
+                sess = c.fetchone()
+                display_name = (sess[1] or sess[0]) if sess else None
+            row["display_name"] = display_name or row["caller_name"] or "ناشناس"
             c.execute(
                 "SELECT username, first_name FROM sessions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 1",
-                (row["caller_telegram_id"],),
+                (row["rater_telegram_id"],),
             )
-            sess = c.fetchone()
-            display_name = (sess[1] or sess[0]) if sess else None
-        row["display_name"] = display_name or row["caller_name"] or "ناشناس"
-        c.execute(
-            "SELECT username, first_name FROM sessions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 1",
-            (row["rater_telegram_id"],),
-        )
-        rater_sess = c.fetchone()
-        row["rater_display_name"] = (rater_sess[1] or rater_sess[0]) if rater_sess else None
-    conn.close()
-    return rows
+            rater_sess = c.fetchone()
+            row["rater_display_name"] = (rater_sess[1] or rater_sess[0]) if rater_sess else None
+        return rows
+    finally:
+        conn.close()
 
 
 _VALID_TIERS = ("bronze", "silver", "gold", "diamond")
@@ -192,11 +200,13 @@ def set_caller_tier(caller_telegram_id, caller_name, tier, set_by: int):
 def get_all_caller_tiers() -> dict:
     """{caller_key: tier} — برای join سریع تو لیست‌ها، بدون یه query جدا به‌ازای هر کالر."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT caller_key, tier FROM caller_tiers")
-    out = {k: t for k, t in c.fetchall()}
-    conn.close()
-    return out
+    try:
+        c = conn.cursor()
+        c.execute("SELECT caller_key, tier FROM caller_tiers")
+        out = {k: t for k, t in c.fetchall()}
+        return out
+    finally:
+        conn.close()
 
 
 def get_top_callers(limit: int = 10):
@@ -205,8 +215,9 @@ def get_top_callers(limit: int = 10):
     فرض «همه‌ی نتایج، بدون ترتیب خاص» صداش می‌زنه.
     ⚠️ حالا tier (دستی، فاز جدید) هم اضافه می‌شه، اگه ادمین ست کرده باشه."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""
+    try:
+        c = conn.cursor()
+        c.execute("""
         SELECT COALESCE(CAST(caller_telegram_id AS TEXT), 'name:'||caller_name) as gkey,
                caller_telegram_id, caller_name, AVG(rating) as avg_rating, COUNT(*) as n
         FROM caller_ratings
@@ -214,16 +225,17 @@ def get_top_callers(limit: int = 10):
         ORDER BY avg_rating DESC, n DESC
         LIMIT ?
     """, (limit,))
-    tiers = get_all_caller_tiers()
-    rows = []
-    for gkey, ctid, name, avg, n in c.fetchall():
-        rows.append({
-            "caller_telegram_id": ctid,
-            "caller_name": name, "avg_rating": round(avg, 2), "count": n,
-            "tier": tiers.get(gkey), "tier_badge": _TIER_BADGE.get(tiers.get(gkey)),
-        })
-    conn.close()
-    return rows
+        tiers = get_all_caller_tiers()
+        rows = []
+        for gkey, ctid, name, avg, n in c.fetchall():
+            rows.append({
+                "caller_telegram_id": ctid,
+                "caller_name": name, "avg_rating": round(avg, 2), "count": n,
+                "tier": tiers.get(gkey), "tier_badge": _TIER_BADGE.get(tiers.get(gkey)),
+            })
+        return rows
+    finally:
+        conn.close()
 
 
 def get_all_ratings_summary():
@@ -233,20 +245,22 @@ def get_all_ratings_summary():
     (که با فیکس submit_rating دیگه نباید پیش بیاد، ولی برای دیتای قدیمی‌تر
     هم مقاومه)، همون کالر به چند گروه جدا می‌شکافت."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("""
+    try:
+        c = conn.cursor()
+        c.execute("""
         SELECT COALESCE(CAST(caller_telegram_id AS TEXT), 'name:'||caller_name) as gkey,
                caller_telegram_id, caller_name, AVG(rating) as avg_rating, COUNT(*) as n
         FROM caller_ratings
         GROUP BY gkey
     """)
-    tiers = get_all_caller_tiers()
-    rows = []
-    for gkey, ctid, name, avg, n in c.fetchall():
-        rows.append({
-            "caller_telegram_id": ctid,
-            "caller_name": name, "avg_rating": round(avg, 2), "count": n,
-            "tier": tiers.get(gkey), "tier_badge": _TIER_BADGE.get(tiers.get(gkey)),
-        })
-    conn.close()
-    return rows
+        tiers = get_all_caller_tiers()
+        rows = []
+        for gkey, ctid, name, avg, n in c.fetchall():
+            rows.append({
+                "caller_telegram_id": ctid,
+                "caller_name": name, "avg_rating": round(avg, 2), "count": n,
+                "tier": tiers.get(gkey), "tier_badge": _TIER_BADGE.get(tiers.get(gkey)),
+            })
+        return rows
+    finally:
+        conn.close()

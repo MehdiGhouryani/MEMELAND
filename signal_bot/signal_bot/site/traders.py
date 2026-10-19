@@ -5,7 +5,6 @@
 import logging
 from typing import Any, Dict, Optional
 
-from signal_bot.config import settings
 from signal_bot.site import auth
 from signal_bot.site.db import get_db
 from signal_bot.site.signals import _iso_utc
@@ -14,9 +13,50 @@ from signal_bot.db import users_repo
 logger = logging.getLogger(__name__)
 
 
+def is_public_participant(telegram_id: int) -> bool:
+    """S5: پرونده‌ی عمومی فقط برای کسانی که در فضای عمومی فعالیت دارند.
+
+    فعالیت = هر کدام از: سیگنال در سایت؛ سیگنال تأییدشده در بات (لیدربورد «سیگنال‌دهندگان» از همین می‌آید، حتی با
+    امتیاز صفر)؛ رتبه‌ی ثبت‌شده برای او (لیدربورد «برترین کالرها»)؛ یا امتیاز بیشتر از صفر.
+    یعنی دقیقاً کسانی که روی یک لیدربورد عمومی دیده می‌شوند، پرونده دارند.
+    کسی که هیچ‌کدام را ندارد (از جمله ادمینِ بی‌فعالیت) با حدس زدن آیدی دیده نمی‌شود، و نقش
+    یا is_admin او هم فاش نمی‌شود.
+    """
+    telegram_id = int(telegram_id)
+    try:
+        if (users_repo.get_total_pts(telegram_id) or 0) > 0:
+            return True
+    except Exception:  # noqa: BLE001 — خطای خواندن امتیاز = فقط به سیگنال‌ها نگاه کن
+        pass
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT 1 FROM signals WHERE owner_telegram_id = ? LIMIT 1", (telegram_id,))
+        if c.fetchone() is not None:
+            return True
+        c.execute("SELECT 1 FROM caller_ratings WHERE caller_telegram_id = ? LIMIT 1", (telegram_id,))
+        if c.fetchone() is not None:
+            return True
+    finally:
+        conn.close()
+    try:
+        from signal_bot.db import signals_repo
+        bot = signals_repo.get_db()
+        try:
+            return bot.cursor().execute(
+                "SELECT 1 FROM signals WHERE user_id = ? AND status = 'approved' LIMIT 1", (telegram_id,)
+            ).fetchone() is not None
+        finally:
+            bot.close()
+    except Exception:  # noqa: BLE001 — خطای دیتابیس بات = فقط بر اساس سایت تصمیم بگیر
+        return False
+
+
 def get_trader_dossier(telegram_id: int) -> Optional[Dict[str, Any]]:
     """محاسبه و تجمیع آمار عملکرد تریدر برای نمایش در پرونده عمومی"""
     telegram_id = int(telegram_id)
+    if not is_public_participant(telegram_id):
+        return None
     quota_info = auth.get_user_role_and_quota(telegram_id)
     profile = auth.get_profile(telegram_id)
 

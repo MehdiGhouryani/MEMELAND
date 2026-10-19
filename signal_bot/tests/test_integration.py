@@ -157,14 +157,16 @@ async def main():
     print("\n=== 11) سیستم لاگ یکپارچه ===")
     import logging
     from signal_bot.logger import LOG_FILE, get_recent_logs
+    start_off = os.path.getsize(LOG_FILE) if os.path.exists(LOG_FILE) else 0  # T1: فایل لاگ بین اجراها می‌ماند؛ فقط بایت‌های تازه شمرده شوند
     logging.getLogger("some.random.module").warning("ROOT_LOGGER_PROBE")
     from signal_bot.logger import logger as mlogger
     mlogger.info("NAMED_LOGGER_PROBE")
     for h in logging.getLogger().handlers: h.flush()
     txt = open(LOG_FILE, encoding="utf-8").read()
-    check("logging.* در فایل هست", "ROOT_LOGGER_PROBE" in txt)
-    check("logger.* در فایل هست", "NAMED_LOGGER_PROBE" in txt)
-    check("بدون تکرار", txt.count("NAMED_LOGGER_PROBE") == 1, f"count={txt.count('NAMED_LOGGER_PROBE')}")
+    fresh = txt.encode("utf-8")[start_off:].decode("utf-8", "replace")
+    check("logging.* در فایل هست", "ROOT_LOGGER_PROBE" in fresh)
+    check("logger.* در فایل هست", "NAMED_LOGGER_PROBE" in fresh)
+    check("بدون تکرار", fresh.count("NAMED_LOGGER_PROBE") == 1, f"count={fresh.count('NAMED_LOGGER_PROBE')}")
     check("فیلتر سطح کار می‌کند", "ROOT_LOGGER_PROBE" in get_recent_logs(200, level="W")
           and "NAMED_LOGGER_PROBE" not in get_recent_logs(200, level="W"))
     check("لاگ کلاینت با سطح ERROR ثبت شد", "[E] [JS:abc123] [JSERR]" in txt, "")

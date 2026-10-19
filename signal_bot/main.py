@@ -22,17 +22,20 @@ from telegram.ext import (
 from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import prize_repo
+from signal_bot.db import notify_db
+from signal_bot.services import outbox, announce
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 
-from signal_bot.handlers import common, profile, signals, payments, support, admin
+from signal_bot.handlers import common, profile, signals, payments, support, admin, notifications
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
     daily_leaderboard_post,
     notify_rank_changes,
-    check_entry_alerts,
+    update_signal_prices,
 )
 from signal_bot.web.ipn_server import start_web_server
+from signal_bot.utils import esc
 from signal_bot.logger import get_recent_logs, log_stats, LOG_FILE
 
 WEB_RUNNER = None
@@ -41,6 +44,8 @@ WEB_RUNNER = None
 async def _post_init(application):
     global WEB_RUNNER
     WEB_RUNNER = await start_web_server(application.bot)
+    from signal_bot.services.bot_identity import ensure_bot_username
+    await ensure_bot_username(application.bot)
 
 
 async def _post_shutdown(application):
@@ -164,6 +169,7 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     from signal_bot.services import site_sync
     sync = site_sync.sync_health()
+    ob = outbox.stats()
     staff = site_auth.get_staff_list()
     n_admin = sum(1 for r in staff if r["role"] == "admin")
     n_helper = sum(1 for r in staff if r["role"] == "vip_helper")
@@ -196,6 +202,11 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• در ربات هست/در سایت نیست: {sync.get('bot_missing_in_site', '?')}",
         f"• در سایت هست/در ربات نیست: {sync.get('site_missing_in_bot', '?')}",
         ("" if sync.get("in_sync") else "• ترمیم: <code>/sync_all</code>"),
+        "",
+        "<b>اعلان‌ها (صف ارسال)</b>",
+        f"• ارسال: {'✅ روشن' if ob['enabled'] else '⛔️ خاموش'} | آزمایشی: {'بله' if ob['dry_run'] else 'خیر'}",
+        f"• در صف: {ob['pending']} | ارسال‌شده ۲۴ساعت: {ob['sent_24h']} | شکست: {ob['dead']} | بلاک‌کرده: {ob['blocked_users']}",
+        (f"• آخرین خطا: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
         "",
         "<b>کادر و نقش‌ها</b>",
         f"• مدیر: {n_admin} | دستیار: {n_helper} | تریدر ویژه: {n_trader}",
@@ -303,6 +314,7 @@ def main():
 
     db_connection.init_db()
     site_db.init_db()
+    notify_db.init_db()
     site_auth.bootstrap_pins_from_env()
 
     if prize_repo.get_active_season() is None:
@@ -382,6 +394,11 @@ def main():
             ),
         )
     )
+    # 🔔 اعلان‌ها (فاز A): دکمه‌ها باید *قبل* از catch-all ثبت شوند
+    app.add_handler(CommandHandler("notifications", notifications.notifications_command))
+    app.add_handler(CommandHandler("notifyctl", notifications.notifyctl_command))
+    app.add_handler(CallbackQueryHandler(notifications.notifications_callback,
+                                         pattern="^(menu_notifications|notif_.*)$"))
     app.add_handler(CallbackQueryHandler(common.unhandled_callback))
 
     # ── هندلرهای پیام و مدیا ─────────────────────────────
@@ -396,7 +413,9 @@ def main():
             time=datetime.strptime("22:00", "%H:%M").time(),
         )
         jq.run_repeating(notify_rank_changes, interval=21600, first=60)
-        jq.run_repeating(check_entry_alerts, interval=45, first=30)
+        jq.run_repeating(outbox.outbox_job, interval=1, first=5)   # صف اعلان‌ها (max_instances پیش‌فرض=۱)
+        jq.run_repeating(announce.announce_sweep, interval=10, first=15)   # اعلام سیگنال‌های تازه (فاز B)
+        jq.run_repeating(update_signal_prices, interval=45, first=30)  # آلارم ورود + ردیابی قیمت نمایشی
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
 
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

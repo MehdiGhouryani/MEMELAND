@@ -135,6 +135,14 @@ NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
 IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
 IPN_WEBHOOK_HOST = os.environ.get("IPN_WEBHOOK_HOST", "0.0.0.0").strip()
 IPN_WEBHOOK_PORT = int(os.environ.get("IPN_WEBHOOK_PORT", "8443"))
+# S8: پروکسی‌هایی که هدر X-Forwarded-For آن‌ها معتبر است (لیست با کاما). پیش‌فرض: فقط loopback
+# (nginx/Caddy روی همین میزبان). اگر پروکسی روی شبکه‌ی دیگری است، IP آن را این‌جا بگذارید.
+TRUSTED_PROXY_IPS = [x.strip() for x in os.environ.get("TRUSTED_PROXY_IPS", "127.0.0.1,::1").split(",") if x.strip()]
+# S11: سقف آپلود تصویر از وب‌اپ (هم‌زمانی کل سرور و حداقل سهمیه‌ی روزانه‌ی غیرادمین)
+UPLOAD_MAX_INFLIGHT = int(os.environ.get("UPLOAD_MAX_INFLIGHT", "4"))
+UPLOAD_DAILY_MIN = int(os.environ.get("UPLOAD_DAILY_MIN", "20"))
+# S10: CSP به‌صورت پیش‌فرض Report-Only است؛ بعد از ۳ روز گزارش تمیز، CSP_ENFORCE=1 بگذارید.
+CSP_ENFORCE = os.environ.get("CSP_ENFORCE", "0").strip() == "1"
 IPN_WEBHOOK_PATH = "/nowpayments-ipn"
 WEBAPP_AUTH_PATH = "/webapp-auth"
 

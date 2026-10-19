@@ -2,6 +2,8 @@
 مسیرهای HTTP وب‌سرور ربات روی اپلیکیشن aiohttp به همراه اندپوینت آپلود، واترمارک و مدیریت محتوای آکادمی
 """
 
+import ipaddress
+import asyncio
 import json
 import logging
 import os
@@ -14,7 +16,10 @@ from aiohttp import web
 
 from signal_bot.logger import logger
 from signal_bot.services import image_upload
-from signal_bot.site import auth, kv, ratings, signals, traders
+from signal_bot.services.watermark import ImageRejected
+from signal_bot.site import auth, content, ratings, signals, traders
+from signal_bot.site.upload_limits import UploadLimiter
+from signal_bot.site import validation
 
 _SITE_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "memeland_site")
@@ -38,17 +43,27 @@ def _json_error(status: int, message: str) -> web.Response:
     return web.json_response({"error": message}, status=status)
 
 
+_MAX_DB_INT = 2 ** 63 - 1  # بیشینه‌ی INTEGER در SQLite؛ بزرگ‌تر ⇒ OverflowError (قبلاً ۵۰۰)
+
+
+def _to_id(value):
+    """متن/عدد ⇒ شناسه‌ی صحیح مثبت داخل محدوده‌ی SQLite، وگرنه None (هرگز استثنا نمی‌دهد)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        v = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if 0 < v <= _MAX_DB_INT else None
+
+
 def _path_int(request: web.Request, key: str):
     """
     ⚠️ فیکس: چند هندلر مستقیم `int(request.match_info["id"])` صدا می‌زدن
     بدون try. یه درخواست به `/site/signals/abc` باعث ValueError مدیریت‌نشده
     و پاسخ ۵۰۰ می‌شد (به‌علاوه‌ی یه traceback توی لاگ) به‌جای یه ۴۰۰ تمیز.
     """
-    raw = request.match_info.get(key, "")
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
+    return _to_id(request.match_info.get(key, ""))
 
 
 def _get_session_from_request(request: web.Request):
@@ -94,7 +109,7 @@ def _resolve_user_session(request: web.Request, body_data: dict = None):
         if body_uid:
             user_id_hdr = str(body_uid)
 
-    if user_id_hdr and user_id_hdr.isdigit():
+    if user_id_hdr and _to_id(user_id_hdr) is not None:
         # 🚨 مسیر «تأییدنشده»: هدر/بدنه‌ی X-Telegram-User-Id هیچ اعتبارسنجی
         # رمزنگاری‌شده‌ای نداره — هرکسی با یه curl ساده می‌تونه ادعا کنه
         # آیدی‌ش هرچیزیه (آیدی تلگرام محرمانه نیست؛ از پیام‌های فوروارد‌شده
@@ -120,7 +135,7 @@ def _resolve_user_session(request: web.Request, body_data: dict = None):
         #
         # برای دسترسی واقعی ادمین فقط دو راه امن هست: توکن سشن معتبر
         # (که فقط از مسیر امضاشده صادر می‌شه) یا initData امضاشده‌ی تلگرام.
-        uid = int(user_id_hdr)
+        uid = _to_id(user_id_hdr)
         prof = auth.get_profile(uid)
 
         return {
@@ -262,11 +277,40 @@ _CLIENT_LEVELS = {"E": logging.ERROR, "W": logging.WARNING,
 _CLIENT_LOG_DROP = ("PTR_INIT", "PTR: Triggered", "IMG_OK")
 
 
+def _normalize_ip(value):
+    """آدرس IP معتبر را به شکل متن استاندارد برمی‌گرداند (::ffff:1.2.3.4 ⇒ 1.2.3.4)، وگرنه None."""
+    try:
+        ip = ipaddress.ip_address(str(value).strip())
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
+
+
+def _trusted_proxies() -> set:
+    from signal_bot.config import settings
+    raw = getattr(settings, "TRUSTED_PROXY_IPS", ["127.0.0.1", "::1"])
+    return {n for n in (_normalize_ip(x) for x in raw) if n}
+
+
 def _client_ip(request: web.Request) -> str:
+    """IP کلاینت برای سهمیه‌ی لاگ (محدودیت نرخ per-IP).
+
+    ⚠️ S8: قبلاً سرِ X-Forwarded-For، که خود کلاینت می‌نویسد، باور می‌شد؛ پس هر درخواست
+    با یک هدر جعلی سقف را دور می‌زد. حالا XFF فقط وقتی خوانده می‌شود که اتصال از یک
+    پروکسی مورد اعتماد (TRUSTED_PROXY_IPS، پیش‌فرض loopback) آمده باشد، و راست‌ترین
+    مقدار را می‌گیریم، چون پروکسی خودش IP واقعی کلاینت را به انتهای همین هدر اضافه می‌کند.
+    مقدار باید یک IP معتبر باشد؛ متن دلخواه هرگز کلید سطل محدودیت نمی‌شود.
+    """
+    remote_raw = request.remote or "?"
+    remote = _normalize_ip(remote_raw) or remote_raw
     fwd = request.headers.get("X-Forwarded-For", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.remote or "?"
+    if fwd and remote in _trusted_proxies():
+        last = _normalize_ip(fwd.split(",")[-1])
+        if last:
+            return last
+    return remote
 
 
 def _client_log_allowed(ip: str, count: int, has_error: bool = False) -> bool:
@@ -328,7 +372,6 @@ async def handle_client_log(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "throttled": True})
 
     sid = _sanitize_log(data.get("sid", ""))[:12] or "?"
-    build = _sanitize_log(data.get("build", ""))[:24] or "?"
 
     for ev in events:
         if not isinstance(ev, dict):
@@ -346,8 +389,10 @@ async def handle_webapp_auth(request: web.Request) -> web.Response:
 
     try:
         payload = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return _json_error(400, "invalid json")
+    if not isinstance(payload, dict):
+        return _json_error(400, "بدنه باید یک شیء JSON باشد")
 
     init_data = payload.get("init_data") or payload.get("initData")
     # ⚠️ تشخیصی: این خط دقیقاً می‌گه سرور چی گرفته (طول init_data، وجود هدرهای
@@ -364,17 +409,17 @@ async def handle_webapp_auth(request: web.Request) -> web.Response:
     if not init_data:
         session = _resolve_user_session(request, payload)
         if session:
-            return web.json_response(session)
+            return web.json_response(_with_publish_flag(session))
         return _json_error(400, "init_data الزامی است")
 
     auth_result = auth.authenticate_webapp(init_data, settings.TOKEN)
     if not auth_result:
         session = _resolve_user_session(request, payload)
         if session:
-            return web.json_response(session)
+            return web.json_response(_with_publish_flag(session))
         return _json_error(401, "داده‌های تلگرام نامعتبر است")
 
-    return web.json_response(auth_result)
+    return web.json_response(_with_publish_flag(auth_result))
 
 
 async def handle_session(request: web.Request) -> web.Response:
@@ -385,10 +430,28 @@ async def handle_session(request: web.Request) -> web.Response:
         f"SessOK: uid={session.get('telegram_id')} adm={session.get('is_admin')} "
         f"verified={0 if session.get('unverified') else 1} role={session.get('role')}"
     )
-    return web.json_response(session)
+    return web.json_response(_with_publish_flag(session))
 
 
 # ================= آپلود تصویر =================
+
+_UPLOAD_LIMITER = None
+
+
+def _upload_limiter() -> UploadLimiter:
+    global _UPLOAD_LIMITER
+    if _UPLOAD_LIMITER is None:
+        from signal_bot.config import settings
+        _UPLOAD_LIMITER = UploadLimiter(getattr(settings, "UPLOAD_MAX_INFLIGHT", 4))
+    return _UPLOAD_LIMITER
+
+
+def _upload_daily_cap(session) -> int:
+    """سقف روزانه‌ی آپلود برای غیرادمین: دو برابر سهمیه‌ی سیگنال نقش، و حداقل UPLOAD_DAILY_MIN."""
+    from signal_bot.config import settings
+    role_daily = int((session.get("quota") or {}).get("daily_limit") or 0)
+    return max(int(getattr(settings, "UPLOAD_DAILY_MIN", 20)), 2 * role_daily)
+
 
 async def handle_image_upload(request: web.Request) -> web.Response:
     session = _resolve_user_session(request)
@@ -398,7 +461,22 @@ async def handle_image_upload(request: web.Request) -> web.Response:
     # هم میزبانی فایل دلخواه روی دامنه‌ی خودتون.
     if not _require_verified(session):
         return _json_error(401, "برای آپلود باید از داخل تلگرام وارد شده باشی")
+    if not _can_publish_from_web(session):
+        return _json_error(403, "آپلود تصویر سیگنال فقط برای ادمین و نقش‌های مجاز است")
 
+    uid = int(session["telegram_id"])
+    cap = None if session.get("is_admin") else _upload_daily_cap(session)
+    limiter = _upload_limiter()
+    ok, why = limiter.try_acquire(uid, cap)
+    if not ok:
+        return _json_error(429, why)
+    try:
+        return await _process_upload(request, session)
+    finally:
+        limiter.release()
+
+
+async def _process_upload(request: web.Request, session) -> web.Response:
     try:
         reader = await request.multipart()
         field = await reader.next()
@@ -408,7 +486,7 @@ async def handle_image_upload(request: web.Request) -> web.Response:
         raw_bytes = await field.read()
     except Exception as e:
         logger.warning(f"UploadReadErr: {e}")
-        return _json_error(400, f"خطا در خواندن فایل: {e}")
+        return _json_error(400, "خواندن فایل ناموفق بود؛ دوباره تلاش کن")  # متن استثنا به کلاینت نمی‌رود
 
     if not raw_bytes or len(raw_bytes) == 0:
         return _json_error(400, "فایل تصویر خالی است")
@@ -421,7 +499,10 @@ async def handle_image_upload(request: web.Request) -> web.Response:
     # ⚠️ فال‌بک محلی حالا داخل image_upload._upload_bytes متمرکز شده (نگاه
     # کن به services/image_upload.py) — این تابع دیگه لازم نیست بدونه
     # Supabase تنظیم هست یا نه؛ فقط صدا می‌زنه و نتیجه رو چک می‌کنه.
-    public_url = await image_upload.upload_web_image(raw_bytes, filename)
+    try:
+        public_url = await image_upload.upload_web_image(raw_bytes, filename)
+    except ImageRejected as e:
+        return _json_error(400, str(e))
 
     if not public_url:
         return _json_error(500, "خطا در پردازش و ذخیره تصویر")
@@ -440,19 +521,17 @@ async def handle_staff_list(request: web.Request) -> web.Response:
 
 
 async def handle_staff_add(request: web.Request) -> web.Response:
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _json_error(400, "invalid json")
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
 
     if not _require_admin(request, body):
         return _json_error(403, "دسترسی فقط برای ادمین")
 
-    try:
-        target_uid = int(body.get("user_id"))
-        role = str(body.get("role", "admin")).strip()
-    except (ValueError, TypeError):
+    target_uid = _to_id(body.get("user_id")) if isinstance(body, dict) else None
+    if target_uid is None:
         return _json_error(400, "user_id عددی و role الزامی است")
+    role = str(body.get("role", "admin")).strip()
 
     ok = auth.add_or_update_staff(target_uid, role)
     return web.json_response({"ok": ok}) if ok else _json_error(500, "ثبت با خطا مواجه شد")
@@ -462,9 +541,8 @@ async def handle_staff_delete(request: web.Request) -> web.Response:
     if not _require_admin(request):
         return _json_error(403, "دسترسی فقط برای ادمین")
 
-    try:
-        target_uid = int(request.match_info["user_id"])
-    except (ValueError, TypeError):
+    target_uid = _path_int(request, "user_id")
+    if target_uid is None:
         return _json_error(400, "user_id نامعتبر است")
 
     ok = auth.remove_staff(target_uid)
@@ -510,11 +588,56 @@ async def handle_signals_get(request: web.Request) -> web.Response:
     return web.json_response(raw_list)
 
 
-async def handle_signals_create(request: web.Request) -> web.Response:
+def _can_publish_from_web(session) -> bool:
+    """S4: ثبت سیگنال و آپلود تصویر از وب‌اپ فقط برای ادمین و نقش‌های مجاز.
+
+    همان قاعده‌ی اعتماد اعلان‌ها (announce.trust_reason): ادمین، VIP Helper، و نقش‌های
+    auto-publish (Guardian/Alpha/OG). کاربر عادی (Rookie/Explorer) از وب نمی‌تواند سیگنال
+    بگذارد؛ باید از ربات ثبت کند که مسیر تأیید دارد. هر خطای تشخیص ⇒ رد (fail-closed).
+    """
+    if not session or session.get("unverified"):  # هویت تأییدنشده هرگز حق ثبت ندارد
+        return False
+    try:
+        if session.get("is_admin"):
+            return True
+        from signal_bot.services import access
+        from signal_bot.db import users_repo
+        uid = int(session["telegram_id"])
+        return bool(access.can_review_signals(uid) or access.is_auto_publish_role(users_repo.get_role(uid)))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"PublishGateErr: err={e}")
+        return False
+
+
+def _with_publish_flag(session: dict) -> dict:
+    """فلگ‌های رابط برای پاسخ نشست: can_publish و نام بات (برای دکمه‌ی «ثبت از ربات»).
+    فقط برای نمایش است؛ هیچ تصمیم امنیتی روی آن‌ها گرفته نمی‌شود (گیت واقعی در خود هندلرهاست)."""
+    from signal_bot.config import settings
+    out = dict(session)
+    out["can_publish"] = _can_publish_from_web(session)
+    out["bot_username"] = (getattr(settings, "TELEGRAM_BOT_USERNAME", "") or "").lstrip("@")
+    return out
+
+
+async def _read_json_object(request: web.Request):
+    """بدنه‌ی JSON باید یک «شیء» باشد. (body, None) یا (None, پاسخ ۴۰۰).
+
+    قبلاً هر هندلر جداگانه `await request.json()` می‌کرد و فقط بعضی نوع را می‌سنجیدند؛ بدنه‌ی `[]` یا `"s"`
+    روی ایجاد/ویرایش سیگنال و ایجاد مقاله AttributeError و ۵۰۰ می‌داد.
+    """
     try:
         body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _json_error(400, "invalid json")
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return None, _json_error(400, "invalid json")
+    if not isinstance(body, dict):
+        return None, _json_error(400, "بدنه باید یک شیء JSON باشد")
+    return body, None
+
+
+async def handle_signals_create(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
 
     session = _resolve_user_session(request, body)
     if not session:
@@ -524,6 +647,8 @@ async def handle_signals_create(request: web.Request) -> web.Response:
     # اعتبار کالرهای واقعی، و دور زدن سهمیه با عوض کردن آیدی.
     if not _require_verified(session):
         return _json_error(403, "برای ثبت سیگنال باید از داخل تلگرام وارد شده باشی")
+    if not _can_publish_from_web(session):
+        return _json_error(403, "ثبت سیگنال از وب‌اپ فقط برای ادمین و نقش‌های مجاز است؛ از ربات ثبت کن")
 
     quota = session.get("quota", {})
     if not session.get("is_admin") and quota.get("remaining_signals", 0) <= 0:
@@ -538,8 +663,15 @@ async def handle_signals_create(request: web.Request) -> web.Response:
 
     if not session.get("is_admin") or "owner_telegram_id" not in payload:
         payload["owner_telegram_id"] = session["telegram_id"]
-    if not payload.get("caller_name"):
+    if not session.get("is_admin") or not payload.get("caller_name"):  # عضو عادی نمی‌تواند خود را با نام دیگری نشان دهد
         payload["caller_name"] = session.get("display_name") or session.get("first_name") or session.get("username")
+
+    try:
+        payload = validation.validate_signal_payload(payload, is_admin=bool(session.get("is_admin")))
+        if "risk_level" in body:
+            validation.check_risk(body.get("risk_level"))
+    except validation.SignalValidationError as e:
+        return _json_error(400, str(e))
 
     try:
         sid = signals.create_signal(**payload)
@@ -550,14 +682,15 @@ async def handle_signals_create(request: web.Request) -> web.Response:
     # دیتابیس ربات نمی‌شد و در بخش چت اصلاً دیده نمی‌شد. مقصر اصلی یکی از
     # دو علامتی بود که گزارش شد.
     from signal_bot.services import site_sync
-    synced = site_sync.push_signal_from_site(
+    synced = await asyncio.to_thread(
+        site_sync.push_signal_from_site,
         site_signal_id=sid,
         owner_telegram_id=payload["owner_telegram_id"],
         coin=payload.get("coin"),
         direction=payload.get("direction"),
         note=payload.get("note", ""),
         channel=payload.get("channel", "alt"),
-        risk_level=body.get("risk_level", "low"),
+        risk_level=body.get("risk_level") if body.get("risk_level") in validation.RISK_VALUES else "low",
         created_at=payload.get("created_at"),
         display_name=session.get("display_name"),
         username=session.get("username"),
@@ -566,14 +699,41 @@ async def handle_signals_create(request: web.Request) -> web.Response:
         f"SigNew: sid={sid} coin={payload.get('coin')} img={bool(payload.get('before_img'))} "
         f"by={payload['owner_telegram_id']} botSync={'ok' if synced else 'FAIL'}"
     )
+
+    # ⚠️ ردیابی قیمت: فقط اگه CA داده شده و entry_price دستی ست نشده، خودکار
+    # واکشی می‌کنیم — به‌صورت fire-and-forget (asyncio.create_task) تا دکمه‌ی
+    # «ثبت سیگنال» معطل یه فراخوانی شبکه‌ای (تا ۱۰ ثانیه) نمونه. جزئیات و
+    # تصمیم‌های طراحی در PRICE_TRACKING_DESIGN.md.
+    ca = payload.get("contract_address")
+    if ca and not payload.get("entry_price"):
+        asyncio.create_task(_fetch_and_store_entry_price(sid, ca))
+
     return web.json_response({"id": sid, "bot_synced": synced})
 
 
-async def handle_signals_edit(request: web.Request) -> web.Response:
+async def _fetch_and_store_entry_price(signal_id: int, contract_address: str) -> None:
+    """
+    پس‌زمینه، بدون مسدودکردن پاسخ HTTP: قیمت لحظه‌ی ثبت سیگنال را از
+    detect_chain_and_price می‌گیرد و ذخیره می‌کند. خطا یا نبود قیمت فقط
+    لاگ می‌شود — سیگنال بدون قیمت ورود می‌ماند (مثل امروز، بدون کرش).
+    """
+    from signal_bot.services.price_feed import detect_chain_and_price
     try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _json_error(400, "invalid json")
+        chain, price = await detect_chain_and_price(contract_address)
+    except Exception as e:
+        logger.warning(f"EntryPriceFetchErr: sid={signal_id} ca={contract_address} err={e}")
+        return
+    if chain and price is not None:
+        signals.set_entry_price(signal_id, chain=chain, entry_price=price)
+        logger.info(f"EntryPriceSet: sid={signal_id} chain={chain} price={price}")
+    else:
+        logger.info(f"EntryPriceNotFound: sid={signal_id} ca={contract_address}")
+
+
+async def handle_signals_edit(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
 
     if not _require_admin(request, body):
         return _json_error(403, "دسترسی فقط برای ادمین")
@@ -588,6 +748,10 @@ async def handle_signals_edit(request: web.Request) -> web.Response:
     clean = {k: v for k, v in body.items() if k in signals._EDITABLE_FIELDS}
     if not clean:
         return _json_error(400, "هیچ فیلد قابل‌ویرایشی ارسال نشده")
+    try:
+        clean = validation.validate_signal_payload(clean, is_admin=True, partial=True)
+    except validation.SignalValidationError as e:
+        return _json_error(400, str(e))
 
     try:
         ok = signals.edit_signal(signal_id, **clean)
@@ -595,13 +759,18 @@ async def handle_signals_edit(request: web.Request) -> web.Response:
     except (ValueError, json.JSONDecodeError) as e:
         return _json_error(400, str(e))
 
+    # همون منطق ثبت: اگه CA تازه یا عوض شده و entry_price دستی نیومده،
+    # قیمت ورود دوباره واکشی می‌شه (آدرس عوض شده یعنی قیمت قبلی بی‌ربطه).
+    ca = clean.get("contract_address")
+    if ok and ca and not clean.get("entry_price"):
+        asyncio.create_task(_fetch_and_store_entry_price(signal_id, ca))
+
     return web.json_response({"ok": ok}) if ok else _json_error(404, "signal not found")
 
 
 async def handle_trader_dossier(request: web.Request) -> web.Response:
-    try:
-        trader_id = int(request.match_info["user_id"])
-    except (ValueError, TypeError):
+    trader_id = _path_int(request, "user_id")
+    if trader_id is None:
         return _json_error(400, "شناسه تریدر نامعتبر است")
 
     logger.info(f"DossierReq: target_uid={trader_id}")
@@ -616,10 +785,9 @@ async def handle_signals_result(request: web.Request) -> web.Response:
     signal_id = _path_int(request, "id")
     if signal_id is None:
         return _json_error(400, "شناسه سیگنال نامعتبر است")
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _json_error(400, "invalid json")
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
 
     if not _require_owner_or_admin(request, signal_id, body):
         return _json_error(403, "فقط صاحب سیگنال یا ادمین")
@@ -627,6 +795,7 @@ async def handle_signals_result(request: web.Request) -> web.Response:
     try:
         result_text = body.get("result", "")
         status = body.get("outcome_status", "open")
+        result_text = validation.validate_result(result_text, status)
         ok = signals.set_result(signal_id, result_text, status)
     except (ValueError, AttributeError) as e:
         return _json_error(400, str(e))
@@ -636,7 +805,7 @@ async def handle_signals_result(request: web.Request) -> web.Response:
     bot_synced = False
     if ok:
         from signal_bot.services import site_sync
-        bot_synced = site_sync.push_result_from_site(signal_id, result_text, status)
+        bot_synced = await asyncio.to_thread(site_sync.push_result_from_site, signal_id, result_text, status)
     logger.info(
         f"SigResult: sid={signal_id} res={result_text} stat={status} "
         f"botSync={'ok' if bot_synced else 'skip'}"
@@ -712,8 +881,7 @@ async def handle_content_get(request: web.Request) -> web.Response:
     key = request.match_info["key"]
     if key not in _ALLOWED_CONTENT_KEYS:
         return _json_error(404, "کلید نامعتبر است")
-    value = kv.kv_get(key)
-    return web.json_response(json.loads(value) if value else [])
+    return web.json_response(content.list_items(key))
 
 
 async def handle_content_post(request: web.Request) -> web.Response:
@@ -721,10 +889,9 @@ async def handle_content_post(request: web.Request) -> web.Response:
     if key not in _ALLOWED_CONTENT_KEYS:
         return _json_error(404, "کلید نامعتبر است")
 
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _json_error(400, "داده ارسالی نامعتبر است")
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
 
     session = _require_admin(request, body)
 
@@ -739,23 +906,50 @@ async def handle_content_post(request: web.Request) -> web.Response:
     if not title or not text:
         return _json_error(400, "عنوان و متن مقاله الزامی است")
 
-    raw_items = kv.kv_get(key)
-    items = json.loads(raw_items) if raw_items else []
+    # ⚠️ تیک «ارسال به همه‌ی کاربران بات»: فقط JSON `true` واقعی. رشته‌ی "false" در
+    # پایتون truthy است — با `bool(...)` ساده، «false» ارسال همگانی می‌کرد.
+    want_announce = body.get("announce") is True and key == "articles"
+    if want_announce and not session.get("is_super_admin"):
+        # ارسال همگانی جزو دستورات سطح ۱ است (فقط ADMIN_IDS)؛ *قبل از* ساخت مقاله رد
+        # می‌شود تا مقاله‌ای بی‌صدا بدون ارسال منتشر نشود.
+        return _json_error(403, "ارسال همگانی فقط برای مدیر ارشد مجاز است")
 
-    new_item = {
-        "id": int(datetime.now().timestamp()),
-        "title": title,
-        "body": text,
-        "desc": text[:140] + ("..." if len(text) > 140 else ""),
-        "image": image,
-        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
-    }
+    new_item = content.add_item(key, title, text, image)
+    logger.info(f"ContentAdd: key={key} id={new_item['id']} title='{title[:25]}' by={session.get('telegram_id')} "
+                f"announce={want_announce}")
 
-    items.insert(0, new_item)
-    kv.kv_set(key, json.dumps(items, ensure_ascii=False))
-    logger.info(f"ContentAdd: key={key} id={new_item['id']} title='{title[:25]}' by={session.get('telegram_id')}")
+    result = {"ok": True, "item": new_item}
+    if want_announce:
+        from signal_bot.services import announce as announce_svc
+        result["announce"] = announce_svc.announce_article(new_item["id"])
+        new_item["announced"] = result["announce"]["status"] == "queued"
+    return web.json_response(result)
 
-    return web.json_response({"ok": True, "item": new_item})
+
+async def handle_article_announce_preview(request: web.Request) -> web.Response:
+    """GET /site/content/announce-preview — تعداد دریافت‌کنندگان، برای تأییدیه (فقط مدیر ارشد)."""
+    session = _require_admin(request)
+    if not session or not session.get("is_super_admin"):
+        return _json_error(403, "فقط مدیر ارشد")
+    from signal_bot.services import announce as announce_svc
+    return web.json_response(announce_svc.article_audience_preview())
+
+
+async def handle_article_announce(request: web.Request) -> web.Response:
+    """POST /site/content/articles/{id}/announce — ارسالِ یک مقاله‌ی منتشرشده (برای وقتی تیک را
+    فراموش کرده یا ارسال آن لحظه خاموش بود). فقط مدیر ارشد؛ هر مقاله فقط یک‌بار."""
+    session = _require_admin(request)
+    if not session or not session.get("is_super_admin"):
+        return _json_error(403, "فقط مدیر ارشد")
+    item_id = _path_int(request, "id")
+    if item_id is None:
+        return _json_error(400, "شناسه نامعتبر است")
+    from signal_bot.services import announce as announce_svc
+    out = announce_svc.announce_article(item_id)
+    if out["status"] == "not-found":
+        return _json_error(404, "مقاله یافت نشد")
+    logger.info(f"ArticleAnnounceReq: id={item_id} status={out['status']} by={session.get('telegram_id')}")
+    return web.json_response(out)
 
 
 async def handle_content_delete(request: web.Request) -> web.Response:
@@ -766,19 +960,12 @@ async def handle_content_delete(request: web.Request) -> web.Response:
     if not _require_admin(request):
         return _json_error(403, "دسترسی فقط برای ادمین")
 
-    try:
-        target_id = int(request.match_info["item_id"])
-    except (ValueError, TypeError):
+    target_id = _path_int(request, "item_id")
+    if target_id is None:
         return _json_error(400, "شناسه آیتم نامعتبر است")
 
-    raw_items = kv.kv_get(key)
-    items = json.loads(raw_items) if raw_items else []
-    new_items = [it for it in items if it.get("id") != target_id]
-
-    if len(new_items) == len(items):
+    if not content.delete_item(key, target_id):
         return _json_error(404, "آیتم یافت نشد")
-
-    kv.kv_set(key, json.dumps(new_items, ensure_ascii=False))
     logger.info(f"ContentDel: key={key} id={target_id}")
 
     return web.json_response({"ok": True})
@@ -840,7 +1027,99 @@ async def handle_diag(request: web.Request) -> web.Response:
     })
 
 
+_CSP_POLICY = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; "
+    "connect-src 'self'; frame-ancestors 'self' https://*.telegram.org https://telegram.org; "
+    "base-uri 'self'; form-action 'self'; object-src 'none'; report-uri /site/csp-report"
+)
+_CSP_REPORT_MAX = 8192
+
+
+@web.middleware
+async def _error_backstop_mw(request: web.Request, handler):
+    """پشتیبان: هر استثنای پیش‌بینی‌نشده به یک JSON تمیز تبدیل می‌شود (نه متن «Server got itself in trouble»).
+
+    ریشه‌ی باگ‌ها همچنان باید در نقطه‌ی ورود اصلاح شود (_to_id، اعتبارسنجی)؛ این فقط جلوی نشت و ناسازگاری
+    فرانت‌اند را می‌گیرد. traceback کامل همیشه لاگ می‌شود، پس چیزی پنهان نمی‌ماند.
+    OverflowError (عدد بیش از INTEGER) = ورودی بد کاربر ⇒ ۴۰۰ نه ۵۰۰.
+    """
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except asyncio.CancelledError:
+        raise
+    except OverflowError:
+        logger.warning(f"Backstop400: {request.method} {request.path} OverflowError")
+        return _json_error(400, "مقدار عددی نامعتبر است")
+    except Exception as e:  # noqa: BLE001
+        logger.exception(f"Backstop500: {request.method} {request.path}: {type(e).__name__}: {e}")
+        return _json_error(500, "خطای داخلی سرور")
+
+
+@web.middleware
+async def _security_headers_mw(request: web.Request, handler):
+    """S10: هدرهای امنیتی پایه روی همه‌ی پاسخ‌ها؛ CSP فقط روی صفحه‌ی اصلی.
+
+    CSP پیش‌فرض Report-Only است (گزارش به /site/csp-report). با CSP_ENFORCE=1 اجباری می‌شود.
+    'unsafe-inline' لازم است چون هندلرهای onclick در HTML و الگوهای JS هنوز inline‌اند؛
+    پس CSP جلوی بارگذاری اسکریپت خارجی، خروج داده با fetch به دامنه‌ی دیگر، و <base> را می‌گیرد.
+    """
+    try:
+        resp = await handler(request)
+    except web.HTTPException as ex:  # 404/405 از router به‌صورت استثنا می‌آیند
+        _apply_security_headers(ex, request)
+        raise
+    _apply_security_headers(resp, request)
+    return resp
+
+
+def _apply_security_headers(resp, request) -> None:
+    try:
+        h = resp.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("Referrer-Policy", "no-referrer")
+        if request.path == "/" and (resp.content_type or "") == "text/html":
+            from signal_bot.config import settings
+            name = ("Content-Security-Policy" if getattr(settings, "CSP_ENFORCE", False)
+                    else "Content-Security-Policy-Report-Only")
+            h.setdefault(name, _CSP_POLICY)
+    except Exception:  # noqa: BLE001 — هدر نباید هیچ پاسخی را خراب کند
+        pass
+
+
+async def handle_csp_report(request: web.Request) -> web.Response:
+    """گزارش‌گیر CSP: همیشه ۲۰۴ (برای جلوگیری از کاوش)؛ بدنه‌ی بزرگ ۴۱۳؛ لاگ کوتاه و محدود به نرخ."""
+    ip = _client_ip(request)
+    if not _client_log_allowed(ip, 1):
+        return web.Response(status=204)
+    buf = b""
+    while len(buf) <= _CSP_REPORT_MAX:
+        chunk = await request.content.read(_CSP_REPORT_MAX + 1 - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    if len(buf) > _CSP_REPORT_MAX:
+        return web.Response(status=413)
+    try:
+        data = json.loads(buf) if buf else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return web.Response(status=204)
+    rep = data.get("csp-report", data) if isinstance(data, dict) else {}
+    if isinstance(rep, dict):
+        logger.warning(
+            f"CSPReport: directive={str(rep.get('violated-directive'))[:80]} "
+            f"blocked={str(rep.get('blocked-uri'))[:120]} doc={str(rep.get('document-uri'))[:120]}"
+        )
+    return web.Response(status=204)
+
+
 def register(app: web.Application):
+    app.middlewares.append(_error_backstop_mw)
+    app.middlewares.append(_security_headers_mw)
+    app.router.add_post("/site/csp-report", handle_csp_report)
     app.router.add_get("/", handle_index)
 
     if os.path.exists(_STATIC_DIR):
@@ -863,6 +1142,10 @@ def register(app: web.Application):
     app.router.add_post("/site/signals/{id}/result", handle_signals_result)
     app.router.add_delete("/site/signals/{id}", handle_signals_delete)
     app.router.add_get("/site/leaderboard", handle_leaderboard)
+    # ⚠️ ترتیب مهم است: مسیرِ ثابت «announce-preview» باید *قبل* از الگوی {key} ثبت شود،
+    # وگرنه aiohttp آن را به‌عنوان key=«announce-preview» به handle_content_get می‌دهد.
+    app.router.add_get("/site/content/announce-preview", handle_article_announce_preview)
+    app.router.add_post("/site/content/articles/{id}/announce", handle_article_announce)
     app.router.add_get("/site/content/{key}", handle_content_get)
     app.router.add_post("/site/content/{key}", handle_content_post)
     app.router.add_delete("/site/content/{key}/{item_id}", handle_content_delete)

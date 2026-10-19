@@ -25,6 +25,8 @@ const App = {
     signalSubTab: 'active',
     searchQuery: '',
     session: null,
+    signalsLoaded: false,   // اولین پاسخ دریافت شد؟ (تا آن زمان: حالت بارگذاری، نه «خالی»)
+    signalsError: false,    // آخرین بارگذاری شکست خورد؟ (داده‌ی قبلی حفظ می‌شود)
     signals: [],
     leaderboardType: 'callers',
     leaderboardData: { callers: [], signal_givers: [] },
@@ -96,6 +98,49 @@ const App = {
     }
   },
 
+  // ══════════════════════════════════════════════════════════════════════
+  // لینک مستقیم از اعلان‌های بات: SITE_URL/?open=signal_123  یا  ?open=article_9
+  // ⚠️ قبلاً هیچ مسیریابی نبود (سرور start_param را برمی‌گرداند ولی هیچ JS ای
+  // نمی‌خواند). ورودی عمداً با regex سخت‌گیرانه اعتبارسنجی می‌شود (فقط
+  // signal|article + عدد)، و پارامتر بعد از خواندن پاک می‌شود تا refresh دوباره
+  // پنجره را باز نکند. هر مورد ناموفق (سیگنال در فید نیست، مقاله حذف شده) بی‌صدا
+  // رد می‌شود — اپ باید همیشه عادی بالا بیاید.
+  // ══════════════════════════════════════════════════════════════════════
+  async handleDeepLink() {
+    try {
+      const open = new URLSearchParams(window.location.search || '').get('open');
+      if (!open) return false;
+      try { window.history.replaceState(null, '', window.location.pathname + (window.location.hash || '')); } catch (e) {}
+      const m = /^(signal|article)_(\d{1,12})$/.exec(open);
+      if (!m) {
+        if (window.MHLog) MHLog.warn('DEEPLINK', 'invalid', { open: String(open).slice(0, 40) });
+        return false;
+      }
+      const id = Number(m[2]);
+      if (m[1] === 'signal') {
+        if (!(this.state.signals || []).some(s => s.id === id)) {
+          if (window.MHLog) MHLog.info('DEEPLINK', 'signalNotInFeed', { id });
+          return false;
+        }
+        window.Views.openSignalDetails(id);
+      } else {
+        if (!(this.state.articles || []).length) {
+          try { this.state.articles = (await window.API.getContent('articles')) || []; } catch (e) { this.state.articles = []; }
+        }
+        if (!this.state.articles.some(a => Number(a.id) === id)) {
+          if (window.MHLog) MHLog.info('DEEPLINK', 'articleNotFound', { id });
+          return false;
+        }
+        window.Views.openArticleReader(id);
+      }
+      if (window.MHLog) MHLog.info('DEEPLINK', 'opened', { kind: m[1], id });
+      return true;
+    } catch (e) {
+      if (window.MHLog) MHLog.error('DEEPLINK', 'err', { msg: e.message || String(e) });
+      return false;
+    }
+  },
+
   async init() {
     if (this._initialized) return;
     this._initialized = true;
@@ -135,6 +180,8 @@ const App = {
       }
       this.state.session = session;
 
+      // حالت بارگذاری قبل از شروع درخواست: تا پاسخ، لیست «در حال بارگذاری» است (نه خالیِ بی‌نشانه)
+      if (window.Views && typeof Views.renderSignalsList === 'function') Views.renderSignalsList();
       await this.loadSignals();
       this.updateUserInterface();
 
@@ -148,6 +195,8 @@ const App = {
           Views.renderCurrent();
         }
       }
+
+      if (window.Views) await this.handleDeepLink();
 
       const tgUid = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
       const isAdm = Boolean(session?.is_admin || session?.is_super_admin);
@@ -233,6 +282,8 @@ const App = {
 
     const isSuper = Boolean(s?.is_super_admin === true || quota?.is_super_admin === true);
     const isAdmin = Boolean(isSuper || s?.is_admin === true || quota?.is_admin === true || s?.role === 'admin');
+    // U3/S4: ثبت سیگنال از وب فقط برای کسانی که سرور اجازه داده (ادمین، VIP Helper، Guardian/Alpha/OG)
+    const canPublish = Boolean(isAdmin || s?.can_publish === true);
 
     let roleKey = 'rookie';
     if (isSuper) {
@@ -265,22 +316,41 @@ const App = {
     if (profileUser) profileUser.textContent = username ? `@${username.replace('@', '')}` : '—';
     if (profileId) profileId.textContent = tid ? String(tid) : '—';
     
-    const displayRole = isSuper ? '👑 Super Admin' : (isAdmin ? '💎 مدیر سیستم' : (quota?.display_role || 'عضو رسمی'));
+    const displayRole = isSuper ? '👑 مدیر ارشد' : (isAdmin ? '💎 مدیر سیستم' : (quota?.display_role || 'عضو رسمی'));
     if (profileRole) profileRole.textContent = displayRole;
     if (profileQuota) {
       const consumed = quota?.signals_today || 0;
       const total = isAdmin ? 999 : (quota?.daily_limit || 5);
-      profileQuota.textContent = `${consumed} از ${total} مصرف شده`;
+      // ۹۹۹ مقدار نگهبان برای ادمین‌ها (بدون سقف) است؛ به‌جای «۰ از ۹۹۹» نامحدود نشان داده می‌شود
+      profileQuota.textContent = !canPublish ? 'ثبت از ربات' : (total >= 999 ? `نامحدود · ${consumed} امروز` : `${consumed} از ${total} مصرف شده`);
     }
 
     if (headerAdmin) headerAdmin.style.display = isAdmin ? 'inline-block' : 'none';
     if (adminSec) adminSec.style.display = isAdmin ? 'block' : 'none';
-    if (adminFab) adminFab.style.display = isAdmin ? 'flex' : 'none';
+    const botBtn = document.getElementById('profileBotBtn');
+    if (botBtn) {
+      const bot = String(s?.bot_username || '').replace(/^@/, '');
+      botBtn.style.display = (!canPublish && bot) ? 'inline-block' : 'none';
+      botBtn.onclick = () => { if (bot && window.TGBridge) TGBridge.openLink(`https://t.me/${bot}`); };
+    }
+    this.syncFab(canPublish);
+  },
+
+  // دکمه‌ی شناور «+» فقط برای ثبت سیگنال است: فقط روی تب سیگنال و فقط برای ادمین.
+  // قبلاً روی تب مقالات هم نشان داده می‌شد و فرم «سیگنال» را باز می‌کرد.
+  syncFab(isAdmin) {
+    const fab = document.getElementById('adminFabBtn');
+    if (!fab) return;
+    const adm = typeof isAdmin === 'boolean'
+      ? isAdmin
+      : Boolean(this.state.session?.can_publish === true || this.state.session?.is_admin || this.state.session?.is_super_admin);
+    fab.style.display = (adm && this.state.currentTab === 'signals') ? 'flex' : 'none';
   },
 
   switchTab(tabName) {
     this.haptic('selection');
     this.state.currentTab = tabName;
+    this.syncFab();
 
     if (window.Views && typeof Views.closeBottomSheet === 'function') {
       Views.closeBottomSheet();
@@ -327,10 +397,27 @@ const App = {
       // زده نشده بود. همین یه خط، چند دور دیباگ رو به بیراهه برد.
       if (!window.API || typeof API.getSignals !== 'function') {
         if (window.MHLog) MHLog.error('APP', 'loadSignalsSkipped', { reason: 'API missing' });
+        this.state.signalsError = true;
+        this.state.signalsLoaded = true;
         return;
       }
 
       const res = await API.getSignals();
+      if (res === null) {
+        // ⚠️ خطای شبکه/سرور: داده‌ی قبلی را نگه می‌داریم و خطا را نشان می‌دهیم.
+        // قبلاً لیست را خالی می‌کرد و کاربر «سیگنالی نیست» می‌دید.
+        this.state.signalsError = true;
+        this.state.signalsLoaded = true;
+        if (window.MHLog) MHLog.error('APP', 'loadSignalsFail', { kept: (this.state.signals || []).length });
+        // شمارنده‌ی کال‌های باز: اگر داده‌ای نداریم «صفر» گمراه‌کننده است؛ «—» یعنی نامشخص
+        if (!(this.state.signals || []).length) {
+          const cb = document.getElementById('activeCountBadge');
+          if (cb) cb.textContent = '—';
+        }
+        return;
+      }
+      this.state.signalsError = false;
+      this.state.signalsLoaded = true;
       this.state.signals = Array.isArray(res) ? res : (res?.items || res?.signals || res?.feed || []);
       
       const openCount = (this.state.signals || []).filter(s => {
@@ -349,7 +436,8 @@ const App = {
       }
     } catch (e) {
       if (window.logEvent) window.logEvent('APP', 'loadSignalsErr', { err: e.message || e });
-      this.state.signals = [];
+      this.state.signalsError = true;
+      this.state.signalsLoaded = true;
     }
   }
 };
@@ -360,6 +448,35 @@ const App = {
  *   می‌کردن و همیشه رد می‌شدن. این خط باید *قبل از* App.init() باشه.
  * ══════════════════════════════════════════════════════════════════════ */
 window.App = App;
+
+// کلید Esc مودال را می‌بندد (دسترس‌پذیری صفحه‌کلید و دسکتاپ)
+// کلیک فرستنده‌ی مودال (برای بازگرداندن فوکوس بعد از بستن). کلیک‌های داخل مودال باز ثبت نمی‌شوند.
+document.addEventListener('click', (e) => {
+  const ov = document.getElementById('modalOverlay');
+  if (ov && ov.classList.contains('show')) return;
+  const t = e.target && e.target.closest ? e.target.closest('button, a, [onclick]') : null;
+  if (t) window.__modalTrigger = t;
+}, true);
+
+document.addEventListener('keydown', (e) => {
+  const ov = document.getElementById('modalOverlay');
+  if (!ov || !ov.classList.contains('show') || !window.Modals) return;
+  if (e.key === 'Escape') { window.Modals.closeModal(); return; }
+  if (e.key !== 'Tab') return;
+  // تله‌ی فوکوس: Tab از آخرین عنصر به اولین و Shift+Tab برعکس، داخل مودال می‌ماند.
+  // عناصر داخل بخش بسته‌ی <details> و ورودی مخفی فایل حذف می‌شوند.
+  const box = ov.querySelector('.modal-box');
+  if (!box) return;
+  const focusables = [...box.querySelectorAll('button, input, select, textarea, a[href], summary')]
+    .filter((el) => !el.disabled && el.type !== 'hidden' && !el.classList.contains('file-native-hidden')
+      && !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  const inside = box.contains(active);
+  if (e.shiftKey && (active === first || !inside)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (active === last || !inside)) { e.preventDefault(); first.focus(); }
+});
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => App.init());

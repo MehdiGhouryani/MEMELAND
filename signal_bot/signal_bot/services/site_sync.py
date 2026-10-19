@@ -36,7 +36,7 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
                                direction, signal_type: str, note: str = "",
                                channel: str = "alt", tier: str = "free",
                                photo_url=None, caller_name: str = None,
-                               risk_level: str = "low") -> bool:
+                               risk_level: str = "low", created_at: str = None) -> bool:
     """بعد از تأیید (دستی یا خودکار) یه سیگنال، این رو صدا بزن. هیچ‌وقت raise
     نمی‌کنه؛ ولی True/False برمی‌گردونه تا فراخوان بفهمه سینک واقعاً موفق بوده
     یا نه (قبلاً همیشه None بود و شکست کاملاً بی‌صدا می‌موند).
@@ -50,6 +50,11 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
                 owner_telegram_id=owner_telegram_id, caller_name=caller_name, channel=channel,
                 coin=coin or "", direction=direction, tier=tier, note=note or "", before_img=photo_url,
                 source="bot", bot_signal_id=bot_signal_id, risk_level=risk_level,
+                # ⚠️ بک‌فیل/resync باید created_at *اصلی* را بدهند. بدون آن، ردیف سایت
+                # «همین لحظه» ساخته می‌شد و سیگنال ماه‌های پیش مثل سیگنال تازه به نظر
+                # می‌رسید ⇒ اعلام انبوه سیگنال‌های قدیمی به مشترکین. مسیر عادی (تأیید
+                # لحظه‌ای) None می‌دهد و پیش‌فرض «همین لحظه» همان رفتار درست است.
+                created_at=created_at,
             )
             # 🚨 فیکس: لینک معکوس (bot.signals.site_signal_id) اینجا هیچ‌وقت
             # ست نمی‌شد — فقط جهت رفت (site.signals.bot_signal_id) ست می‌شد.
@@ -349,7 +354,7 @@ async def reconcile(dry_run: bool = False) -> dict:
             bot_signal_id=sid, owner_telegram_id=uid, coin=coin, direction=direction,
             signal_type=signal_type, note=description or "", photo_url=None,
             channel=channel or "alt", caller_name=users_repo.get_full_name(uid),
-            risk_level=risk_level or "low",
+            risk_level=risk_level or "low", created_at=signals_repo.get_created_at(sid),
         )
         stats["bot_to_site" if ok else "bot_failed"] += 1
 

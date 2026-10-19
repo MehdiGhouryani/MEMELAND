@@ -14,35 +14,43 @@ from signal_bot.site.db import get_db
 
 def kv_get(key: str):
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT value FROM kv_store WHERE key=?", (key,))
-    row = c.fetchone()
-    conn.close()
-    return row[0] if row else None
+    try:
+        c = conn.cursor()
+        c.execute("SELECT value FROM kv_store WHERE key=?", (key,))
+        row = c.fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
 
 
 def kv_set(key: str, value: str):
     conn = get_db()
-    conn.execute(
-        "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-        (key, value, datetime.utcnow().isoformat()),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (key, value, datetime.utcnow().isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def kv_delete(key: str):
     conn = get_db()
-    conn.execute("DELETE FROM kv_store WHERE key=?", (key,))
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("DELETE FROM kv_store WHERE key=?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def kv_list(prefix: str = ""):
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT key FROM kv_store WHERE key LIKE ?", (prefix + "%",))
-    keys = [r[0] for r in c.fetchall()]
-    conn.close()
-    return keys
+    try:
+        c = conn.cursor()
+        c.execute("SELECT key FROM kv_store WHERE key LIKE ?", (prefix + "%",))
+        keys = [r[0] for r in c.fetchall()]
+        return keys
+    finally:
+        conn.close()

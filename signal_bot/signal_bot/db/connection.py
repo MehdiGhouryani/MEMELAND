@@ -6,7 +6,18 @@ from signal_bot.config import settings
 
 
 def get_db():
-    return sqlite3.connect(settings.DB_FILE)
+    # ⚠️ همان سخت‌سازی که دور اول روی site.db انجام شد: timeout=۵ ثانیه‌ی
+    # پیش‌فرض و journal_mode=DELETE یعنی خواننده و نویسنده همدیگر را بلاک
+    # می‌کنند. با اضافه‌شدن کارگر صف اعلان (که هم‌زمان با هندلرها می‌نویسد)،
+    # WAL لازم است تا «database is locked» پیش نیاید.
+    conn = sqlite3.connect(settings.DB_FILE, timeout=8.0)
+    for pragma in ("PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL",
+                   "PRAGMA busy_timeout = 8000"):
+        try:
+            conn.execute(pragma)
+        except sqlite3.Error:
+            pass   # فایل‌سیستم شبکه‌ای بدون WAL — به حالت پیش‌فرض برمی‌گردد
+    return conn
 
 
 def init_db():

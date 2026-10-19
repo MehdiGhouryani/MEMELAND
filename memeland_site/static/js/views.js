@@ -37,6 +37,34 @@ const Views = {
   // ⚠️ فیچر جدید (فیلتر ⚙️): بازه‌های ثابت به‌صورت پنجره‌ی متحرک (rolling)
   // حساب می‌شن (مثلاً «این هفته» یعنی ۷ روز گذشته، نه از شنبه‌ی تقویمی) —
   // ساده‌تره و از پیچیدگی مرزهای منطقه‌زمانی جلوگیری می‌کنه.
+  // ⚠️ فرمت‌کننده‌های ردیابی قیمت (PRICE_TRACKING_DESIGN.md). جدا از بقیه‌ی
+  // پروژه چون قیمت میم‌کوینی معمولاً خیلی کوچیکه (مثلاً $0.00004120) — یه
+  // toFixed(2) ساده همه‌شون رو صفر نشون می‌ده.
+  fmtTokenPrice(p) {
+    if (p == null || isNaN(p)) return '—';
+    const num = Number(p);
+    if (num === 0) return '$0';
+    if (num >= 1) return '$' + num.toFixed(2);
+    // اعداد زیر ۱ دلار: تا ۸ رقم اعشار، ولی صفرهای اضافه‌ی انتهایی حذف بشن.
+    let s = num.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+    return '$' + s;
+  },
+
+  formatRelativeTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const diffMs = Date.now() - d.getTime();
+    if (diffMs < 0) return 'همین الان';
+    const min = Math.floor(diffMs / 60000);
+    if (min < 1) return 'همین الان';
+    if (min < 60) return `${min} دقیقه پیش`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr} ساعت پیش`;
+    const day = Math.floor(hr / 24);
+    return `${day} روز پیش`;
+  },
+
   _isWithinTimeRange(createdAt, range) {
     if (range === 'all' || !createdAt) return true;
     const created = new Date(createdAt);
@@ -49,12 +77,41 @@ const Views = {
     return true;
   },
 
+  // تلاش مجدد بارگذاری سیگنال‌ها (از بنر خطا)
+  async retrySignals() {
+    await App.loadSignals();
+    Views.renderSignalsList();
+  },
+
+  // کارت خطا با دکمه‌ی تلاش مجدد. retryExpr یک عبارت JS ثابت از کد ماست (نه ورودی کاربر).
+  errorBlock(message, retryExpr) {
+    return `<div role="alert" style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12px;">
+      <div style="font-size:24px; margin-bottom:8px; opacity:0.7;">📡</div>
+      <div style="margin-bottom:12px; line-height:1.7;">${escapeHtml(message)}</div>
+      <button class="btn btn-secondary" style="width:auto; padding:8px 16px;" onclick="${retryExpr}">تلاش مجدد</button>
+    </div>`;
+  },
+
   renderSignalsList() {
     const listEl = document.getElementById('signalsFeedList');
     if (!listEl) return;
 
     const isClosed = App.state.signalSubTab === 'closed';
     const allSignals = App.state.signals || [];
+    // حالت‌های بارگذاری/خطا: «خالی» فقط وقتی نشان داده می‌شود که پاسخ واقعاً آمده باشد.
+    if (!App.state.signalsLoaded) {
+      listEl.innerHTML = '<div style="text-align:center; padding:32px; color:var(--text-muted); font-size:12px;">در حال بارگذاری سیگنال‌ها…</div>';
+      return;
+    }
+    if (App.state.signalsError && allSignals.length === 0) {
+      listEl.innerHTML = Views.errorBlock('اتصال به سرور برقرار نشد.', 'Views.retrySignals()');
+      return;
+    }
+    const staleBanner = App.state.signalsError
+      ? '<div role="status" style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.3); border-radius:var(--radius-sm); padding:9px 12px; margin-bottom:10px; font-size:11.5px;">'
+        + '<span style="color:var(--text-muted);">⚠️ اتصال برقرار نشد؛ داده‌ها ممکن است قدیمی باشند.</span>'
+        + '<button class="btn btn-secondary" style="width:auto; padding:6px 10px; font-size:10.5px;" onclick="Views.retrySignals()">تلاش مجدد</button></div>'
+      : '';
     const f = App.state.signalFilters || { sort: 'newest', timeRange: 'all', channel: 'all', risk: 'all' };
 
     // ⚠️ شمارش دلیلِ حذف. چرا لازم شد: تو لاگ سرور خطی مثل
@@ -114,7 +171,7 @@ const Views = {
       </div>` : '';
 
     if (list.length === 0) {
-      listEl.innerHTML = filterNotice + `
+      listEl.innerHTML = staleBanner + filterNotice + `
         <div style="text-align:center; padding:44px 20px; color:var(--text-muted); font-size:12px;">
           <div style="font-size:28px; margin-bottom:8px; opacity:0.6;">⚡</div>
           ${hiddenByFilters > 0
@@ -125,10 +182,27 @@ const Views = {
       return;
     }
 
-    listEl.innerHTML = filterNotice + list.map(s => {
+    listEl.innerHTML = staleBanner + filterNotice + list.map(s => {
       const statusKey = String(s.outcome_status || s.status || 'open').toLowerCase();
-      const roiClass = statusKey === 'win' ? 'roi-win' : (statusKey === 'loss' ? 'roi-loss' : 'roi-open');
-      const roiText = escapeHtml(s.result ? s.result : 'در حال معامله');
+      // ⚠️ بازبینی UI: چهار وضعیت ساده برای همه‌ی کاربران (تازه‌کار و حرفه‌ای):
+      // سود / ضرر / باز / منقضی. درصد زنده با ▲▼ هم نشان داده می‌شود (نه فقط رنگ).
+      let roiClass, roiText;
+      if (statusKey === 'win' || statusKey === 'loss') {
+        roiClass = statusKey === 'win' ? 'roi-win' : 'roi-loss';
+        roiText = (statusKey === 'win' ? '✅ سود' : '❌ ضرر') + (s.result ? ' ' + escapeHtml(s.result) : '');
+      } else if (s.price_tracking_active && s.current_price != null && s.entry_price) {
+        const pct = ((s.current_price - s.entry_price) / s.entry_price) * 100;
+        roiClass = pct >= 0 ? 'roi-win' : 'roi-loss';
+        // مقدار مطلق + فلش: علامت منفی در متن راست‌به‌چپ جابه‌جا می‌شد («15.0%- ▼»)
+        roiText = (pct >= 0 ? '▲ ' : '▼ ') + Math.abs(pct).toFixed(1) + '%';
+      } else if (s.entry_price != null && s.current_price != null) {
+        // پیگیری قیمت تمام شده (بیش از ۷ روز): آخرین قیمت ثبت‌شده است، نه زنده
+        roiClass = 'roi-open';
+        roiText = 'منقضی';
+      } else {
+        roiClass = 'roi-open';
+        roiText = 'باز';
+      }
       const caller = escapeHtml(s.caller_name || 'تیم تحلیلی');
       const callerId = s.owner_telegram_id || null;
       const coinTitle = escapeHtml(s.coin || '—');
@@ -149,19 +223,34 @@ const Views = {
         ? `<span class="caller-chip" onclick="event.stopPropagation(); Dossier.show(${callerId})" style="cursor:pointer; font-weight:600; color:var(--accent-light);">👤 ${caller}</span>`
         : `<span>👤 ${caller}</span>`;
 
+      const RISK = { low: ['ریسک کم', 'risk-low'], medium: ['ریسک متوسط', 'risk-medium'], high: ['ریسک زیاد', 'risk-high'] };
+      const [riskText, riskCls] = RISK[riskLevel] || RISK.low;
+      const when = Views.formatRelativeTime(s.created_at);
+      const metaHtml = [callerPart, `<span class="risk-tag ${riskCls}">${riskText}</span>`,
+                        when ? `<span class="card-when">${escapeHtml(when)}</span>` : '']
+        .filter(Boolean).join('<span class="meta-sep">·</span>');
+      const entryTxt = s.entry_price != null ? Views.fmtTokenPrice(s.entry_price) : null;
+      const curTxt = s.current_price != null ? Views.fmtTokenPrice(s.current_price) : null;
+      const priceLine = entryTxt
+        ? `<div class="card-prices">
+              <span>ورود <b dir="ltr">${escapeHtml(entryTxt)}</b></span>
+              ${curTxt ? `<span class="card-prices-arrow">←</span><span>الان <b dir="ltr">${escapeHtml(curTxt)}</b></span>` : ''}
+            </div>`
+        : '';
+
       return `
         <div class="card-atomic" onclick="Views.openSignalDetails(${s.id})">
           <div class="card-atomic-top">
             <div class="token-meta">
-              <span class="token-name">${coinTitle}</span>
+              <span class="token-name" dir="ltr">${coinTitle}</span>
               <span class="badge-chain">${channelTitle}</span>
               ${s.tier === 'vip' ? '<span class="badge-vip">VIP</span>' : ''}
-              ${riskLevel === 'high' ? '<span class="badge-risk-high">🔴 پرریسک</span>' : ''}
             </div>
             <div class="roi-badge ${roiClass}">${roiText}</div>
           </div>
+          ${priceLine}
           <div class="card-atomic-bottom">
-            ${callerPart}
+            <div class="card-meta">${metaHtml}</div>
             ${caPart}
           </div>
         </div>
@@ -199,14 +288,15 @@ const Views = {
     const coinTitle = escapeHtml(s.coin || s.symbol || '—');
     const channelTitle = escapeHtml((s.channel || s.category || 'DEX').toUpperCase());
     const contractAddr = s.contract_address || s.ca || null;
-    const buyLink = safeUrl(s.buy_link || s.link || null);
+    const buyLink = safeUrl(s.buy_link || s.link || null);  // برای href (escape شده)
+    const buyLinkRaw = safeUrlRaw(s.buy_link || s.link || null);  // خام، برای TGBridge.openLink
     const chartImg = s.before_img || s.image || null;
     const noteText = escapeHtml(s.note || '').replace(/\n/g, '<br>');
     const riskLevel = s.risk_level || 'low';
 
     body.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; font-weight:700;">${coinTitle}</h3>
+        <h3 style="font-size:17px; font-weight:700;"><span dir="ltr">${coinTitle}</span></h3>
         <div style="display:flex; gap:6px;">
           <span class="badge-chain">${channelTitle}</span>
           ${riskLevel === 'high' ? '<span class="badge-risk-high">🔴 پرریسک</span>' : ''}
@@ -231,6 +321,34 @@ const Views = {
           <button class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:10.5px; margin-right:8px;" onclick="Views.copyContractFromEl(this.previousElementSibling)">کپی</button>
         </div>` : ''
       }
+
+      ${(() => {
+        // ⚠️ پنل ردیابی قیمت (PRICE_TRACKING_DESIGN.md). فقط وقتی نشان داده
+        // می‌شود که قیمت ورود واقعاً واکشی شده باشد (entry_price != null) —
+        // اگر هنوز در حال واکشی پس‌زمینه است یا اصلاً پیدا نشد، این بخش
+        // بی‌صدا حذف می‌شود، نه یک جای خالیِ گیج‌کننده.
+        if (!contractAddr || s.entry_price == null) return '';
+        const entry = s.entry_price;
+        const cur = s.current_price;
+        const active = s.price_tracking_active;
+        const pct = (cur != null) ? ((cur - entry) / entry) * 100 : null;
+        const pctColor = pct == null ? 'var(--text-muted)' : (pct >= 0 ? 'var(--green)' : 'var(--red)');
+        const pctText = pct == null ? '' : `${pct >= 0 ? '▲ ' : '▼ '}${Math.abs(pct).toFixed(1)}%`;
+        const rel = Views.formatRelativeTime(s.price_updated_at);
+        const timeLabel = rel ? (active ? rel : `${rel} · آپدیت متوقف شد`) : '';
+        return `
+          <div style="display:flex; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); margin-bottom:12px; overflow:hidden;">
+            <div style="flex:1; padding:10px 12px; text-align:center; border-left:1px solid var(--border);">
+              <div style="font-size:9.5px; color:var(--text-muted); margin-bottom:4px;">قیمت ورود</div>
+              <div class="mono" style="font-size:12.5px; font-weight:700; color:var(--text);">${Views.fmtTokenPrice(entry)}</div>
+            </div>
+            <div style="flex:1; padding:10px 12px; text-align:center;">
+              <div style="font-size:9.5px; color:var(--text-muted); margin-bottom:4px;">${active ? 'قیمت لحظه‌ای' : 'آخرین قیمت ثبت‌شده'}</div>
+              <div class="mono" style="font-size:12.5px; font-weight:700; color:var(--text);">${Views.fmtTokenPrice(cur)}${pctText ? ` <span style="color:${pctColor}; font-size:10.5px;">${pctText}</span>` : ''}</div>
+              ${timeLabel ? `<div style="font-size:9px; color:var(--text-dim); margin-top:3px;">${escapeHtml(timeLabel)}</div>` : ''}
+            </div>
+          </div>`;
+      })()}
 
       ${noteText ? `<p style="font-size:12.5px; line-height:1.8; color:var(--text-muted); margin-bottom:16px; white-space:pre-line;">${noteText}</p>` : ''}
 
@@ -266,7 +384,7 @@ const Views = {
       ${isAdmin ? `
         <div class="admin-actions-grid" style="border-top:1px solid var(--border); padding-top:14px; margin-top:14px;">
           <button class="btn btn-secondary" onclick="Modals.openUpdateResult(${s.id})">🎯 ثبت نتیجه</button>
-          <button class="btn btn-secondary" style="color:var(--red); border-color:rgba(244,63,94,0.2);" onclick="Modals.deleteSignalAction(${s.id})">🗑️ حذف سیگنال</button>
+          <button class="btn-link-danger" onclick="Modals.deleteSignalAction(${s.id})">🗑️ حذف سیگنال</button>
         </div>` : ''
       }
     `;
@@ -278,7 +396,7 @@ const Views = {
     if (window.TGBridge && typeof TGBridge.showDockActions === 'function') {
       const mainText = buyLink ? 'خرید مستقیم در صرافی ↗' : (contractAddr ? 'کپی آدرس کانترکت (CA)' : null);
       const onMainClick = buyLink 
-        ? () => TGBridge.openLink(buyLink)
+        ? () => TGBridge.openLink(buyLinkRaw)
         : (contractAddr ? () => Views.copyContract(contractAddr) : null);
 
       const secondaryText = (buyLink && contractAddr) ? 'کپی آدرس کانترکت (CA)' : null;
@@ -431,11 +549,17 @@ const Views = {
       try {
         App.state.leaderboardData = await API.getLeaderboard();
       } catch (e) {
-        App.state.leaderboardData = { callers: [], signal_givers: [] };
+        App.state.leaderboardData = null;
       }
     }
 
+    if (App.state.leaderboardData === null) {
+      listEl.innerHTML = Views.errorBlock('اتصال به سرور برقرار نشد.', 'Views.renderLeaderboard()');
+      return;
+    }
     const isCallers = App.state.leaderboardType === 'callers';
+    const capEl = document.getElementById('leaderboardCaption');
+    if (capEl) capEl.style.display = isCallers ? 'block' : 'none';
     const rows = isCallers ? (App.state.leaderboardData?.callers || []) : (App.state.leaderboardData?.signal_givers || []);
 
     if (!rows || rows.length === 0) {
@@ -455,7 +579,7 @@ const Views = {
           </div>
           <div class="card-atomic-bottom">
             <span>${escapeHtml(r.count || 0)} کال ثبت‌شده</span>
-            <span>${escapeHtml(r.tier ? r.tier.toUpperCase() : 'BRONZE')}</span>
+            <span>${r.tier ? escapeHtml([r.tier_badge, ({ gold: 'طلایی', silver: 'نقره‌ای', bronze: 'برنزی', diamond: 'الماسی' })[r.tier] || r.tier].filter(Boolean).join(' ')) : ''}</span>
           </div>
         </div>
       `).join('');
@@ -501,12 +625,17 @@ const Views = {
       if (!App.state.strategies || !App.state.strategies.length) {
         listEl.innerHTML = '<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت استراتژی‌ها...</div>';
         try {
-          App.state.strategies = await API.getContent('strategies');
+          const res = await API.getContent('strategies');
+          App.state.strategies = res === null ? null : (Array.isArray(res) ? res : []);
         } catch (e) {
-          App.state.strategies = [];
+          App.state.strategies = null;
         }
       }
 
+      if (App.state.strategies === null) {
+        listEl.innerHTML = Views.errorBlock('اتصال به سرور برقرار نشد.', 'Views.renderAcademy()');
+        return;
+      }
       if (!App.state.strategies || App.state.strategies.length === 0) {
         listEl.innerHTML = '<div style="text-align:center; padding:32px; color:var(--text-muted); font-size:12px;">ستاپ تحلیلی ثبت نشده است.</div>';
         return;
@@ -533,12 +662,17 @@ const Views = {
       if (!App.state.articles || !App.state.articles.length) {
         listEl.innerHTML = adminActionHeader + '<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت مقالات...</div>';
         try {
-          App.state.articles = await API.getContent('articles');
+          const res = await API.getContent('articles');
+          App.state.articles = res === null ? null : (Array.isArray(res) ? res : []);
         } catch (e) {
-          App.state.articles = [];
+          App.state.articles = null;
         }
       }
 
+      if (App.state.articles === null) {
+        listEl.innerHTML = adminActionHeader + Views.errorBlock('اتصال به سرور برقرار نشد.', 'Views.renderAcademy()');
+        return;
+      }
       if (!App.state.articles || App.state.articles.length === 0) {
         listEl.innerHTML = adminActionHeader + '<div style="text-align:center; padding:32px; color:var(--text-muted); font-size:12px;">مقاله‌ای ثبت نشده است.</div>';
         return;
@@ -625,6 +759,9 @@ const Views = {
 
         ${isAdmin ? `
           <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:10px;">
+            ${window.Modals?.isSuperAdmin?.() ? (art.announced
+              ? `<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; text-align:center;">✅ برای کاربران بات ارسال شده</div>`
+              : `<button class="btn btn-secondary" style="margin-bottom:8px;" onclick="Modals.announceArticleAction(${art.id})">📣 ارسال به کاربران بات</button>`) : ''}
             <button class="btn btn-secondary" style="color:var(--red); border-color:rgba(244,63,94,0.2);" onclick="Modals.deleteArticleAction(${art.id})">
               🗑️ حذف این مقاله
             </button>

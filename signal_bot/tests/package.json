@@ -1,0 +1,6 @@
+{
+  "name": "memeland-webapp-tests",
+  "private": true,
+  "description": "تست‌های DOM وب‌اپ (jsdom). نصب: npm install   |   اجرا: node test_webapp_dom.js",
+  "devDependencies": { "jsdom": "^24.0.0" }
+}

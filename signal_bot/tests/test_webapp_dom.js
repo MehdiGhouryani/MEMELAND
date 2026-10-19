@@ -1,0 +1,448 @@
+// تست‌های DOM وب‌اپ: حالت بارگذاری/خطا، تلاش مجدد، محافظت از دوبار-ارسال،
+// بازخورد خطای شبکه، و دسترس‌پذیری لمسی/زوم. اجرا: node tests/test_webapp_dom.js
+const fs = require('fs'), path = require('path');
+const { createApp, settle, sleep, ROOT } = require('./webapp_dom.js');
+
+let pass = 0, fail = 0;
+const results = [];
+const check = (name, cond, detail = '') => {
+  cond ? pass++ : fail++;
+  results.push([name, !!cond]);
+  console.log((cond ? '  PASS  ' : '  FAIL  ') + name + (detail ? `   [${detail}]` : ''));
+};
+
+const SUPER_SESSION = { telegram_id: 2088114041, is_admin: true, is_super_admin: true, role: 'admin' };
+const SIG = { id: 1, coin: '$PEPE', outcome_status: 'open', channel: 'dex', risk_level: 'low',
+              created_at: new Date().toISOString() };
+
+// route پایه: احراز هویت و سشن موفق، بقیه‌ی درخواست‌ها بر اساس override
+function baseRoute(override = {}) {
+  return async (method, url, body, requests) => {
+    for (const [pattern, handler] of Object.entries(override)) {
+      const [m, p] = pattern.split(' ');
+      if (method === m && url.includes(p)) return handler(method, url, body, requests);
+    }
+    if (url.includes('/site/auth')) return { json: { ...SUPER_SESSION, token: 't' } };
+    if (url.includes('/site/session')) return { json: SUPER_SESSION };
+    if (url.includes('/site/signals') && method === 'GET') return { json: [SIG] };
+    if (url.includes('/site/content/articles') && method === 'GET') return { json: [] };
+    if (url.includes('/site/content/strategies') && method === 'GET') return { json: [] };
+    if (url.includes('/site/leaderboard')) return { json: { callers: [], signal_givers: [] } };
+    return { json: {} };
+  };
+}
+
+const listText = (w) => (w.document.getElementById('signalsFeedList') || {}).textContent || '';
+const bodyText = (w) => w.document.body.textContent || '';
+const countPost = (requests, p) => requests.filter(r => r.method === 'POST' && r.url.includes(p)).length;
+
+async function t1_boot_regression() {
+  console.log('\n=== ۱) بوت و رندر پایه (رگرسیون) ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  check('بوت بدون خطا و لیست سیگنال رندر شد', listText(w).includes('PEPE'), listText(w).slice(0, 60));
+}
+
+async function t2_signals_network_error_shows_error_not_empty() {
+  console.log('\n=== ۲) قطع شبکه هنگام بارگذاری سیگنال‌ها ===');
+  const { w } = await createApp({ route: baseRoute({ 'GET /site/signals': () => 'throw' }) });
+  await settle();
+  const txt = listText(w);
+  check('خطای شبکه با پیام خطا نشان داده می‌شود (نه «سیگنال موجود نیست»)',
+        !txt.includes('موجود نیست'), txt.slice(0, 80));
+  check('دکمه‌ی تلاش مجدد وجود دارد', /تلاش مجدد|تلاش دوباره/.test(txt), txt.slice(0, 80));
+}
+
+async function t3_stale_data_kept_on_failure() {
+  console.log('\n=== ۳) خطای بازبارگذاری: داده‌ی قبلی حفظ می‌شود ===');
+  let fail = false;
+  const { w } = await createApp({ route: baseRoute({
+    'GET /site/signals': () => (fail ? 'throw' : { json: [SIG] }) }) });
+  await settle();
+  fail = true;
+  // دقیقاً همان ترتیب pull-to-refresh در app.js: بارگذاری، سپس رندر (حتی وقت خطا)
+  await w.App.loadSignals();
+  w.Views.renderSignalsList();
+  await settle(10);
+  check('بعد از خطا، سیگنال قبلی هنوز نمایش داده می‌شود', listText(w).includes('PEPE'), listText(w).slice(0, 60));
+  check('و به کاربر گفته می‌شود داده قدیمی است', /قدیمی|آخرین|اتصال/.test(listText(w)), listText(w).slice(0, 80));
+}
+
+async function t4_loading_state_before_first_load() {
+  console.log('\n=== ۴) حالت بارگذاری قبل از اولین پاسخ ===');
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { w } = await createApp({ route: baseRoute({
+    'GET /site/signals': async () => { await gate; return { json: [SIG] }; } }) });
+  await sleep(20);
+  const txt = listText(w);
+  check('تا اولین پاسخ، پیام «سیگنال موجود نیست» نشان داده نمی‌شود', !txt.includes('موجود نیست'), txt.slice(0, 80));
+  check('و پیام بارگذاری نشان داده می‌شود', /بارگذاری|در حال/.test(txt), txt.slice(0, 60));
+  release(); await settle();
+}
+
+async function t5_double_tap_creates_one_signal() {
+  console.log('\n=== ۵) دوبار ضربه روی «ثبت سیگنال» فقط یک سیگنال می‌سازد ===');
+  const { w, requests } = await createApp({ route: baseRoute({
+    'POST /site/signals': async () => { await sleep(40); return { json: { id: 9, bot_synced: true } }; } }) });
+  await settle();
+  w.Modals.openAddSignalModal();
+  w.document.getElementById('newCoin').value = '$DOUBLE';
+  const p1 = w.Modals.submitNewSignal();
+  await sleep(5);
+  const btn = w.document.getElementById('btnSubmitSignal');
+  check('هنگام ارسال، دکمه غیرفعال و با برچسب «در حال ارسال» است', !!btn && btn.disabled === true && /در حال ارسال/.test(btn.textContent), btn ? btn.textContent.slice(0, 30) : 'no btn');
+  const p2 = w.Modals.submitNewSignal();
+  await Promise.allSettled([p1, p2]); await settle(10);
+  check('بعد از پاسخ، دکمه دوباره فعال و برچسبش برگشته است', !!w.document.getElementById('btnSubmitSignal') === false || w.document.getElementById('btnSubmitSignal').disabled === false);
+  check('فقط یک POST /site/signals ارسال شد', countPost(requests, '/site/signals') === 1,
+        `POST ها: ${countPost(requests, '/site/signals')}`);
+}
+
+async function t6_network_error_on_submit_is_shown() {
+  console.log('\n=== ۶) قطع شبکه هنگام ثبت سیگنال: کاربر پیام می‌بیند ===');
+  const { w } = await createApp({ route: baseRoute({ 'POST /site/signals': () => 'throw' }) });
+  await settle();
+  w.Modals.openAddSignalModal();
+  w.document.getElementById('newCoin').value = '$OFFLINE';
+  let threw = false;
+  try { await w.Modals.submitNewSignal(); } catch (e) { threw = true; }
+  check('خطای شبکه به‌صورت استثنای مدیریت‌نشده بالا نمی‌آید', !threw);
+  check('و پیام خطای قابل‌فهم به کاربر نشان داده می‌شود',
+        /اتصال|خطا|دوباره/.test(w.document.getElementById('modalBody')?.textContent || '') || w.__alerts.length > 0,
+        (w.document.getElementById('modalBody')?.textContent || '').slice(0, 60));
+  check('مودال ثبت باز می‌ماند تا داده‌ی کاربر از بین نرود',
+        w.document.getElementById('modalOverlay')?.classList.contains('show') === true
+        || w.document.getElementById('newCoin') !== null);
+}
+
+async function t7_double_tap_creates_one_article() {
+  console.log('\n=== ۷) دوبار ضربه روی «انتشار مقاله» فقط یک مقاله می‌سازد ===');
+  const { w, requests } = await createApp({ route: baseRoute({
+    'POST /site/content/articles': async () => { await sleep(40); return { json: { ok: true, item: { id: 3 } } }; } }) });
+  await settle();
+  w.Modals.openAddArticleModal();
+  w.document.getElementById('articleTitle').value = 'T';
+  w.document.getElementById('articleBody').value = 'B';
+  const p1 = w.Modals.submitNewArticle();
+  const p2 = w.Modals.submitNewArticle();
+  await Promise.allSettled([p1, p2]); await settle(10);
+  check('فقط یک POST /site/content/articles ارسال شد', countPost(requests, '/site/content/articles') === 1,
+        `POST ها: ${countPost(requests, '/site/content/articles')}`);
+}
+
+async function t8_articles_network_error_not_shown_as_empty() {
+  console.log('\n=== ۸) قطع شبکه هنگام بارگذاری مقالات ===');
+  const { w } = await createApp({ route: baseRoute({ 'GET /site/content/articles': () => 'throw' }) });
+  await settle();
+  w.App.state.academyTab = 'articles';
+  await w.Views.renderAcademy(); await settle(10);
+  const txt = bodyText(w);
+  check('«مقاله‌ای ثبت نشده است» برای خطای شبکه نمایش داده نمی‌شود', !txt.includes('مقاله‌ای ثبت نشده'));
+  check('خطا با دکمه‌ی تلاش مجدد نشان داده می‌شود', /تلاش مجدد|تلاش دوباره/.test(txt));
+}
+
+async function t9_leaderboard_network_error_not_shown_as_empty() {
+  console.log('\n=== ۹) قطع شبکه هنگام بارگذاری لیدربورد ===');
+  const { w } = await createApp({ route: baseRoute({ 'GET /site/leaderboard': () => 'throw' }) });
+  await settle();
+  await w.Views.renderLeaderboard(); await settle(10);
+  const txt = bodyText(w);
+  check('«هنوز رتبه‌ای ثبت نشده» برای خطای شبکه نمایش داده نمی‌شود', !txt.includes('هنوز رتبه‌ای ثبت نشده'));
+  check('خطا با دکمه‌ی تلاش مجدد نشان داده می‌شود', /تلاش مجدد|تلاش دوباره/.test(txt));
+}
+
+function t10_viewport_allows_zoom() {
+  console.log('\n=== ۱۰) زوم کاربر (دسترس‌پذیری WCAG ۱.۴.۴) ===');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const vp = (html.match(/<meta name="viewport"[^>]*>/) || [''])[0];
+  check('viewport اجازه‌ی زوم می‌دهد (بدون user-scalable=no و maximum-scale)',
+        !/user-scalable\s*=\s*no/i.test(vp) && !/maximum-scale/i.test(vp), vp.slice(0, 110));
+}
+
+function t11_inputs_16px_on_touch() {
+  console.log('\n=== ۱۱) ورودی‌ها روی لمس: ۱۶px (جلوگیری از زوم خودکار iOS) ===');
+  const css = ['style.css', 'roles.css', 'pull_refresh.css']
+    .map(f => fs.readFileSync(path.join(ROOT, 'static', 'css', f), 'utf8')).join('\n');
+  const touchBlock = css.match(/@media\s*\([^)]*pointer:\s*coarse[^)]*\)\s*\{[\s\S]*?\n\}/);
+  const ok = !!touchBlock && /input[^{]*\{[^}]*font-size:\s*16px/.test(touchBlock[0]);
+  check('قاعده‌ی ۱۶px برای ورودی‌ها در حالت لمسی وجود دارد', ok);
+}
+
+function t12_buttons_44px_touch_target() {
+  console.log('\n=== ۱۲) اندازه‌ی هدف لمسی دکمه‌ها (حداقل ۴۴px) ===');
+  const css = fs.readFileSync(path.join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const btn = (css.match(/\.btn\s*\{([^}]*)\}/) || ['', ''])[1];
+  const mh = (btn.match(/min-height:\s*(\d+)px/) || [])[1];
+  check('.btn حداقل ارتفاع ۴۴px دارد', mh && Number(mh) >= 44, mh ? `${mh}px` : 'تعریف نشده');
+}
+
+async function t13_fab_follows_tab_and_role() {
+  console.log('\n=== ۱۳) دکمه‌ی «+» فقط روی تب سیگنال و فقط برای ادمین ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  const fab = () => w.document.getElementById('adminFabBtn');
+  check('ادمین روی تب سیگنال: دکمه‌ی + نمایش داده می‌شود', fab().style.display === 'flex', fab().style.display);
+  w.App.switchTab('academy'); await settle(5);
+  check('روی تب مقالات: دکمه‌ی + پنهان است (قبلاً فرم سیگنال را باز می‌کرد)', fab().style.display === 'none', fab().style.display);
+  w.App.switchTab('signals'); await settle(5);
+  check('برگشت به تب سیگنال: دکمه دوباره نمایش داده می‌شود', fab().style.display === 'flex', fab().style.display);
+}
+
+async function t14_card_redesign() {
+  console.log('\n=== ۱۴) کارت سیگنال: وضعیت‌های ساده، ریسک، زمان، قیمت ورود/فعلی، نماد LTR ===');
+  const now = Date.now();
+  const SIGS = [
+    { id: 11, coin: '$PEPE', outcome_status: 'open', channel: 'dex', risk_level: 'low',
+      created_at: new Date(now - 10 * 60000).toISOString(), entry_price: 0.0000412, current_price: 0.0000553,
+      price_tracking_active: true, caller_name: 'Mehdi', owner_telegram_id: 1 },
+    { id: 12, coin: '$BONK', outcome_status: 'win', result: '+240%', channel: 'alt', risk_level: 'high',
+      created_at: new Date(now - 3 * 3600000).toISOString(), caller_name: 'Sara', owner_telegram_id: 2 },
+    { id: 13, coin: '$WIF', outcome_status: 'open', channel: 'dex', risk_level: 'medium',
+      created_at: new Date(now - 86400000).toISOString(), caller_name: 'Ali', owner_telegram_id: 3 },
+    { id: 15, coin: '$DROP', outcome_status: 'open', channel: 'alt', risk_level: 'high',
+      created_at: new Date(now - 2 * 3600000).toISOString(), entry_price: 1, current_price: 0.85,
+      price_tracking_active: true, caller_name: 'Nima', owner_telegram_id: 5 },
+    { id: 14, coin: '$OLD', outcome_status: 'open', channel: 'dex', risk_level: 'low',
+      created_at: new Date(now - 9 * 86400000).toISOString(), entry_price: 1, current_price: 1.5,
+      price_tracking_active: false, caller_name: 'Reza', owner_telegram_id: 4 },
+  ];
+  const { w } = await createApp({ route: baseRoute({ 'GET /site/signals': () => ({ json: SIGS }) }) });
+  await settle();
+  const cards = w.document.querySelectorAll('#signalsFeedList .card-atomic');
+  const byId = (id) => [...cards].find(c => c.getAttribute('onclick').includes('(' + id + ')'));
+  const t = (id) => (byId(id) || { textContent: '' }).textContent.replace(/\s+/g, ' ');
+  const h = (id) => (byId(id) || { innerHTML: '' }).innerHTML;
+  check('کارت بازِ قیمت‌دار: درصد زنده با ▲ (مقدار مطلق) و قیمت ورود → فعلی', /▲ 34\.2%/.test(t(11)) && /ورود/.test(t(11)) && /الان/.test(t(11)), t(11).slice(0, 80));
+  check('کارت کم‌ریسک: برچسب «ریسک کم» همیشه نمایش داده می‌شود', /ریسک کم/.test(t(11)));
+  check('کارت متوسط: «ریسک متوسط»', /ریسک متوسط/.test(t(13)));
+  // سیگنال بسته‌شده فقط در تب «نتایج و سوابق» دیده می‌شود (رفتار درست فیلتر، نه باگ)
+  w.App.setSignalSubTab('closed'); w.Views.renderSignalsList(); await settle(5);
+  const closedCards = w.document.querySelectorAll('#signalsFeedList .card-atomic');
+  const c12 = [...closedCards].find(c => c.getAttribute('onclick').includes('(12)'));
+  const t12 = c12 ? c12.textContent.replace(/\s+/g, ' ') : '';
+  check('کارت پرریسک در تب سوابق: «ریسک زیاد»', /ریسک زیاد/.test(t12), t12.slice(0, 70));
+  check('نتیجه‌ی بسته‌شده: «✅ سود» با نتیجه', /✅ سود\s*\+240%/.test(t12), t12.slice(0, 70));
+  check('زمان نسبی روی کارت بسته: «ساعت پیش»', /ساعت پیش/.test(t12), t12.slice(0, 70));
+  check('بدون قیمت و بدون آدرس: وضعیت «باز»', /باز/.test(t(13)) && !/ورود/.test(t(13)));
+  // کارت ضرر باز است: باید به تب «کال‌های باز» برگردیم (تب قبلی سوابق بود)
+  w.App.setSignalSubTab('active'); w.Views.renderSignalsList(); await settle(5);
+  const loss = [...w.document.querySelectorAll('#signalsFeedList .card-atomic')].find(c => c.getAttribute('onclick').includes('(15)'));
+  const lossTxt = loss ? loss.textContent.replace(/\s+/g, ' ') : '';
+  check('ضرر زنده: ▼ با مقدار مطلق (بدون علامت منفی در متن)', /▼ 15\.0%/.test(lossTxt) && !/-15/.test(lossTxt), lossTxt.slice(0, 60));
+  check('پیگیری تمام‌شده: «منقضی»، نه «زنده»', /منقضی/.test(t(14)) && !/▲|▼/.test(t(14)), t(14).slice(0, 80));
+  check('زمان نسبی روی کارت باز: «دقیقه پیش»', /دقیقه پیش/.test(t(11)));
+  check('نماد داخل span با dir=ltr است (نه وارونه)', /<span class="token-name" dir="ltr">\$PEPE<\/span>/.test(h(11)));
+  check('حذف برچسب قدیمی «در حال معامله»', !/در حال معامله/.test(w.document.getElementById('signalsFeedList').textContent));
+  const phTxt = w.document.getElementById('tokenSearchInput').placeholder;
+  check('جستجو: بدون $ وارونه‌شونده در placeholder', !phTxt.includes('$'), phTxt);
+  const chipMin = w.getComputedStyle ? null : null;
+  check('کنترل‌های فیلتر در CSS حداقل ۴۴px دارند', /\.filter-chip\s*\{[^}]*min-height:\s*44px/.test(require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8')));
+}
+
+async function t15_form_progressive_disclosure() {
+  console.log('\n=== ۱۵) فرم ثبت: فیلدهای اصلی باز، جزئیات زیر «جزئیات بیشتر» ===');
+  let posted = null;
+  const { w } = await createApp({ route: baseRoute({
+    'POST /site/signals': (m, u, body) => { posted = body; return { json: { id: 77, bot_synced: true } }; } }) });
+  await settle();
+  w.Modals.openAddSignalModal();
+  const det = w.document.querySelector('#modalBody details.form-more');
+  check('بخش «جزئیات بیشتر» وجود دارد و به‌طور پیش‌فرض بسته است', !!det && det.open === false);
+  const ca = w.document.getElementById('newCA');
+  check('آدرس قرارداد بیرون از بخش بسته است (فیلد اصلی)', !!ca && !det.contains(ca));
+  check('توضیحات و لینک داخل بخش «جزئیات» هستند', det.contains(w.document.getElementById('newNote')) && det.contains(w.document.getElementById('newBuyLink')));
+  check('تعداد فیلدهای قابل‌دیدن قبل از باز شدن ≤ ۳ (نماد، شبکه، قرارداد)',
+        [...w.document.querySelectorAll('#modalBody input, #modalBody select, #modalBody textarea')]
+          .filter(e => e.type !== 'file' && e.type !== 'hidden' && !det.contains(e)).length <= 3);
+  w.document.getElementById('newCoin').value = '$SIMPLE';
+  await w.Modals.submitNewSignal(); await settle(5);
+  check('ثبت فقط با نماد (بخش جزئیات بسته) کار می‌کند', posted && posted.coin === '$SIMPLE', JSON.stringify(posted).slice(0, 60));
+}
+
+function t16_escape_closes_modal() {
+  console.log('\n=== ۱۶) کلید Esc مودال را می‌بندد ===');
+  return createApp({ route: baseRoute() }).then(async ({ w }) => {
+    await settle();
+    w.Modals.openAddSignalModal();
+    const ov = () => w.document.getElementById('modalOverlay');
+    check('مودال باز است', ov().classList.contains('show'));
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+    check('Esc مودال را می‌بندد', !ov().classList.contains('show'));
+  });
+}
+
+async function t17_nav_icons_are_svg() {
+  console.log('\n=== ۱۷) آیکون‌های ناوبری SVG و پنهان از خوانش صفحه ===');
+  const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
+  const icons = (html.match(/<span class="nav-icon">[\s\S]*?<\/span>/g) || []);
+  check('هر چهار آیکون ناوبری SVG هستند', icons.length === 4 && icons.every(i => i.includes('<svg')), String(icons.length));
+  check('SVG ها aria-hidden دارند (برچسب متنی کافی است)', icons.every(i => i.includes('aria-hidden="true"')));
+  check('ایموجی در آیکون ناوبری باقی نمانده', !icons.some(i => /[\u{1F300}-\u{1FAFF}]/u.test(i)));
+}
+
+function t18_contrast_wcag_aa() {
+  console.log('\n=== ۱۸) کنتراست متن (WCAG AA ≥ ۴.۵) روی پس‌زمینه‌های واقعی ===');
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const root = (css.match(/:root\s*\{([^}]*)\}/) || ['', ''])[1];
+  const v = (name) => (root.match(new RegExp(name + ':\\s*(#[0-9a-fA-F]{6})')) || [])[1];
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const L = (hx) => { const n = parseInt(hx.slice(1), 16); return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+  const R = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const bgs = [v('--bg-surface'), v('--bg')];
+  for (const name of ['--text', '--text-muted', '--text-dim']) {
+    const fg = v(name);
+    const worst = Math.min(...bgs.map(b => R(fg, b)));
+    check(`${name} روی پس‌زمینه ≥ ۴.۵`, fg && worst >= 4.5, fg ? worst.toFixed(2) : 'یافت نشد');
+  }
+}
+
+function t19_dialog_semantics() {
+  console.log('\n=== ۱۹) معنای دیالوگ و برچسب دکمه‌ی بستن ===');
+  const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
+  check('مودال role=dialog و aria-modal دارد', /class="modal-box"[^>]*role="dialog"[^>]*aria-modal="true"/.test(html));
+  check('دکمه‌ی بستن برچسب قابل‌خواندن دارد', /aria-label="بستن"/.test(html));
+}
+
+async function t20_detail_title_ltr_and_delete_link() {
+  console.log('\n=== ۲۰) جزئیات سیگنال: عنوان LTR، حذف به‌صورت لینک جدا ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  w.App.state.signals = [SIG];
+  w.Views.openSignalDetails(SIG.id); await settle(5);
+  const sheet = w.document.getElementById('sheetContent').innerHTML;
+  check('عنوان نماد داخل span با dir=ltr است ($PEPE، نه PEPE$)', sheet.includes('<span dir="ltr">$PEPE</span>'));
+  const del = w.document.querySelector('#sheetContent .btn-link-danger');
+  check('حذف سیگنال به‌صورت btn-link-danger (لینک جدا) است', !!del && del.textContent.includes('حذف'));
+  check('دکمه‌ی حذف دیگر هم‌ردیف دکمه‌ی اصلی نیست (کلاس btn-secondary ندارد)', !!del && !del.classList.contains('btn-secondary'));
+}
+
+async function t21_file_picker_persian() {
+  console.log('\n=== ۲۱) انتخاب فایل: دکمه‌ی فارسی، ورودی بومی پنهان و کار می‌کند ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  w.Modals.openAddArticleModal(); await settle(5);
+  const btn = w.document.querySelector('#modalBody .file-pick-btn');
+  const inp = w.document.getElementById('articlePhotoInput');
+  check('دکمه‌ی «انتخاب تصویر» فارسی ساخته شد', !!btn && btn.textContent.includes('انتخاب تصویر'));
+  check('ورودی بومی فایل کلاس پنهان دارد', !!inp && inp.classList.contains('file-native-hidden'));
+  let clicked = 0;
+  inp.addEventListener('click', () => { clicked++; });
+  btn.click();
+  check('کلیک دکمه‌ی فارسی ورودی فایل را باز می‌کند', clicked === 1, String(clicked));
+  check('ورودی فایل هنوز رویداد onchange دارد', inp.getAttribute('onchange') && inp.getAttribute('onchange').includes('handleImageUpload'));
+}
+
+async function t22_focus_trap() {
+  console.log('\n=== ۲۲) تله‌ی فوکوس: Tab و Shift+Tab داخل مودال، عنصر دقیق ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  w.Modals.openAddSignalModal(); await settle(5);
+  const box = w.document.querySelector('.modal-box');
+  // ترتیب واقعی عناصر قابل‌فوکوس (همان منطق تله، بدون بخش‌های بسته)
+  const focusables = [...box.querySelectorAll('button, input, select, textarea, summary')]
+    .filter(el => !el.disabled && el.type !== 'hidden' && !el.classList.contains('file-native-hidden')
+      && !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  const key = (k, shift) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, shiftKey: !!shift, bubbles: true }));
+  last.focus();
+  key('Tab');
+  check('Tab از آخرین عنصر دقیقاً به اولین عنصر مودال می‌رود', w.document.activeElement === first,
+        (w.document.activeElement && (w.document.activeElement.id || w.document.activeElement.className)) + ' ≠ ' + (first.id || first.className));
+  first.focus();
+  key('Tab', true);
+  check('Shift+Tab از اولین عنصر دقیقاً به آخرین عنصر مودال می‌رود', w.document.activeElement === last,
+        (w.document.activeElement && (w.document.activeElement.id || w.document.activeElement.className)) + ' ≠ ' + (last.id || last.className));
+  w.document.activeElement.blur();
+  key('Tab');
+  check('فوکوس خارج از مودال (بعد از blur) با Tab به اولین عنصر داخل مودال برمی‌گردد', w.document.activeElement === first,
+        String(w.document.activeElement && (w.document.activeElement.id || w.document.activeElement.tagName)));
+}
+
+function t23_touch_areas_and_css_contracts() {
+  console.log('\n=== ۲۳) ناحیه‌ی لمسی چیپ‌ها و قراردادهای CSS ===');
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  check('ناحیه‌ی لمسی چیپ کپی/کالر به ۴۴px گسترش می‌یابد (::after با inset منفی)',
+        /\.ca-chip::after,\s*\.caller-chip::after\s*\{[^}]*inset:\s*-4px\s+-6px/.test(css));
+  check('ورودی فایل بومی دیده نمی‌شود اما در DOM می‌ماند', /\.file-native-hidden\s*\{[^}]*opacity:\s*0/.test(css));
+  check('چک‌باکس ارسال همگانی حداقل ۲۲px است', /width:22px;\s*height:22px/.test(require('fs').readFileSync(require('path').join(ROOT, 'static', 'js', 'modals.js'), 'utf8')));
+}
+
+async function t24_leaderboard_caller_rows() {
+  console.log('\n=== ۲۴) لیدربورد: شکل واقعی پاسخ سرور (بدون امتیاز/برد ساختگی) ===');
+  // همان کلیدهای get_top_callers در site/ratings.py: caller_telegram_id، caller_name، avg_rating، count، tier، tier_badge
+  const LB = { callers: [
+    { caller_telegram_id: 1, caller_name: 'Mehdi', avg_rating: 4.5, count: 12, tier: 'gold', tier_badge: '🥇' },
+    { caller_telegram_id: 2, caller_name: 'Sara', avg_rating: 4.2, count: 9, tier: null, tier_badge: null } ], signal_givers: [] };
+  const { w } = await createApp({ route: baseRoute({ 'GET /site/leaderboard': () => ({ json: LB }) }) });
+  await settle();
+  w.App.switchTab('leaderboard'); await settle(10);
+  const txt = w.document.getElementById('leaderboardFeedList').textContent.replace(/\s+/g, ' ');
+  check('سطح تعیین‌شده: نشان سرور و نام فارسی (🥇 طلایی)', txt.includes('🥇 طلایی'), txt.slice(0, 90));
+  check('کالر بی‌سطح: هیچ سطح ساختگی («برنزی») نشان داده نمی‌شود', !txt.includes('برنزی'));
+  check('امتیاز و برد ساختگی نمایش داده نمی‌شود (سرور این فیلدها را نمی‌فرستد)', !/امتیاز|برد/.test(txt));
+  check('تعداد سیگنال‌ها نمایش داده می‌شود', txt.includes('12 کال ثبت‌شده'));
+  const cap = w.document.getElementById('leaderboardCaption');
+  check('توضیح رتبه‌بندی برای فهرست کالرها دیده می‌شود', !!cap && cap.style.display === 'block' && cap.textContent.includes('میانگین امتیاز'));
+}
+
+async function t25_profile_quota_and_role_text() {
+  console.log('\n=== ۲۵) پروفایل: سهمیه‌ی ادمین «نامحدود»، نقش فارسی ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  const quota = w.document.getElementById('profileQuotaText').textContent;
+  const role = w.document.getElementById('profileRoleText').textContent;
+  check('سهمیه‌ی ادمین «نامحدود» است، نه «۰ از ۹۹۹»', quota.includes('نامحدود') && !quota.includes('999'), quota);
+  check('نقش مدیر ارشد به فارسی است', role.includes('مدیر ارشد') && !role.includes('Super'), role);
+}
+
+async function t26_focus_returns_to_opener() {
+  console.log('\n=== ۲۶) بستن مودال فوکوس را به فرستنده برمی‌گرداند ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  const opener = w.document.createElement('button');
+  opener.textContent = 'باز کن';
+  w.document.body.appendChild(opener);
+  opener.addEventListener('click', () => w.Modals.openAddSignalModal());
+  opener.focus();
+  opener.click(); await settle(5);
+  check('مودال باز شد', w.document.getElementById('modalOverlay').classList.contains('show'));
+  // کاربر داخل مودال ضربه می‌زند: فوکوس از فرستنده به یک فیلد مودال می‌رود (رفتار واقعی موبایل)
+  w.document.getElementById('newCoin').focus();
+  check('فوکوس داخل مودال است (پیش‌شرط)', w.document.activeElement === w.document.getElementById('newCoin'));
+  w.Modals.closeModal(); await settle(5);
+  check('بعد از بستن، فوکوس به فرستنده برگشت', w.document.activeElement === opener,
+        String(w.document.activeElement && (w.document.activeElement.textContent || w.document.activeElement.tagName)));
+}
+
+function t27_filled_accent_contrast_from_css() {
+  console.log('\n=== ۲۷) کنتراست سفید روی رنگ تأکید پرشده (از خود فایل CSS) ===');
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const solid = (css.match(/--accent-solid:\s*(#[0-9a-fA-F]{6})/) || [])[1];
+  check('متغیر --accent-solid تعریف شده', !!solid, String(solid));
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const L = (hx) => { const n = parseInt(hx.slice(1), 16); return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+  const r = 1.05 / (L(solid) + 0.05);
+  check('سفید روی --accent-solid ≥ ۴.۵ است (WCAG AA)', r >= 4.5, r.toFixed(2));
+  check('دکمه‌ی اصلی، برچسب ادمین و شمارنده از رنگ پرشده استفاده می‌کنند',
+        /\.btn-primary,\s*\.admin-chip,\s*\.count-badge\s*\{\s*background:\s*var\(--accent-solid\)/.test(css));
+}
+
+(async () => {
+  const tests = [t1_boot_regression, t2_signals_network_error_shows_error_not_empty,
+    t3_stale_data_kept_on_failure, t4_loading_state_before_first_load, t5_double_tap_creates_one_signal,
+    t6_network_error_on_submit_is_shown, t7_double_tap_creates_one_article,
+    t8_articles_network_error_not_shown_as_empty, t9_leaderboard_network_error_not_shown_as_empty,
+    t10_viewport_allows_zoom, t11_inputs_16px_on_touch, t12_buttons_44px_touch_target, t13_fab_follows_tab_and_role, t14_card_redesign,
+    t15_form_progressive_disclosure, t16_escape_closes_modal, t17_nav_icons_are_svg, t18_contrast_wcag_aa, t19_dialog_semantics,
+    t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
+    t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css];
+  for (const t of tests) {
+    try { await t(); }
+    catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
+  }
+  console.log('\n' + '='.repeat(60));
+  console.log(`مجموع: ${pass + fail}  |  موفق: ${pass}  |  ناموفق: ${fail}`);
+  console.log('='.repeat(60));
+  process.exit(fail ? 1 : 0);
+})();
