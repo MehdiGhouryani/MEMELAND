@@ -27,7 +27,7 @@ from signal_bot.services import outbox, announce
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 
-from signal_bot.handlers import common, profile, signals, payments, support, admin, notifications
+from signal_bot.handlers import common, profile, signals, payments, admin, notifications
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
     daily_leaderboard_post,
@@ -336,8 +336,6 @@ def main():
     app.add_handler(CommandHandler("fastcall", signals.cmd_fastcall))
     app.add_handler(CommandHandler("fullsignal", signals.cmd_fullsignal))
     app.add_handler(CommandHandler("markpaid", admin.cmd_markpaid))
-    app.add_handler(CommandHandler("resync_signal", admin.cmd_resync_signal))
-    app.add_handler(CommandHandler("sync_report", admin.cmd_sync_report))
     app.add_handler(CommandHandler(["logs", "syslog"], handle_logs_command))
     app.add_handler(CommandHandler("diag", handle_diag_command))
     app.add_handler(CommandHandler("sync_all", handle_sync_all_command))
@@ -379,12 +377,6 @@ def main():
     )
     app.add_handler(
         CallbackQueryHandler(
-            support.support_callback,
-            pattern="^(support_.*|csupport_.*|checkcsupport_.*)$",
-        )
-    )
-    app.add_handler(
-        CallbackQueryHandler(
             admin.admin_callback,
             pattern=(
                 "^(menu_admin|adm_.*|approve_.*|reject_.*|"
@@ -421,7 +413,7 @@ def main():
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     print("  Signal Master Bot — فاز ۵ ✅")
     print("  ✅ Full/Fast Signal    ✅ Alpha Score        ")
-    print("  ✅ رول‌ها/VIP Helper    ✅ حمایت مستقیم       ")
+    print("  ✅ رول‌ها/VIP Helper    ✅ Prize Pool / IPN   ")
     print("  ✅ Reward مستقل        ✅ وب‌هوک IPN (اختیاری) ")
     print("  ✅ لاگر یکپارچه (/logs) ✅ تشخیص سریع (/diag)   ")
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

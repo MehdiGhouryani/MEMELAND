@@ -124,7 +124,6 @@ def admin_kb():
          btn("📤 خروجی اکسل",         "adm_export",  "primary")],
         [btn("🆕 شروع فصل جدید",      "adm_newseason","primary"),
          btn("❓ راهنما",              "adm_help",    "primary")],
-        [btn("💜 ولت سولانا",         "adm_solana_wallet","primary")],
         [btn("🔙 برگشت","back_main","primary")],
     ])
 
@@ -174,18 +173,13 @@ def my_results_list_kb(rows):
 
 
 def donate_amount_kb():
-    from signal_bot.site.kv import kv_get
-    solana_wallet = kv_get("settings:solana_donate_wallet")
     kb = [
-        [btn("5$","donate_5","primary"),   btn("10$","donate_10","primary"),
-         btn("20$","donate_20","primary")],
-        [btn("50$","donate_50","success"), btn("100$","donate_100","success"),
-         btn("200$","donate_200","success")],
-        [btn("✏️  مبلغ دلخواه","donate_custom","primary")],
+        [btn("5$", "donate_5", "primary"), btn("10$", "donate_10", "primary"),
+         btn("20$", "donate_20", "primary")],
+        [btn("50$", "donate_50", "success"), btn("100$", "donate_100", "success"),
+         btn("200$", "donate_200", "success")],
+        [btn("🔙  برگشت", "back_main", "primary")],
     ]
-    if solana_wallet:
-        kb.append([btn("💜  واریز مستقیم با ولت سولانا","donate_solana_wallet","primary")])
-    kb.append([btn("🔙  برگشت","back_main","primary")])
     return InlineKeyboardMarkup(kb)
 
 
@@ -194,23 +188,6 @@ def payment_link_kb(invoice_url: str, donate_id: int):
         [InlineKeyboardButton("💳  پرداخت آنلاین", url=invoice_url)],
         [btn("🔄  چک وضعیت پرداخت",f"checkpay_{donate_id}","primary")],
         [btn("🔙  برگشت به منو","back_main","primary")],
-    ])
-
-
-def caller_support_amount_kb(recipient_id):
-    amounts = [5, 10, 20, 50]
-    rows = [[btn(f"{a}$", f"csupport_{recipient_id}_{a}", "primary") for a in amounts[:2]],
-            [btn(f"{a}$", f"csupport_{recipient_id}_{a}", "success") for a in amounts[2:]],
-            [btn("✏️  مبلغ دلخواه", f"csupport_{recipient_id}_custom", "primary")],
-            [btn("🔙  لغو", "cancel", "primary")]]
-    return InlineKeyboardMarkup(rows)
-
-
-def caller_support_payment_link_kb(invoice_url: str, donate_id: int):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💳  پرداخت آنلاین", url=invoice_url)],
-        [btn("🔄  چک وضعیت پرداخت", f"checkcsupport_{donate_id}", "primary")],
-        [btn("🔙  برگشت به منو", "back_main", "primary")],
     ])
 
 

@@ -110,8 +110,8 @@ def get_signal_owner(signal_id):
     ⚠️ channel هم مثل description تازه اضافه شد، به همون دلیل: approve_ باید
     مقدار واقعی کانال رو به push_signal_created بده، نه پیش‌فرض هاردکد.
     risk_level هم به همون الگو اضافه شد (فیچر سطح ریسک).
-    صدا زننده‌ها: approve_ و cmd_resync_signal (بر اساس موقعیت unpack می‌کنن،
-    آپدیت شدن) و reject_ (فقط row[0] رو می‌خونه، بی‌اثر از این تغییر)."""
+    صدا زننده‌ها: approve_ و reject_ (بر اساس موقعیت unpack می‌کنن،
+    آپدیت شدن؛ reject_ فقط row[0] رو می‌خونه و از این تغییر متأثر نیست)."""
     conn = get_db()
     try:
         c = conn.cursor()

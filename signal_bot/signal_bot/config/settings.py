@@ -31,18 +31,10 @@ DB_FILE = os.environ.get("DB_FILE", "signals.db").strip()
 PERSISTENCE_FILE = os.environ.get("PERSISTENCE_FILE", "bot_state.pkl").strip()
 
 SITE_SUPABASE_URL = os.environ.get("SITE_SUPABASE_URL", "").strip()
-SITE_SUPABASE_ANON_KEY = os.environ.get("SITE_SUPABASE_ANON_KEY", "").strip()
-SITE_API_KEY = os.environ.get("SITE_API_KEY", "").strip()
 SITE_SUPABASE_SERVICE_KEY = os.environ.get("SITE_SUPABASE_SERVICE_KEY", "").strip()
 
 SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
-TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
 
-ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()
-CALLER_PIN = os.environ.get("CALLER_PIN", "").strip()
-SUBSCRIBER_PIN = os.environ.get("SUBSCRIBER_PIN", "").strip()
-COMMUNITY_PIN = os.environ.get("COMMUNITY_PIN", "").strip()
-UNLOCK_PIN = os.environ.get("UNLOCK_PIN", "").strip()
 
 IMAGES_PREWATERMARKED = True
 NOWPAYMENTS_BASE = "https://api.nowpayments.io/v1"

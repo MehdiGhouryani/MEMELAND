@@ -77,10 +77,9 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
             return True
         except sqlite3.IntegrityError:
             # bot_signal_id تو site.db یونیکه. اگه این خطا بگیریم، یعنی یه
-            # فراخوانی هم‌زمان دیگه (مثلاً race بین تأیید عادی و
-            # /resync_signal دستی) از قبل موفق سینک کرده — این خودش شکست
-            # نیست، signal واقعاً تو سایت هست؛ برخلاف قبل که این حالت هم
-            # False (به‌معنی «گم‌شده») گزارش می‌شد.
+            # فراخوانی هم‌زمان دیگری از قبل موفق سینک کرده؛ این خودش شکست
+            # نیست، signal واقعاً تو سایت هست و reconcile در /sync_all شکاف‌های
+            # باقی‌مانده را ترمیم می‌کند.
             logger.info("site_sync: سیگنال #%s ظاهراً هم‌زمان جای دیگه سینک شده (race)، نه شکست واقعی", bot_signal_id)
             return True
         except sqlite3.OperationalError as e:

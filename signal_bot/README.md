@@ -1,60 +1,76 @@
 # Signal Master Bot + Memeland Hub
 
-بات تلگرام مدیریت سیگنال ترید + وب‌سایت همراهش (Memeland Hub) — هم‌محل،
-یه SQLite مشترک. جزئیات تاریخچه/تصمیم‌های معماری تو `CHANGELOG.md`.
+بات تلگرام مدیریت سیگنال ترید و وب‌اپ Memeland Hub؛ سرویس بات و وب‌اپ در یک
+پروژه اجرا می‌شوند و از SQLite استفاده می‌کنند. تاریخچه تصمیم‌های معماری در
+`CHANGELOG.md` ثبت شده است.
 
 ## ساختار پروژه
 
-```
-signal_bot/              ← این پوشه (پروژه‌ی بات)
+```text
+signal_bot/
 ├── main.py
 ├── requirements.txt
 ├── .env.example
-└── signal_bot/           ← پکیج پایتون
-    ├── config/            تنظیمات (settings.py)
-    ├── db/                دیتابیس خودِ بات (signals.db)
-    ├── site/               بک‌اند سایت (site.db) — auth, signals, ratings, kv, routes
+└── signal_bot/
+    ├── config/            تنظیمات مرکزی (settings.py)
+    ├── db/                دسترسی به دیتابیس و repositoryها
+    ├── site/              بک‌اند وب‌اپ (auth, signals, ratings, routes, ...)
     ├── handlers/          هندلرهای تلگرام
     ├── keyboards/         کیبوردهای inline
-    ├── services/          سرویس‌های مشترک (site_sync, image_upload, ...)
+    ├── services/          همگام‌سازی، پرداخت، اعلان و آپلود
     ├── formatters/        متن‌های نمایشی
     ├── jobs/              کارهای زمان‌بندی‌شده
-    └── web/               سرور aiohttp (IPN + webapp-auth + بک‌اند سایت)
-memeland_site/            ← کنارِ signal_bot/، sibling (نه داخلش)
-└── memeland-hub_UPDATED.html
+    └── web/               سرور aiohttp و وب‌هوک NOWPayments IPN
+
+memeland_site/              ← هم‌سطح signal_bot/، نه داخل آن
+├── index.html
+└── static/
+    ├── css/
+    ├── js/
+    └── uploads/
 ```
 
-⚠️ `memeland_site/` باید **کنار** `signal_bot/` باشه (sibling)، نه داخلش —
-`site/routes.py` مسیر فایل HTML رو نسبت به همین چیدمان محاسبه می‌کنه.
+`memeland_site/` باید **هم‌سطح** پوشه‌ی `signal_bot/` باشد؛ بک‌اند مسیر
+`index.html` و فایل‌های استاتیک را بر اساس همین چیدمان پیدا می‌کند.
 
 ## نصب و اجرا
 
 ```bash
 cd signal_bot
 pip install -r requirements.txt
-cp .env.example .env      # حداقل BOT_TOKEN رو پر کن
+cp .env.example .env
+# حداقل BOT_TOKEN را تنظیم کن
 python main.py
 ```
 
-با اجرا، هم بات (polling تلگرام) هم سرور وب بالا میان. سرور وب رو
-`IPN_WEBHOOK_HOST:IPN_WEBHOOK_PORT` (پیش‌فرض `0.0.0.0:8443`) گوش می‌ده و
-هم خودِ سایت رو سرو می‌کنه (`GET /`) هم API بک‌اندش رو (`/site/...`).
+با اجرا، بات تلگرام (polling) و سرور وب بالا می‌آیند. سرور روی
+`IPN_WEBHOOK_HOST:IPN_WEBHOOK_PORT` (پیش‌فرض `0.0.0.0:8443`) گوش می‌دهد،
+صفحه‌ی وب‌اپ را از `GET /` و API را از مسیر `/site/...` سرو می‌کند. وب‌هوک
+پرداخت نیز از مسیر `/nowpayments-ipn` دریافت می‌شود.
 
-## تنظیمات کلیدی (`.env`)
+## همگام‌سازی سیگنال‌ها
+
+`/sync_all` فقط اختلاف دوطرفه‌ی ربات و وب‌اپ را گزارش می‌کند.
+`/sync_all apply` موارد جاافتاده را در هر دو جهت همگام می‌کند.
+
+## تنظیمات کلیدی (.env)
 
 | متغیر | لازم؟ | توضیح |
 |---|---|---|
-| `BOT_TOKEN` | ✅ اجباری | از @BotFather |
-| `ADMIN_IDS` | توصیه‌شده | بدونش هیچ‌کس دسترسی ادمین نداره |
-| `SITE_URL` | برای دکمه‌ی WebApp | باید HTTPS باشه؛ خالی = دکمه نشون داده نمی‌شه |
-| `NOWPAYMENTS_IPN_SECRET` | اختیاری | بدونش فقط وب‌هوک IPN غیرفعاله، بقیه کار می‌کنه |
-| `SITE_SUPABASE_URL` + `SITE_SUPABASE_SERVICE_KEY` | اختیاری | فقط برای آپلود عکس (Supabase Storage) — تنها بخشی که هنوز مهاجرت نکرده |
-| `SITE_DB_FILE` | اختیاری | پیش‌فرض `site.db` کنار `signals.db` |
+| `BOT_TOKEN` | بله | توکن ربات از BotFather |
+| `ADMIN_IDS` | توصیه‌شده | شناسه‌های عددی ادمین، جداشده با کاما |
+| `NOWPAYMENTS_API_KEY` | برای پرداخت | ساخت و بررسی فاکتورهای استخر جایزه |
+| `NOWPAYMENTS_IPN_SECRET` + `IPN_CALLBACK_URL` | اختیاری | تأیید خودکار پرداخت از طریق وب‌هوک |
+| `SITE_URL` | برای دکمه‌ی WebApp | آدرس HTTPS وب‌اپ؛ مقدار خالی دکمه را پنهان می‌کند |
+| `SITE_SUPABASE_URL` + `SITE_SUPABASE_SERVICE_KEY` | برای آپلود عکس | دسترسی سرور به Supabase Storage |
+| `DB_FILE` / `PERSISTENCE_FILE` | اختیاری | مسیر دیتابیس بات و فایل وضعیت مکالمه‌ها |
+| `SITE_DB_FILE` | اختیاری | پیش‌فرض `site.db` برای دیتابیس وب‌اپ |
 
-`SITE_SUPABASE_ANON_KEY`/`SITE_API_KEY` دیگه استفاده نمی‌شن (میراث دوران
-Postgres) — می‌تونی خالی بذاریشون یا از `.env` پاک کنی.
+مقادیر پیش‌فرض تنظیمات شبکه، پروکسی مورد اعتماد، محدودیت آپلود و CSP نیز در
+`.env.example` آمده‌اند. کلید Service Role فقط در سمت سرور استفاده می‌شود و
+نباید در فایل‌ها یا کدهای مرورگر قرار بگیرد.
 
-## کارهای باقی‌مونده / پیش‌نیازهای قبل از دیپلوی واقعی
+## پیش از استقرار
 
-- `memeland-hub_UPDATED.html`: `TELEGRAM_BOT_USERNAME` هنوز پلیس‌هولدره — با یوزرنیم واقعی بات پر کن (بدونش فقط Login Widget غایبه، بقیه کار می‌کنه).
-- آپلود عکس هنوز رو Supabase Storage‌ه (کار جدا، هروقت خواستی به SQLite/دیسک محلی هم می‌شه منتقلش کرد).
+آپلود تصاویر وب‌اپ به تنظیمات معتبر Supabase Storage نیاز دارد. در صورت خالی
+بودن تنظیمات، آپلود غیرفعال می‌ماند؛ سایر بخش‌های بات و وب‌اپ مستقل از آن هستند.

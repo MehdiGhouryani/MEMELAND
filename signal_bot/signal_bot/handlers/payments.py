@@ -1,5 +1,5 @@
 """
-دامنه پرداخت: نمایش استخر جایزه، واریز به استخر (مبلغ ثابت/دلخواه)، ساخت فاکتور NOWPayments و چک وضعیت.
+دامنه پرداخت: نمایش استخر جایزه، واریز با مبالغ ثابت، ساخت فاکتور NOWPayments و بررسی وضعیت پرداخت.
 
 پترن ثبت‌نام: ^(menu_prize|menu_donate|donate_.*|checkpay_.*)$
 
@@ -52,28 +52,16 @@ async def payments_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=donate_amount_kb(), parse_mode=ParseMode.HTML
         )
 
-    elif data == "donate_solana_wallet":
-        from signal_bot.site.kv import kv_get
-        solana_wallet = kv_get("settings:solana_donate_wallet") or "—"
-        await q.edit_message_text(
-            f"<b>💜  واریز مستقیم با ولت سولانا</b>\n{SEP}\n\n"
-            "هر مبلغی (SOL یا هر توکن دیگه) به این آدرس بفرست:\n\n"
-            f"<code>{solana_wallet}</code>\n\n"
-            "برای کپی، رو آدرس بزن. ⚠️ این مسیر خودکار نیست — تأییدش دستیه و "
-            "تو لیدربورد ماهانه به‌صورت دستی لحاظ می‌شه، نه آنی.",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
-        )
-
     elif data.startswith("donate_"):
-        amt_str = data.split("_")[1]
-        if amt_str == "custom":
-            context.chat_data["step"] = "donate_custom"
-            await q.edit_message_text(
-                f"<b>✏️  مبلغ دلخواه (دلار)</b>\n{SEP}\n\nمبلغ رو بنویس:\nمثال: <code>35</code>",
-                reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
-            )
-        else:
-            await _make_invoice(q, context, user, float(amt_str))
+        try:
+            amount = float(data.split("_", 1)[1])
+        except ValueError:
+            await q.answer("مبلغ پرداخت معتبر نیست.", show_alert=True)
+            return
+        if amount not in {5, 10, 20, 50, 100, 200}:
+            await q.answer("مبلغ پرداخت معتبر نیست.", show_alert=True)
+            return
+        await _make_invoice(q, context, user, amount)
 
     elif data.startswith("checkpay_"):
         donate_id = int(data.split("_")[1])
@@ -128,29 +116,3 @@ async def _make_invoice(q, context, user, amount: float):
         f"💰  مبلغ: <b>{amount}$</b>\n🔸  بیش از ۳۰۰ ارز\n\n👇  روی دکمه پرداخت بزن:",
         reply_markup=payment_link_kb(invoice_url, donate_id), parse_mode=ParseMode.HTML
     )
-
-
-# ══════════════════════════════════════════════════════════
-#  مرحله ورودی متنی: مبلغ دلخواه دونیت
-# ══════════════════════════════════════════════════════════
-async def handle_step_donate_custom(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    try:
-        amount = float(text.replace(",", ""))
-        if amount <= 0:
-            raise ValueError
-        context.chat_data.clear()
-        await update.message.reply_html(f"⏳  <b>در حال ساخت فاکتور {amount}$ ...</b>")
-        order_id = payments_service.make_order_id(f"pool_{user.id}")
-        invoice  = await payments_service.create_invoice(amount, order_id, user.full_name or str(user.id), _ipn_url())
-        if not invoice or "id" not in invoice:
-            await update.message.reply_html("❌  خطا در ساخت فاکتور.", reply_markup=back_main_kb())
-            return
-        invoice_url = invoice.get("invoice_url", "")
-        invoice_id  = str(invoice.get("id", ""))
-        donate_id = prize_repo.insert_donation(user.id, amount, order_id, invoice_id, invoice_url)
-        await update.message.reply_html(
-            f"<b>💳  فاکتور آماده‌ست!</b>\n{SEP}\n\n💰  مبلغ: <b>{amount}$</b>\n\n👇  روی دکمه پرداخت بزن:",
-            reply_markup=payment_link_kb(invoice_url, donate_id)
-        )
-    except ValueError:
-        await update.message.reply_text("⚠️  مبلغ معتبر وارد کن!")

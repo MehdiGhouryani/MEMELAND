@@ -14,7 +14,6 @@ from signal_bot.config.settings import (
 )
 from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, rewards_repo, caller_donations_repo
 from signal_bot.services import scoring, access, results, site_sync, image_upload
-from signal_bot.site import signals as site_signals
 from signal_bot.site import auth as site_auth
 from signal_bot.services.notify import safe_send_message, safe_send_photo, safe_send_document
 from signal_bot.keyboards.keyboards import (
@@ -56,7 +55,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"<b>❓  راهنمای پنل ادمین</b>\n{SEP}\n\n"
             f"📋 <b>در انتظار</b> — تأیید/رد سیگنال (Admin + VIP Helper)\n"
             f"🎯 <b>ثبت نتیجه</b> — برد/باخت سیگنال‌های تأییدشده\n"
-            f"💰 <b>واریزها</b> — استخر جایزه + حمایت مستقیم\n"
+            f"💰 <b>واریزها</b> — استخر جایزه و سوابق واریز\n"
             f"📢 <b>همگانی</b> — پیام به همه‌ی کاربران\n"
             f"📊 <b>آمار</b> — کاربر/سیگنال/جایزه/VIP Helper\n"
             f"🖼 <b>واترمارک</b> — دستور <code>/setwatermark متن</code>\n"
@@ -68,19 +67,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🎖  <b>سقف سیگنال روزانه هر درجه</b>\n"
             f"{role_lines}\n{SEP}",
             reply_markup=admin_kb(), parse_mode=ParseMode.HTML
-        )
-
-    elif data == "adm_solana_wallet":
-        if not is_admin:
-            return
-        from signal_bot.site.kv import kv_get
-        current = kv_get("settings:solana_donate_wallet")
-        context.chat_data["step"] = "set_solana_wallet"
-        await q.edit_message_text(
-            f"<b>💜  ولت سولانا برای «حمایت از ما»</b>\n{SEP}\n\n"
-            f"مقدار فعلی: <code>{esc(current) if current else 'ست نشده'}</code>\n\n"
-            "آدرس ولت جدید رو بفرست (یا برای حذف کامل دکمه، <code>-</code> بفرست):",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
         )
 
     elif data == "adm_pending":
@@ -148,7 +134,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             await q.edit_message_text(
                 f"✅  سیگنال #{sid} تو ربات تأیید شد، ولی نمایشش تو وب‌سایت با خطا مواجه شد.\n"
-                f"لطفاً بعداً از دستور /resync_signal {sid} برای تلاش دوباره استفاده کن."
+                f"برای ترمیم همگام‌سازی، دستور /sync_all apply را اجرا کن."
             )
         dir_part = ""
         if direction:
@@ -480,22 +466,6 @@ async def cmd_setwatermark(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_html(f"✅  واترمارک کپسولی تنظیم شد:\n<code>{esc(val)}</code>")
 
 
-async def handle_step_set_solana_wallet(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
-        return
-    from signal_bot.site.kv import kv_set, kv_delete
-    text = text.strip()
-    if text == "-":
-        kv_delete("settings:solana_donate_wallet")
-        logger.info("SolanaWallet: removed")
-        await update.message.reply_html("✅  آدرس ولت حذف شد — دکمه‌ی «واریز مستقیم» دیگه نشون داده نمی‌شه.")
-    else:
-        kv_set("settings:solana_donate_wallet", text)
-        logger.info(f"SolanaWallet: set {text[:6]}...{text[-4:]}")
-        await update.message.reply_html(f"✅  آدرس ولت ذخیره شد:\n<code>{esc(text)}</code>")
-    context.chat_data.clear()
-
-
 async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
     if user.id not in ADMIN_IDS:
         return
@@ -675,77 +645,4 @@ async def cmd_markpaid(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for rid, amount, reason, granted_at in rows:
         lines.append(f"#{rid}  💰{amount}  —  {esc(reason) or '—'}  ({granted_at[:16]})\n")
     lines.append(f"\nبرای paid‌کردن: <code>/markpaid {target_id} REWARD_ID</code>")
-    await update.message.reply_html("".join(lines))
-
-
-async def cmd_resync_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """دستور تشخیصی/ترمیمی: یه سیگنال مشخص که تو بات approved شده ولی به هر
-    دلیلی (خطای گذرا، لاک دیتابیس و ...) به سایت سینک نشده رو دوباره امتحان
-    می‌کنه. جواب مستقیم به همین مشکل «سیگنال تو وب‌اپ نمیاد» که قبلاً فقط تو
-    لاگ سرور قابل دیدن بود، نه از داخل خود تلگرام.
-    استفاده: /resync_signal SIGNAL_ID
-    """
-    user = update.effective_user
-    if user.id not in ADMIN_IDS:
-        return
-    raw = (update.message.text or "").split()
-    if len(raw) < 2 or not raw[1].isdigit():
-        await update.message.reply_text("استفاده:\n<code>/resync_signal SIGNAL_ID</code>", parse_mode=ParseMode.HTML)
-        return
-    sid = int(raw[1])
-
-    existing_site_id = site_signals.get_id_by_bot_signal_id(sid)
-    if existing_site_id:
-        await update.message.reply_text(f"ℹ️  سیگنال #{sid} از قبل تو سایت هست (site id={existing_site_id})؛ نیازی به resync نیست.")
-        return
-
-    row = signals_repo.get_signal_owner(sid)
-    if not row:
-        await update.message.reply_text(f"⚠️  سیگنال #{sid} تو دیتابیس ربات پیدا نشد.")
-        return
-
-    uid, coin, direction, photo_file_id, signal_type, description, channel, risk_level = row
-    photo_url = None
-    if photo_file_id:
-        photo_url = await image_upload.upload_telegram_photo(context.bot, photo_file_id, sid)
-
-    synced = await site_sync.push_signal_created(
-        bot_signal_id=sid, owner_telegram_id=uid, coin=coin, direction=direction,
-        signal_type=signal_type, note=description or "", photo_url=photo_url, channel=channel,
-        caller_name=users_repo.get_full_name(uid), risk_level=risk_level or "low",
-        created_at=signals_repo.get_created_at(sid),
-    )
-    if synced:
-        await update.message.reply_text(f"✅  سیگنال #{sid} الان با موفقیت با سایت سینک شد.")
-    else:
-        await update.message.reply_text(f"❌  تلاش دوباره هم شکست خورد. لاگ سرور رو برای جزئیات بیشتر چک کن.")
-
-
-async def cmd_sync_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """ابزار تشخیصی: تعداد سیگنال‌های approved تو ربات رو با تعداد سینک‌شده‌ی
-    متناظرشون تو سایت مقایسه می‌کنه و اگه اختلافی هست، دقیقاً کدوم id هارو
-    (حداکثر ۲۰ تای اول) لیست می‌کنه — تا معلوم بشه مشکل «سیگنال نیومد» واقعاً
-    چقدر رخ می‌ده و برای کدوم سیگنال‌ها، به‌جای حدس زدن.
-    استفاده: /sync_report
-    """
-    user = update.effective_user
-    if user.id not in ADMIN_IDS:
-        return
-
-    approved_ids = signals_repo.get_approved_signal_ids()
-    missing = [sid for sid in approved_ids if site_signals.get_id_by_bot_signal_id(sid) is None]
-
-    total = len(approved_ids)
-    synced_count = total - len(missing)
-    lines = [
-        f"<b>گزارش سینک بات ↔ سایت</b>\n{SEP}\n",
-        f"کل سیگنال‌های approved تو ربات: {total}\n",
-        f"سینک‌شده به سایت: {synced_count}\n",
-        f"گم‌شده (approved ولی تو سایت نیست): {len(missing)}\n",
-    ]
-    if missing:
-        shown = missing[:20]
-        lines.append(f"\nشناسه‌های گم‌شده{' (۲۰ تای اول)' if len(missing) > 20 else ''}:\n")
-        lines.append(", ".join(f"#{sid}" for sid in shown))
-        lines.append(f"\n\nبرای ترمیم هرکدوم: <code>/resync_signal SIGNAL_ID</code>")
     await update.message.reply_html("".join(lines))

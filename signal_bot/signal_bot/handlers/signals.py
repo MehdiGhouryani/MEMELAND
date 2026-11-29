@@ -322,7 +322,6 @@ async def signals_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _show_active_signals(q, context):
     """فید عمومی — قابل مشاهده برای همه کاربران، شامل رول ثبت‌کننده (بند ۶)."""
-    viewer_id = q.from_user.id
     try:
         rows = signals_repo.get_public_feed(limit=PUBLIC_FEED_LIMIT)
     except Exception as e:
@@ -340,8 +339,7 @@ async def _show_active_signals(q, context):
     await q.edit_message_text(f"<b>📶  سیگنال‌های فعال ({len(rows)})</b>", parse_mode=ParseMode.HTML)
     for (sid, uid, name, uname, role, coin, direction, entry, sl, tp,
          signal_type, photo_file_id, description, created) in rows:
-        display_raw = name or (f"@{uname}" if uname else "کاربر")  # برای متن دکمه (plain text)
-        display     = esc(display_raw)                            # برای متن HTML
+        display = esc(name or (f"@{uname}" if uname else "کاربر"))
         role_label = access.get_role_label(role)
         alpha_label = alpha_score.get_label(uid)
         type_label = SIGNAL_TYPE_LABELS.get(signal_type, signal_type)
@@ -361,17 +359,12 @@ async def _show_active_signals(q, context):
         if description:
             caption += f"\n📝  {esc(description[:200])}"
 
-        # دکمه حمایت مستقیم از تحلیلگر (بند ۱۳) — به‌جز روی سیگنال خودِ بیننده
-        support_kb = None
-        if uid != viewer_id:
-            support_kb = InlineKeyboardMarkup([[btn(f"💝  حمایت از {display_raw}", f"support_{uid}", "primary")]])
-
         if signal_type == "full" and photo_file_id:
             await safe_send_photo(context.bot, chat_id=q.message.chat_id, photo=photo_file_id,
-                                  caption=caption, parse_mode=ParseMode.HTML, reply_markup=support_kb)
+                                  caption=caption, parse_mode=ParseMode.HTML)
         else:
             await safe_send_message(context.bot, chat_id=q.message.chat_id, text=caption,
-                                    parse_mode=ParseMode.HTML, reply_markup=support_kb)
+                                    parse_mode=ParseMode.HTML)
 
 
 async def direction_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
