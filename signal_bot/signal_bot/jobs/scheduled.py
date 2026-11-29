@@ -200,7 +200,7 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
         return
 
     # عملیات گروهی فقط وقتی VIP_GROUP_ID تنظیم شده باشد انجام می‌شود.
-    if settings.VIP_GROUP_ID:
+    if vip_group.group_enabled():
         for member in pending_group_removals:
             result = await vip_group.remove_membership(context.bot, member)
             if result == "removed":

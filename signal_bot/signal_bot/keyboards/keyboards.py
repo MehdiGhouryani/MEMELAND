@@ -172,12 +172,9 @@ def my_results_list_kb(rows):
     return InlineKeyboardMarkup(kb)
 
 
-def support_kb():
-    """کیبورد تماس مستقیم با پشتیبانی؛ بدون لینک فقط دکمه‌ی بازگشت نمایش داده می‌شود."""
-    from signal_bot.config.settings import get_support_url
-
+def support_kb(support_url=None):
+    """کیبورد تماس مستقیم با لینک محاسبه‌شده در لایه‌ی مرکزی تنظیمات."""
     rows = []
-    support_url = get_support_url()
     if support_url:
         rows.append([InlineKeyboardButton("💬  پیام به پشتیبانی", url=support_url)])
     rows.append([btn("🔙  برگشت به منو", "back_main", "primary")])

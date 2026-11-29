@@ -42,19 +42,6 @@ SUPPORT_MESSAGE = (
 )
 
 
-def get_support_url():
-    """ساخت لینک پشتیبانی با اولویت username، آیدی اختصاصی و سپس اولین ادمین."""
-    import re
-
-    if SUPPORT_USERNAME and re.fullmatch(r"[A-Za-z0-9_]{5,32}", SUPPORT_USERNAME):
-        return f"https://t.me/{SUPPORT_USERNAME}"
-
-    for candidate in [SUPPORT_TELEGRAM_ID, *ADMIN_IDS]:
-        raw = str(candidate or "").strip()
-        if raw.isdecimal() and int(raw) > 0:
-            return f"tg://user?id={int(raw)}"
-    return None
-
 
 IMAGES_PREWATERMARKED = True
 SEP = "━━━━━━━━━━━━━━━━━━━━━━━━"

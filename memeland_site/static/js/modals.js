@@ -1078,6 +1078,141 @@ const Modals = {
     }
   },
 
+  // ================= تنظیمات پشتیبانی و گروه VIP =================
+  async openSettingsModal() {
+    this.haptic('selection');
+    document.getElementById('modalTitle').textContent = '⚙️ تنظیمات پشتیبانی و VIP';
+    document.getElementById('modalBody').innerHTML =
+      '<div id="appSettingsContainer" style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت تنظیمات...</div>';
+    document.getElementById('modalOverlay').classList.add('show');
+
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch('/site/settings', { headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'دریافت تنظیمات ناموفق بود');
+      this.renderAppSettings(body.settings || {});
+    } catch (e) {
+      const target = document.getElementById('appSettingsContainer');
+      if (target) target.innerHTML =
+        '<div role="alert" style="color:var(--red); line-height:1.8;">' +
+        escapeHtml(e.message || 'خطا در دریافت تنظیمات') + '</div>';
+    }
+  },
+
+  renderAppSettings(values) {
+    const target = document.getElementById('appSettingsContainer');
+    if (!target) return;
+    const username = escapeHtml(values.support_username || '');
+    const telegramId = escapeHtml(values.support_telegram_id || '');
+    const message = escapeHtml(values.support_message || '');
+    const groupId = escapeHtml(values.vip_group_id || '');
+
+    target.style.textAlign = 'right';
+    target.style.padding = '0';
+    target.style.color = 'var(--text)';
+    target.innerHTML =
+      '<div style="padding:10px 12px; margin-bottom:14px; border-radius:var(--radius-md); background:var(--bg); color:var(--text-muted); font-size:11px; line-height:1.8;">' +
+        'اولویت مقدارها: تنظیم ذخیره‌شده در دیتابیس، سپس متغیرهای .env و در نهایت پیش‌فرض امن. مقدار خالی به لایه بعدی برمی‌گردد.' +
+      '</div>' +
+      '<div class="field"><label for="appSettingUsername">یوزرنیم پشتیبانی (بدون @)</label>' +
+        '<input id="appSettingUsername" dir="ltr" autocomplete="off" maxlength="32" value="' + username + '" placeholder="SupportUsername">' +
+      '</div>' +
+      '<div class="field"><label for="appSettingTelegramId">شناسه عددی پشتیبانی</label>' +
+        '<input id="appSettingTelegramId" dir="ltr" inputmode="numeric" autocomplete="off" value="' + telegramId + '" placeholder="123456789">' +
+      '</div>' +
+      '<div class="field"><label for="appSettingMessage">متن پیام پشتیبانی (حداکثر ۵۰۰ نویسه)</label>' +
+        '<textarea id="appSettingMessage" rows="4" maxlength="500">' + message + '</textarea>' +
+      '</div>' +
+      '<div class="field"><label for="appSettingVipGroupId">شناسه گروه VIP (اختیاری)</label>' +
+        '<input id="appSettingVipGroupId" dir="ltr" inputmode="numeric" autocomplete="off" value="' + groupId + '" placeholder="-1001234567890">' +
+      '</div>' +
+      '<div id="appSettingsMessage" role="status" aria-live="polite" style="display:none; font-size:12px; line-height:1.8; margin:8px 0 12px;"></div>' +
+      '<button class="btn btn-primary" id="appSettingsSave" style="width:100%; min-height:46px;" onclick="Modals.saveAppSettings()">ذخیره تنظیمات</button>';
+  },
+
+  async saveAppSettings() {
+    const username = (document.getElementById('appSettingUsername')?.value || '').trim();
+    const telegramId = (document.getElementById('appSettingTelegramId')?.value || '').trim();
+    const messageText = document.getElementById('appSettingMessage')?.value || '';
+    const groupId = (document.getElementById('appSettingVipGroupId')?.value || '').trim();
+    const button = document.getElementById('appSettingsSave');
+    const status = document.getElementById('appSettingsMessage');
+
+    if (username && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)) {
+      if (status) { status.textContent = 'یوزرنیم باید بدون @، بدون فاصله و بین ۵ تا ۳۲ نویسه باشد.'; status.style.display = 'block'; status.style.color = 'var(--red)'; }
+      return;
+    }
+    if (telegramId && !/^[1-9][0-9]*$/.test(telegramId)) {
+      if (status) { status.textContent = 'شناسه پشتیبانی باید عدد مثبت یا خالی باشد.'; status.style.display = 'block'; status.style.color = 'var(--red)'; }
+      return;
+    }
+    if (messageText.length > 500) {
+      if (status) { status.textContent = 'متن پشتیبانی نباید بیش از ۵۰۰ نویسه باشد.'; status.style.display = 'block'; status.style.color = 'var(--red)'; }
+      return;
+    }
+    if (groupId && !/^-[1-9][0-9]{4,18}$/.test(groupId)) {
+      if (status) { status.textContent = 'شناسه گروه VIP باید یک عدد منفی معتبر یا خالی باشد.'; status.style.display = 'block'; status.style.color = 'var(--red)'; }
+      return;
+    }
+
+    const originalText = button?.textContent || 'ذخیره تنظیمات';
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'در حال ذخیره...';
+    }
+    if (status) { status.style.display = 'none'; status.textContent = ''; }
+
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch('/site/settings', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          support_username: username,
+          support_telegram_id: telegramId,
+          support_message: messageText,
+          vip_group_id: groupId
+        })
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'ذخیره تنظیمات ناموفق بود');
+
+      const values = body.settings || {};
+      const usernameInput = document.getElementById('appSettingUsername');
+      const telegramInput = document.getElementById('appSettingTelegramId');
+      const messageInput = document.getElementById('appSettingMessage');
+      const groupInput = document.getElementById('appSettingVipGroupId');
+      if (usernameInput) usernameInput.value = values.support_username || '';
+      if (telegramInput) telegramInput.value = values.support_telegram_id || '';
+      if (messageInput) messageInput.value = values.support_message || '';
+      if (groupInput) groupInput.value = values.vip_group_id || '';
+
+      this.haptic('success');
+      if (status) {
+        status.textContent = 'تنظیمات با موفقیت ذخیره شد.';
+        status.style.display = 'block';
+        status.style.color = 'var(--green)';
+      }
+    } catch (e) {
+      this.haptic('error');
+      if (status) {
+        status.textContent = e.message || 'خطا در ذخیره تنظیمات';
+        status.style.display = 'block';
+        status.style.color = 'var(--red)';
+      } else if (window.TGBridge) {
+        TGBridge.showAlert(e.message || 'خطا در ذخیره تنظیمات');
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = originalText;
+      }
+    }
+  },
+
   closeModal() {
     const modal = document.getElementById('modalOverlay');
     if (modal) modal.classList.remove('show');

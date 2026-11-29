@@ -17,7 +17,7 @@ from aiohttp import web
 from signal_bot.logger import logger
 from signal_bot.services import image_upload, vip_group
 from signal_bot.services.watermark import ImageRejected
-from signal_bot.site import auth, content, ratings, signals, traders, vip as vip_service
+from signal_bot.site import app_settings, auth, content, ratings, signals, traders, vip as vip_service
 from signal_bot.site.upload_limits import UploadLimiter
 from signal_bot.site import validation
 
@@ -541,6 +541,82 @@ async def handle_staff_delete(request: web.Request) -> web.Response:
 
     ok = auth.remove_staff(target_uid)
     return web.json_response({"ok": ok}) if ok else _json_error(400, "امکان حذف سوپرادمین وجود ندارد")
+
+
+
+# ================= تنظیمات قابل‌مدیریت اپلیکیشن =================
+
+_APP_SETTING_KEYS = (
+    "support_username",
+    "support_telegram_id",
+    "support_message",
+    "vip_group_id",
+)
+
+
+async def handle_settings_get(request: web.Request) -> web.Response:
+    if not _require_admin(request):
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+    return web.json_response({"settings": app_settings.get_many(_APP_SETTING_KEYS)})
+
+
+async def handle_settings_post(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_admin(request, body)
+    if not session:
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+
+    unknown = set(body) - set(_APP_SETTING_KEYS)
+    if unknown or not body:
+        return _json_error(400, "فقط کلیدهای تنظیمات پشتیبانی و VIP مجاز هستند")
+
+    values = {}
+    for key, raw_value in body.items():
+        if isinstance(raw_value, bool) or not isinstance(raw_value, (str, int)):
+            return _json_error(400, f"مقدار {key} باید متن باشد")
+        value = str(raw_value).strip() if key != "support_message" else raw_value
+
+        if key == "support_username":
+            if value and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", value):
+                return _json_error(400, "یوزرنیم باید بدون @، بدون فاصله و بین ۵ تا ۳۲ نویسه باشد")
+        elif key == "support_telegram_id":
+            if value:
+                if not value.isdecimal():
+                    return _json_error(400, "شناسه پشتیبانی باید عدد مثبت یا خالی باشد")
+                try:
+                    number = int(value)
+                except (ValueError, OverflowError):
+                    return _json_error(400, "شناسه پشتیبانی نامعتبر است")
+                if number <= 0 or number > _MAX_DB_INT:
+                    return _json_error(400, "شناسه پشتیبانی خارج از محدوده معتبر است")
+                value = str(number)
+        elif key == "support_message":
+            if not isinstance(value, str) or len(value) > 500:
+                return _json_error(400, "متن پشتیبانی نباید بیش از ۵۰۰ نویسه باشد")
+        elif key == "vip_group_id":
+            if value:
+                if not re.fullmatch(r"-[1-9][0-9]{4,18}", value):
+                    return _json_error(400, "شناسه گروه VIP باید یک شناسه عددی منفی معتبر یا خالی باشد")
+                try:
+                    number = int(value)
+                except (ValueError, OverflowError):
+                    return _json_error(400, "شناسه گروه VIP نامعتبر است")
+                if number < -(2**63) or number >= 0:
+                    return _json_error(400, "شناسه گروه VIP خارج از محدوده معتبر است")
+                value = str(number)
+
+        values[key] = value
+
+    try:
+        app_settings.set_many(values, updated_by=int(session["telegram_id"]))
+    except (TypeError, ValueError):
+        return _json_error(400, "مقادیر تنظیمات معتبر نیستند")
+    return web.json_response({
+        "ok": True,
+        "settings": app_settings.get_many(_APP_SETTING_KEYS),
+    })
 
 
 def _vip_positive_int(value):
@@ -1234,6 +1310,8 @@ def register(app: web.Application):
     app.router.add_get("/site/staff", handle_staff_list)
     app.router.add_post("/site/staff", handle_staff_add)
     app.router.add_delete("/site/staff/{user_id}", handle_staff_delete)
+    app.router.add_get("/site/settings", handle_settings_get)
+    app.router.add_post("/site/settings", handle_settings_post)
     app.router.add_get("/site/vip", handle_vip_list)
     app.router.add_post("/site/vip", handle_vip_grant)
     app.router.add_post("/site/vip/{telegram_id}/extend", handle_vip_extend)

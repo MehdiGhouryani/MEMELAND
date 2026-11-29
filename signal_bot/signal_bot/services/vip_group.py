@@ -3,8 +3,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from signal_bot.config import settings
-from signal_bot.site import vip as vip_service
+from signal_bot.site import app_settings, vip as vip_service
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +16,7 @@ def _membership_lock(membership_id: int):
 
 
 def _configured_group_id():
-    raw = str(getattr(settings, "VIP_GROUP_ID", "") or "").strip()
+    raw = str(app_settings.get("vip_group_id", "") or "").strip()
     if not raw:
         return None
     try:

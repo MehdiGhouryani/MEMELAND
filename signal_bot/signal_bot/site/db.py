@@ -192,6 +192,14 @@ def init_db():
     )""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_attempt_log_lookup ON attempt_log(kind, actor_telegram_id, created_at)")
 
+    # ---------- تنظیمات قابل‌مدیریت از پنل ادمین ----------
+    c.execute("""CREATE TABLE IF NOT EXISTS app_settings(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by INTEGER
+    )""")
+
     conn.commit()
     conn.close()
 

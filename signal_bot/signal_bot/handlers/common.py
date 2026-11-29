@@ -12,7 +12,8 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
-from signal_bot.config.settings import SEP, SUPPORT_MESSAGE, get_support_url
+from signal_bot.config.settings import SEP
+from signal_bot.site import app_settings
 from signal_bot.db import users_repo, signals_repo
 from signal_bot.services import scoring, access
 from signal_bot.keyboards.keyboards import main_menu_kb, caller_menu_kb, back_main_kb, support_kb
@@ -154,11 +155,11 @@ async def common_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver), parse_mode=ParseMode.HTML
         )
     elif data == "menu_support":
-        support_url = get_support_url()
-        message = SUPPORT_MESSAGE
+        support_url = app_settings.get_support_url()
+        message = app_settings.get("support_message")
         if not support_url:
             message += "\n\n⚠️ لینک پشتیبانی تنظیم نشده است. با مدیر سامانه تماس بگیرید."
-        await q.edit_message_text(message, reply_markup=support_kb())
+        await q.edit_message_text(message, reply_markup=support_kb(support_url))
     elif data == "menu_caller_hub":
         # فاز ۲: قبلاً استخر جایزه/سیگنال‌هام/ثبت‌نتیجه مستقیم تو منوی اصلی
         # بودن؛ حالا این‌جا جمع شدن — چون فقط برای کسی معنی دارن که سیگنال
