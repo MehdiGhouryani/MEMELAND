@@ -823,15 +823,3 @@ def set_display_name(telegram_id: int, display_name: str) -> Optional[str]:
     name = name[:64]
     _upsert_profile(telegram_id, display_name=name)
     return name
-
-
-def verify_pin(*args, **kwargs) -> bool:
-    return False
-
-
-def claim_role(*args, **kwargs) -> bool:
-    return False
-
-
-def bootstrap_pins_from_env():
-    pass

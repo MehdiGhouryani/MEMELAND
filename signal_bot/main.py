@@ -43,9 +43,9 @@ WEB_RUNNER = None
 
 async def _post_init(application):
     global WEB_RUNNER
-    WEB_RUNNER = await start_web_server(application.bot)
     from signal_bot.services.bot_identity import ensure_bot_username
     await ensure_bot_username(application.bot)
+    WEB_RUNNER = await start_web_server(application.bot)
 
 
 async def _post_shutdown(application):
@@ -315,7 +315,6 @@ def main():
     db_connection.init_db()
     site_db.init_db()
     notify_db.init_db()
-    site_auth.bootstrap_pins_from_env()
 
     if prize_repo.get_active_season() is None:
         prize_repo.create_next_season(days=14)

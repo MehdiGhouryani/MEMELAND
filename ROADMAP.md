@@ -110,7 +110,7 @@ cd signal_bot && for t in tests/test_*.py; do python3 "$t"; done
 
 ---
 
-## فاز ۵ — نظافت کد (تکمیل‌شده)
+## فاز ۵ — نظافت کد (کامل تکمیل‌شده)
 
 موارد باقی‌مانده‌ی این فاز در commit نظافت روی شاخه‌ی `main` انجام شدند:
 
@@ -119,6 +119,8 @@ cd signal_bot && for t in tests/test_*.py; do python3 "$t"; done
 - README با مسیر واقعی `memeland_site/index.html` و ساختار فعلی هماهنگ شد.
 - کلاس SVG بلااستفاده‌ی `frog-eyelid` از HTML حذف شد.
 - رابط پرداخت به مسیر ثابت Prize Pool محدود شد؛ سازوکار NOWPayments و IPN حفظ شد.
+
+**گام بعدی:** پروژه برای ورود به فاز هسته‌ی VIP آماده است؛ در این مرحله هیچ قابلیت VIP پیاده‌سازی نشده است.
 
 ---
 

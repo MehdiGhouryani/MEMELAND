@@ -140,15 +140,17 @@ async def main():
         finally:
             await icli.close(); await isrv.close()
 
-        print("=== نام بات: از Telegram خوانده می‌شود اگر .env خالی است")
-        settings.TELEGRAM_BOT_USERNAME = ""
+        print("=== نام بات: دریافت از Telegram و cache حافظه‌ای")
         name = await bot_identity.ensure_bot_username(_Bot())
-        check("نام بات خوانده و در تنظیمات ثبت شد", name == "memeland_bot" and settings.TELEGRAM_BOT_USERNAME == "memeland_bot", name)
-        settings.TELEGRAM_BOT_USERNAME = "preset_bot"; _Bot.calls = 0
+        check("نام بات از Telegram دریافت و cache شد",
+              name == "memeland_bot" and bot_identity.get_bot_username() == "memeland_bot", name)
+        _Bot.calls = 0
         name = await bot_identity.ensure_bot_username(_Bot())
-        check("نام تنظیم‌شده دست‌نخورده و بدون تماس با Telegram", name == "preset_bot" and _Bot.calls == 0, str(_Bot.calls))
+        check("نام بات از cache برمی‌گردد و تماس مجدد لازم نیست",
+              name == "memeland_bot" and _Bot.calls == 0, str(_Bot.calls))
         r = await cli.get("/site/session", headers=H["guard"]); j = await r.json()
-        check("پاسخ نشست نام بات را می‌دهد", j.get("bot_username") == "preset_bot", str(j.get("bot_username")))
+        check("پاسخ نشست نام بات cache‌شده را می‌دهد",
+              j.get("bot_username") == "memeland_bot", str(j.get("bot_username")))
     finally:
         await cli.close(); await srv.close()
 

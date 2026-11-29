@@ -233,14 +233,8 @@ async def handle_index(request: web.Request) -> web.Response:
     if not os.path.exists(html_path):
         return web.Response(status=404, text=f"HTML template not found at {html_path}")
 
-    from signal_bot.config import settings
-
     with open(html_path, "r", encoding="utf-8") as f:
         html = f.read()
-
-    bot_username = getattr(settings, "TELEGRAM_BOT_USERNAME", "")
-    if bot_username:
-        html = html.replace("'YOUR_BOT_USERNAME'", f"'{bot_username}'")
 
     return web.Response(
         text=html,
@@ -610,12 +604,11 @@ def _can_publish_from_web(session) -> bool:
 
 
 def _with_publish_flag(session: dict) -> dict:
-    """فلگ‌های رابط برای پاسخ نشست: can_publish و نام بات (برای دکمه‌ی «ثبت از ربات»).
-    فقط برای نمایش است؛ هیچ تصمیم امنیتی روی آن‌ها گرفته نمی‌شود (گیت واقعی در خود هندلرهاست)."""
-    from signal_bot.config import settings
+    """فلگ‌های رابط برای پاسخ نشست؛ نام بات از cache حافظه‌ای Bot API خوانده می‌شود."""
+    from signal_bot.services.bot_identity import get_bot_username
     out = dict(session)
     out["can_publish"] = _can_publish_from_web(session)
-    out["bot_username"] = (getattr(settings, "TELEGRAM_BOT_USERNAME", "") or "").lstrip("@")
+    out["bot_username"] = get_bot_username()
     return out
 
 
