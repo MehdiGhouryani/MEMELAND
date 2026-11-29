@@ -104,8 +104,9 @@ def _insert_event(conn, membership_id, telegram_id, event, detail=None, actor=No
 
 
 def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime] = None) -> int:
-    """انقضای معوق را هنگام خواندن/عملیات بعدی ثبت می‌کند؛ هیچ جاب یا پیام خودکاری ندارد."""
+    """انقضای قطعی را پس از پایان مهلت grace ثبت و برای اعلان صف می‌کند."""
     now = now or _now()
+    grace_hours = max(0, int(settings.VIP_GRACE_HOURS))
     sql = (
         "SELECT id, telegram_id, expires_at FROM vip_memberships "
         "WHERE status='active' AND expires_at IS NOT NULL"
@@ -118,7 +119,7 @@ def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime]
     expired = 0
     for membership_id, uid, expires_at in conn.execute(sql, params).fetchall():
         end_at = _parse_datetime(expires_at)
-        if end_at and end_at <= now:
+        if end_at and end_at + timedelta(hours=grace_hours) <= now:
             updated = conn.execute(
                 "UPDATE vip_memberships SET status='expired', updated_at=? "
                 "WHERE id=? AND status='active'",
@@ -128,6 +129,12 @@ def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime]
                 _insert_event(
                     conn, membership_id, uid, "expired",
                     detail=f"expires_at={expires_at}", actor=0, created_at=_iso(now),
+                )
+                # رویداد جداگانه باعث می‌شود lazy-expiry هم از صف اعلان جا نماند.
+                _insert_event(
+                    conn, membership_id, uid, "expiry_notification_pending",
+                    detail=f"expires_at={expires_at}; grace_hours={grace_hours}",
+                    actor=0, created_at=_iso(now),
                 )
                 expired += 1
     return expired
@@ -243,6 +250,84 @@ def list_active():
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+def list_active_for_notifications():
+    """عضویت‌های فعال زمان‌دار را بدون اجرای lazy-expiry برای جاب برمی‌گرداند."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE status='active' AND expires_at IS NOT NULL "
+            "ORDER BY expires_at ASC, id ASC"
+        ).fetchall()
+        return [_membership_from_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def list_pending_expiry_notifications():
+    """عضویت‌های منقضی‌شده‌ای که اعلان همه‌ی گیرنده‌ها هنوز کامل نشده است."""
+    columns = ", ".join(
+        f"m.{column}" for column in _MEMBERSHIP_COLUMNS.split(", ")
+    )
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"""SELECT {columns}
+                FROM vip_memberships AS m
+                WHERE m.status='expired'
+                  AND EXISTS (
+                      SELECT 1 FROM vip_events AS pending
+                      WHERE pending.membership_id=m.id
+                        AND pending.event='expiry_notification_pending'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_events AS completed
+                      WHERE completed.membership_id=m.id
+                        AND completed.event='expiry_notifications_complete'
+                  )
+                ORDER BY m.expires_at ASC, m.id ASC"""
+        ).fetchall()
+        return [_membership_from_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def expire_due_memberships(now: Optional[datetime] = None) -> int:
+    """انقضای عضویت‌های سررسیدشده را ثبت و اعلان آن‌ها را در صف قرار می‌دهد."""
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        count = _expire_due(conn, now=now or _now())
+        conn.commit()
+        return count
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def has_event(membership_id: int, event: str,
+              detail: Optional[str] = None) -> bool:
+    """بررسی وجود رویداد برای idempotency؛ در صورت نیاز detail هم دقیق تطبیق می‌شود."""
+    conn = get_db()
+    try:
+        if detail is None:
+            row = conn.execute(
+                "SELECT 1 FROM vip_events WHERE membership_id=? AND event=? LIMIT 1",
+                (int(membership_id), str(event)),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM vip_events "
+                "WHERE membership_id=? AND event=? AND detail=? LIMIT 1",
+                (int(membership_id), str(event), str(detail)),
+            ).fetchone()
+        return row is not None
     finally:
         conn.close()
 

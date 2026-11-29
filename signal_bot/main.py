@@ -34,6 +34,7 @@ from signal_bot.jobs.scheduled import (
     daily_leaderboard_post,
     notify_rank_changes,
     update_signal_prices,
+    vip_expiry_job,
 )
 from signal_bot.web.ipn_server import start_web_server
 from signal_bot.utils import esc
@@ -414,6 +415,7 @@ def main():
         jq.run_repeating(announce.announce_sweep, interval=10, first=15)   # اعلام سیگنال‌های تازه (فاز B)
         jq.run_repeating(update_signal_prices, interval=45, first=30)  # آلارم ورود + ردیابی قیمت نمایشی
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
+        jq.run_repeating(vip_expiry_job, interval=3600, first=60)
 
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     print("  Signal Master Bot — فاز ۵ ✅")

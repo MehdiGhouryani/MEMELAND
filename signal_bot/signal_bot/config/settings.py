@@ -132,6 +132,10 @@ VIP_PLANS = {
     "lifetime":  {"label": "♾️ مادام‌العمر",  "days": None, "price_usd": 500},
 }
 
+# هشدار و مهلت نهایی‌سازی انقضای عضویت VIP
+VIP_WARN_DAYS = [3]
+VIP_GRACE_HOURS = 6
+
 NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
 IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
 IPN_WEBHOOK_HOST = os.environ.get("IPN_WEBHOOK_HOST", "0.0.0.0").strip()
