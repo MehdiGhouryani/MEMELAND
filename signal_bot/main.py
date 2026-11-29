@@ -431,7 +431,8 @@ def main():
     print("  ✅ Reward مستقل        ✅ وب‌هوک IPN (اختیاری) ")
     print("  ✅ لاگر یکپارچه (/logs) ✅ تشخیص سریع (/diag)   ")
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    app.run_polling()
+    # Telegram این نوع update را به‌صورت پیش‌فرض حذف می‌کند؛ برای ChatMemberHandler باید صریح باشد.
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":

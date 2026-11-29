@@ -1,4 +1,5 @@
 """یکپارچه‌سازی امن ورود و خروج عضویت VIP با گروه تلگرام؛ بدون وابستگی گروهی در صورت خاموش بودن تنظیم."""
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -6,6 +7,13 @@ from signal_bot.config import settings
 from signal_bot.site import vip as vip_service
 
 logger = logging.getLogger(__name__)
+
+# جلوگیری از ساخت چند لینک یا اجرای هم‌زمان ban/unban برای یک دوره‌ی اشتراک.
+_ACTION_LOCKS = {}
+
+
+def _membership_lock(membership_id: int):
+    return _ACTION_LOCKS.setdefault(int(membership_id), asyncio.Lock())
 
 
 def _configured_group_id():
@@ -50,44 +58,45 @@ async def issue_invite(bot, membership: dict) -> str:
         return "failed"
 
     membership_id = int(membership["id"])
-    telegram_id = int(membership["telegram_id"])
-    try:
-        current = vip_service.get_membership(membership_id)
-        if not current or current.get("status") != "active":
-            return "inactive"
-        if vip_service.has_event(membership_id, "invite_issued"):
-            return "already_sent"
+    async with _membership_lock(membership_id):
+        telegram_id = int(membership["telegram_id"])
+        try:
+            current = vip_service.get_membership(membership_id)
+            if not current or current.get("status") != "active":
+                return "inactive"
+            if vip_service.has_event(membership_id, "invite_issued"):
+                return "already_sent"
 
-        invite = await bot.create_chat_invite_link(
-            chat_id=group_id,
-            member_limit=1,
-            expire_date=datetime.now(timezone.utc) + timedelta(hours=48),
-        )
-        invite_link = getattr(invite, "invite_link", None)
-        if not invite_link:
-            raise RuntimeError("Telegram did not return an invite link")
+            invite = await bot.create_chat_invite_link(
+                chat_id=group_id,
+                member_limit=1,
+                expire_date=datetime.now(timezone.utc) + timedelta(hours=48),
+            )
+            invite_link = getattr(invite, "invite_link", None)
+            if not invite_link:
+                raise RuntimeError("Telegram did not return an invite link")
 
-        vip_service.store_invite_link(membership_id, telegram_id, invite_link)
-        await bot.send_message(
-            chat_id=telegram_id,
-            text=(
-                "👑 عضویت VIP شما فعال شد.\n"
-                "برای ورود به گروه، از لینک اختصاصی زیر استفاده کنید (معتبر تا ۴۸ ساعت):\n"
-                f"{invite_link}"
-            ),
-        )
-        vip_service.log_event(
-            membership_id, telegram_id, "invite_issued",
-            detail="private_message_sent; member_limit=1; expires_in=48h", actor=0,
-        )
-        logger.info(
-            "VipInviteIssued: uid=%s mid=%s group=%s member_limit=1",
-            telegram_id, membership_id, group_id,
-        )
-        return "sent"
-    except Exception as error:
-        _record_failure(membership, "invite_issue_or_delivery", error)
-        return "failed"
+            vip_service.store_invite_link(membership_id, telegram_id, invite_link)
+            await bot.send_message(
+                chat_id=telegram_id,
+                text=(
+                    "👑 عضویت VIP شما فعال شد.\n"
+                    "برای ورود به گروه، از لینک اختصاصی زیر استفاده کنید (معتبر تا ۴۸ ساعت):\n"
+                    f"{invite_link}"
+                ),
+            )
+            vip_service.log_event(
+                membership_id, telegram_id, "invite_issued",
+                detail="private_message_sent; member_limit=1; expires_in=48h", actor=0,
+            )
+            logger.info(
+                "VipInviteIssued: uid=%s mid=%s group=%s member_limit=1",
+                telegram_id, membership_id, group_id,
+            )
+            return "sent"
+        except Exception as error:
+            _record_failure(membership, "invite_issue_or_delivery", error)
+            return "failed"
 
 
 async def remove_membership(bot, membership: dict) -> str:
@@ -104,22 +113,23 @@ async def remove_membership(bot, membership: dict) -> str:
     if membership.get("status") not in ("expired", "revoked"):
         return "not_applicable"
 
-    try:
-        if vip_service.has_event(membership_id, "removed"):
-            return "already_removed"
-        await bot.ban_chat_member(chat_id=group_id, user_id=telegram_id)
-        await bot.unban_chat_member(
-            chat_id=group_id, user_id=telegram_id, only_if_banned=True
-        )
-        vip_service.record_group_removed(membership_id, telegram_id)
-        logger.info(
-            "VipGroupRemoved: uid=%s mid=%s group=%s",
-            telegram_id, membership_id, group_id,
-        )
-        return "removed"
-    except Exception as error:
-        _record_failure(membership, "ban_then_unban", error)
-        return "failed"
+    async with _membership_lock(membership_id):
+        try:
+            if vip_service.has_event(membership_id, "removed"):
+                return "already_removed"
+            await bot.ban_chat_member(chat_id=group_id, user_id=telegram_id)
+            await bot.unban_chat_member(
+                chat_id=group_id, user_id=telegram_id, only_if_banned=True
+            )
+            vip_service.record_group_removed(membership_id, telegram_id)
+            logger.info(
+                "VipGroupRemoved: uid=%s mid=%s group=%s",
+                telegram_id, membership_id, group_id,
+            )
+            return "removed"
+        except Exception as error:
+            _record_failure(membership, "ban_then_unban", error)
+            return "failed"
 
 
 async def _matches_configured_group(bot, chat_id: int) -> bool:

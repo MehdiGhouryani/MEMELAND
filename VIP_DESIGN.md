@@ -1,6 +1,6 @@
 # طرح سیستم مدیریت اشتراک VIP
 
-وضعیت: **طرح — پیاده‌سازی نشده.** این سند برای بررسی و تأیید قبل از کدنویسی است.
+وضعیت: **هسته‌ی دستی، هشدار انقضا و اتصال گروه تا فاز ۴ پیاده‌سازی شده‌اند.** پرداخت خودکار و اتصال پی‌وال محتوا همچنان خارج از محدوده‌ی این فازها هستند.
 
 ---
 
@@ -79,9 +79,11 @@ CREATE TABLE IF NOT EXISTS vip_events (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     membership_id INTEGER NOT NULL REFERENCES vip_memberships(id) ON DELETE CASCADE,
     telegram_id   INTEGER NOT NULL,
-    event         TEXT NOT NULL,   -- 'granted' | 'renewed' | 'warn_2d' | 'warn_1d'
+    event         TEXT NOT NULL,   -- 'granted' | 'renewed' | 'warn_3d'
                                    -- | 'expired' | 'revoked' | 'joined' | 'removed'
-                                   -- | 'invite_issued' | 'notify_failed'
+                                   -- | 'invite_issued' | 'notify_failed' | 'group_action_failed'
+                                   -- | 'expiry_notification_pending' | 'expired_notified'
+                                   -- | 'expiry_notifications_complete'
     detail        TEXT,
     actor         INTEGER,         -- ادمین، یا 0 برای سیستم
     created_at    TEXT NOT NULL
@@ -122,7 +124,7 @@ VIP_PLANS = {
     "yearly":    {"label": "📅 یک‌ساله",      "days": 365,  "price_usd": 200},
     "lifetime":  {"label": "♾️ مادام‌العمر",  "days": None, "price_usd": 500},
 }
-VIP_WARN_DAYS = [2, 1]          # هشدارها؛ افزودن 7 کافی است برای هشدار یک‌هفته‌ای
+VIP_WARN_DAYS = [3]             # هشدار ۳ روز قبل از انقضا
 VIP_GROUP_ID = os.environ.get("VIP_GROUP_ID", "").strip()
 VIP_GRACE_HOURS = 6             # مهلت بعد از انقضا قبل از حذف از گروه
 ```

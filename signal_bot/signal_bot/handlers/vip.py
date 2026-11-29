@@ -7,6 +7,7 @@ from telegram.ext import ContextTypes
 from signal_bot.config import settings
 from signal_bot.site import vip
 from signal_bot.services import vip_group
+from signal_bot.logger import logger
 
 
 def _admin_id(update: Update):
@@ -51,6 +52,10 @@ async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
         return
+    except Exception:
+        logger.exception("VipGrantFailed")
+        await update.effective_message.reply_text("❌ خطای داخلی هنگام اعطای اشتراک؛ جزئیات در لاگ ثبت شد.")
+        return
     group_status = await vip_group.issue_invite(context.bot, item)
     suffix = {
         "sent": " لینک دعوت تک‌مصرف برای کاربر ارسال شد.",
@@ -77,6 +82,10 @@ async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
         item = vip.extend(telegram_id, days, granted_by=admin_id)
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
+        return
+    except Exception:
+        logger.exception("VipExtendFailed")
+        await update.effective_message.reply_text("❌ خطای داخلی هنگام تمدید اشتراک؛ جزئیات در لاگ ثبت شد.")
         return
     group_status = await vip_group.issue_invite(context.bot, item)
     suffix = {
@@ -105,6 +114,10 @@ async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
         return
+    except Exception:
+        logger.exception("VipRevokeFailed")
+        await update.effective_message.reply_text("❌ خطای داخلی هنگام لغو اشتراک؛ جزئیات در لاگ ثبت شد.")
+        return
     group_status = await vip_group.remove_membership(context.bot, item)
     suffix = " کاربر از گروه خارج شد." if group_status == "removed" else (
         " خروج گروهی ناموفق بود و جاب دوباره تلاش می‌کند."
@@ -119,7 +132,12 @@ async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if _admin_id(update) is None:
         await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
         return
-    items = vip.list_active()
+    try:
+        items = vip.list_active()
+    except Exception:
+        logger.exception("VipListFailed")
+        await update.effective_message.reply_text("❌ دریافت فهرست VIP با خطا مواجه شد؛ جزئیات در لاگ ثبت شد.")
+        return
     if not items:
         await update.effective_message.reply_text("در حال حاضر عضویت VIP فعالی وجود ندارد.")
         return

@@ -919,8 +919,8 @@ const Modals = {
           <div style="margin-top:8px; font-size:12px; font-weight:800; color:${lifetime ? 'var(--green)' : 'var(--gold)'};">⏳ ${remaining}</div>
           <div style="display:grid; grid-template-columns:minmax(80px,1fr) auto auto; gap:7px; align-items:center; margin-top:12px;">
             <input id="vipExtendDays-${safeUid}" type="number" min="1" max="36500" step="1" inputmode="numeric" placeholder="روز تمدید" aria-label="تعداد روز تمدید" style="min-width:0; min-height:42px; padding:8px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--bg); color:var(--text);">
-            <button class="btn btn-primary" style="min-height:42px; padding:8px 12px;" onclick="Modals.extendVipAction(${safeUid})">تمدید</button>
-            <button class="btn" style="min-height:42px; padding:8px 12px; background:var(--red-subtle); color:var(--red); border:1px solid rgba(244,63,94,.25);" onclick="Modals.revokeVipAction(${safeUid})">لغو</button>
+            <button class="btn btn-primary" id="vipExtendBtn-${safeUid}" style="min-height:42px; padding:8px 12px;" onclick="Modals.extendVipAction(${safeUid})">تمدید</button>
+            <button class="btn" id="vipRevokeBtn-${safeUid}" style="min-height:42px; padding:8px 12px; background:var(--red-subtle); color:var(--red); border:1px solid rgba(244,63,95,.25);" onclick="Modals.revokeVipAction(${safeUid})">لغو</button>
           </div>
         </article>
       `;
@@ -945,7 +945,12 @@ const Modals = {
     }
 
     const { headers } = this.getAuthContext();
-    if (button) button.disabled = true;
+    const originalButtonText = button?.textContent || 'اعطای عضویت VIP';
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'در حال ثبت...';
+    }
     try {
       const resp = await fetch('/site/vip', {
         method: 'POST',
@@ -955,10 +960,15 @@ const Modals = {
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || 'ثبت عضویت انجام نشد');
       this.haptic('success');
+      const successText = body.group_invite_status === 'sent'
+        ? 'عضویت ثبت شد و لینک دعوت گروه برای کاربر ارسال شد.'
+        : body.group_invite_status === 'failed'
+          ? 'عضویت ثبت شد، اما ارسال لینک گروه ناموفق بود؛ جاب دوباره تلاش می‌کند.'
+          : 'عضویت VIP با موفقیت ثبت شد.';
       if (message) {
         message.style.display = 'block';
-        message.style.color = 'var(--green)';
-        message.textContent = 'عضویت VIP با موفقیت ثبت شد.';
+        message.style.color = body.group_invite_status === 'failed' ? 'var(--gold)' : 'var(--green)';
+        message.textContent = successText;
       }
       document.getElementById('vipGrantUserId').value = '';
       document.getElementById('vipGrantDays').value = '';
@@ -968,7 +978,7 @@ const Modals = {
       if (refreshedMessage) {
         refreshedMessage.style.display = 'block';
         refreshedMessage.style.color = 'var(--green)';
-        refreshedMessage.textContent = 'عضویت VIP با موفقیت ثبت شد.';
+        refreshedMessage.textContent = successText;
       }
     } catch (e) {
       this.haptic('error');
@@ -980,16 +990,28 @@ const Modals = {
         TGBridge.showAlert(e.message || 'خطا در ثبت عضویت VIP');
       }
     } finally {
-      if (button) button.disabled = false;
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = originalButtonText;
+      }
     }
   },
 
   async extendVipAction(uid) {
     const input = document.getElementById(`vipExtendDays-${uid}`);
+    const button = document.getElementById(`vipExtendBtn-${uid}`);
     const days = Number(input?.value);
     if (!Number.isInteger(days) || days < 1 || days > 36500) {
       if (window.TGBridge) TGBridge.showAlert('تعداد روز تمدید باید بین ۱ تا ۳۶۵۰۰ باشد.');
       return;
+    }
+    if (button?.disabled) return;
+    const originalText = button?.textContent || 'تمدید';
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'در حال تمدید...';
     }
     const { headers } = this.getAuthContext();
     try {
@@ -1002,16 +1024,35 @@ const Modals = {
       if (!resp.ok) throw new Error(body.error || 'تمدید عضویت ناموفق بود');
       this.haptic('success');
       await this.loadVipList();
-      if (window.TGBridge) TGBridge.showAlert('عضویت با موفقیت تمدید شد.');
+      const message = body.group_invite_status === 'failed'
+        ? 'تمدید انجام شد، اما ارسال لینک گروه ناموفق بود؛ جاب دوباره تلاش می‌کند.'
+        : body.group_invite_status === 'sent'
+          ? 'عضویت تمدید و لینک دعوت جدید ارسال شد.'
+          : 'عضویت با موفقیت تمدید شد.';
+      if (window.TGBridge) TGBridge.showAlert(message);
     } catch (e) {
       this.haptic('error');
       if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در تمدید عضویت');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = originalText;
+      }
     }
   },
 
   async revokeVipAction(uid) {
     const confirmed = await this.confirmAction(`آیا عضویت VIP کاربر ${uid} لغو شود؟`);
     if (!confirmed) return;
+    const button = document.getElementById(`vipRevokeBtn-${uid}`);
+    if (button?.disabled) return;
+    const originalText = button?.textContent || 'لغو';
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'در حال لغو...';
+    }
     const { headers } = this.getAuthContext();
     try {
       const resp = await fetch(`/site/vip/${uid}`, { method: 'DELETE', headers });
@@ -1019,10 +1060,21 @@ const Modals = {
       if (!resp.ok) throw new Error(body.error || 'لغو عضویت ناموفق بود');
       this.haptic('success');
       await this.loadVipList();
-      if (window.TGBridge) TGBridge.showAlert('عضویت VIP لغو شد.');
+      const message = body.group_removal_status === 'failed'
+        ? 'عضویت لغو شد، اما خروج از گروه ناموفق بود؛ جاب دوباره تلاش می‌کند.'
+        : body.group_removal_status === 'removed'
+          ? 'عضویت لغو شد و کاربر از گروه خارج شد.'
+          : 'عضویت VIP لغو شد.';
+      if (window.TGBridge) TGBridge.showAlert(message);
     } catch (e) {
       this.haptic('error');
       if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در لغو عضویت VIP');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = originalText;
+      }
     }
   },
 
