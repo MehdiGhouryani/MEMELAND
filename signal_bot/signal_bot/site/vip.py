@@ -1,0 +1,408 @@
+"""
+مدیریت عضویت‌های VIP در site.db.
+
+تمام خواندن/نوشتن جدول‌های vip_memberships و vip_events فقط از این ماژول انجام می‌شود.
+"""
+import logging
+import math
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from signal_bot.config import settings
+from signal_bot.site.db import get_db
+
+logger = logging.getLogger(__name__)
+
+_MEMBERSHIP_COLUMNS = (
+    "id, telegram_id, plan_key, status, started_at, expires_at, source, "
+    "granted_by, order_id, amount_usd, note, tg_invite_link, joined_group_at, "
+    "removed_group_at, created_at, updated_at"
+)
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _positive_id(value, label: str) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise ValueError(f"{label} معتبر نیست.")
+    if isinstance(value, str) and not value.strip().isdecimal():
+        raise ValueError(f"{label} معتبر نیست.")
+    try:
+        result = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{label} معتبر نیست.")
+    if result <= 0:
+        raise ValueError(f"{label} معتبر نیست.")
+    return result
+
+
+def _positive_days(value) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise ValueError("مدت اشتراک باید عدد صحیح مثبت باشد.")
+    if isinstance(value, str) and not value.strip().isdecimal():
+        raise ValueError("مدت اشتراک باید عدد صحیح مثبت باشد.")
+    try:
+        days = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("مدت اشتراک باید عدد صحیح مثبت باشد.")
+    if days <= 0 or days > 36500:
+        raise ValueError("مدت اشتراک باید بین ۱ تا ۳۶۵۰۰ روز باشد.")
+    return days
+
+
+def _plan_for_days(days: Optional[int]) -> str:
+    if days is None:
+        return "lifetime"
+    for key, plan in settings.VIP_PLANS.items():
+        if plan.get("days") == days:
+            return key
+    return "custom"
+
+
+def _resolve_plan(days=None, plan_key: Optional[str] = None):
+    # برای راحتی، grant(uid, "monthly", admin_id) هم پشتیبانی می‌شود.
+    if isinstance(days, str) and not days.strip().isdigit() and plan_key is None:
+        plan_key, days = days.strip(), None
+
+    if plan_key is not None:
+        plan_key = str(plan_key).strip().lower()
+        plan = settings.VIP_PLANS.get(plan_key)
+        if not plan:
+            raise ValueError("پلن VIP معتبر نیست.")
+        plan_days = plan.get("days")
+        if days is not None and _positive_days(days) != plan_days:
+            raise ValueError("مدت واردشده با پلن انتخابی هم‌خوان نیست.")
+        days = plan_days
+    else:
+        days = _positive_days(days)
+        plan_key = _plan_for_days(days)
+
+    return plan_key, days
+
+
+def _insert_event(conn, membership_id, telegram_id, event, detail=None, actor=None, created_at=None):
+    cursor = conn.execute(
+        "INSERT INTO vip_events (membership_id, telegram_id, event, detail, actor, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (int(membership_id), int(telegram_id), str(event), detail, actor, created_at or _iso(_now())),
+    )
+    return cursor.lastrowid
+
+
+def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime] = None) -> int:
+    """انقضای معوق را هنگام خواندن/عملیات بعدی ثبت می‌کند؛ هیچ جاب یا پیام خودکاری ندارد."""
+    now = now or _now()
+    sql = (
+        "SELECT id, telegram_id, expires_at FROM vip_memberships "
+        "WHERE status='active' AND expires_at IS NOT NULL"
+    )
+    params = ()
+    if telegram_id is not None:
+        sql += " AND telegram_id=?"
+        params = (int(telegram_id),)
+
+    expired = 0
+    for membership_id, uid, expires_at in conn.execute(sql, params).fetchall():
+        end_at = _parse_datetime(expires_at)
+        if end_at and end_at <= now:
+            updated = conn.execute(
+                "UPDATE vip_memberships SET status='expired', updated_at=? "
+                "WHERE id=? AND status='active'",
+                (_iso(now), membership_id),
+            )
+            if updated.rowcount == 1:
+                _insert_event(
+                    conn, membership_id, uid, "expired",
+                    detail=f"expires_at={expires_at}", actor=0, created_at=_iso(now),
+                )
+                expired += 1
+    return expired
+
+
+def _membership_from_row(row):
+    if not row:
+        return None
+    item = dict(zip(_MEMBERSHIP_COLUMNS.split(", "), row))
+    end_at = _parse_datetime(item["expires_at"])
+    if end_at is None:
+        item["days_remaining"] = None
+    else:
+        item["days_remaining"] = max(0, math.ceil((end_at - _now()).total_seconds() / 86400))
+    return item
+
+
+def init_db():
+    """ساخت امن دو جدول VIP و ایندکس‌ها در دیتابیس سایت."""
+    conn = get_db()
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS vip_memberships (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            plan_key TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active', 'expired', 'revoked', 'pending')),
+            started_at TEXT NOT NULL,
+            expires_at TEXT,
+            source TEXT NOT NULL DEFAULT 'manual',
+            granted_by INTEGER,
+            order_id TEXT,
+            amount_usd REAL,
+            note TEXT,
+            tg_invite_link TEXT,
+            joined_group_at TEXT,
+            removed_group_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_vip_tg ON vip_memberships(telegram_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_vip_expiry ON vip_memberships(status, expires_at)"
+        )
+        conn.execute("""CREATE TABLE IF NOT EXISTS vip_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            membership_id INTEGER NOT NULL
+                REFERENCES vip_memberships(id) ON DELETE CASCADE,
+            telegram_id INTEGER NOT NULL,
+            event TEXT NOT NULL,
+            detail TEXT,
+            actor INTEGER,
+            created_at TEXT NOT NULL
+        )""")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_vip_events_lookup ON vip_events(membership_id, event)"
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def log_event(membership_id: int, telegram_id: int, event: str,
+              detail: Optional[str] = None, actor: Optional[int] = None) -> int:
+    """ثبت یک رویداد در دفتر تاریخچه‌ی VIP."""
+    if not event or not str(event).strip():
+        raise ValueError("نوع رویداد الزامی است.")
+    conn = get_db()
+    try:
+        event_id = _insert_event(conn, membership_id, telegram_id, event, detail, actor)
+        conn.commit()
+        return event_id
+    finally:
+        conn.close()
+
+
+def get_active(telegram_id: int):
+    """آخرین عضویت فعال یک کاربر؛ عضویت منقضی‌شده هنگام خواندن به expired تبدیل می‌شود."""
+    uid = int(telegram_id)
+    conn = get_db()
+    try:
+        _expire_due(conn, telegram_id=uid)
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE telegram_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        conn.commit()
+        return _membership_from_row(row)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def list_active():
+    """فهرست همه‌ی عضویت‌های فعال همراه با days_remaining؛ lifetime مقدار None دارد."""
+    conn = get_db()
+    try:
+        _expire_due(conn)
+        rows = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE status='active' ORDER BY expires_at IS NULL, expires_at ASC, id DESC"
+        ).fetchall()
+        conn.commit()
+        return [_membership_from_row(row) for row in rows]
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def grant(telegram_id: int, days=None, granted_by: Optional[int] = None,
+          note: Optional[str] = None, source: str = "manual",
+          plan_key: Optional[str] = None):
+    """اعطای یک دوره‌ی جدید؛ برای عضویت فعال موجود باید از extend استفاده شود."""
+    uid = _positive_id(telegram_id, "شناسه تلگرام")
+    admin_id = _positive_id(granted_by, "شناسه ادمین اعطاکننده")
+    plan_key, duration_days = _resolve_plan(days, plan_key)
+    source = str(source or "manual").strip().lower()
+    if source not in {"manual", "gift", "migration", "payment"}:
+        raise ValueError("منبع عضویت معتبر نیست.")
+
+    now = _now()
+    now_text = _iso(now)
+    expires_at = _iso(now + timedelta(days=duration_days)) if duration_days is not None else None
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _expire_due(conn, telegram_id=uid, now=now)
+        active = conn.execute(
+            "SELECT id FROM vip_memberships WHERE telegram_id=? AND status='active' LIMIT 1",
+            (uid,),
+        ).fetchone()
+        if active:
+            raise ValueError("این کاربر عضویت فعال دارد؛ برای اضافه‌کردن مدت از تمدید استفاده کنید.")
+
+        cursor = conn.execute(
+            "INSERT INTO vip_memberships "
+            "(telegram_id, plan_key, status, started_at, expires_at, source, granted_by, "
+            "note, created_at, updated_at) "
+            "VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
+            (uid, plan_key, now_text, expires_at, source, admin_id,
+             (str(note).strip()[:500] if note else None), now_text, now_text),
+        )
+        membership_id = cursor.lastrowid
+        _insert_event(
+            conn, membership_id, uid, "granted",
+            detail=f"plan={plan_key}; days={duration_days if duration_days is not None else 'lifetime'}",
+            actor=admin_id, created_at=now_text,
+        )
+        conn.commit()
+        logger.info(
+            "VipGrant: uid=%s plan=%s until=%s by=%s src=%s",
+            uid, plan_key, expires_at or "lifetime", admin_id, source,
+        )
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships WHERE id=?",
+            (membership_id,),
+        ).fetchone()
+        return _membership_from_row(row)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def extend(telegram_id: int, days: int, granted_by: int):
+    """تمدید با ایجاد ردیف دوره‌ی جدید و حفظ باقی‌مانده‌ی دوره‌ی قبلی."""
+    uid = _positive_id(telegram_id, "شناسه کاربر")
+    admin_id = _positive_id(granted_by, "شناسه ادمین")
+    duration_days = _positive_days(days)
+
+    now = _now()
+    now_text = _iso(now)
+    plan_key = _plan_for_days(duration_days)
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _expire_due(conn, telegram_id=uid, now=now)
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE telegram_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        current = _membership_from_row(row)
+        if not current:
+            raise ValueError("عضویت فعال پیدا نشد؛ ابتدا عضویت را اعطا کنید.")
+        old_expiry = _parse_datetime(current["expires_at"])
+        if old_expiry is None:
+            raise ValueError("عضویت مادام‌العمر قابل تمدید نیست.")
+
+        new_start = max(old_expiry, now)
+        new_expiry = new_start + timedelta(days=duration_days)
+        start_text = _iso(new_start)
+        expiry_text = _iso(new_expiry)
+
+        conn.execute(
+            "UPDATE vip_memberships SET status='expired', updated_at=? "
+            "WHERE id=? AND status='active'",
+            (now_text, current["id"]),
+        )
+        cursor = conn.execute(
+            "INSERT INTO vip_memberships "
+            "(telegram_id, plan_key, status, started_at, expires_at, source, granted_by, "
+            "note, created_at, updated_at) "
+            "VALUES (?, ?, 'active', ?, ?, 'manual', ?, ?, ?, ?)",
+            (uid, plan_key, start_text, expiry_text, admin_id,
+             current.get("note"), now_text, now_text),
+        )
+        new_id = cursor.lastrowid
+        detail = f"previous_id={current['id']}; old_until={current['expires_at']}; new_until={expiry_text}"
+        _insert_event(conn, current["id"], uid, "renewed",
+                      detail=f"new_membership_id={new_id}; {detail}",
+                      actor=admin_id, created_at=now_text)
+        _insert_event(conn, new_id, uid, "granted",
+                      detail=f"renewal_of={current['id']}; days={duration_days}",
+                      actor=admin_id, created_at=now_text)
+        conn.commit()
+        logger.info(
+            "VipRenew: uid=%s plan=%s old=%s new=%s by=%s",
+            uid, plan_key, current["expires_at"], expiry_text, admin_id,
+        )
+        new_row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships WHERE id=?",
+            (new_id,),
+        ).fetchone()
+        return _membership_from_row(new_row)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def revoke(telegram_id: int, granted_by: int, reason: Optional[str] = None):
+    """لغو دستی آخرین عضویت فعال کاربر."""
+    uid = _positive_id(telegram_id, "شناسه کاربر")
+    admin_id = _positive_id(granted_by, "شناسه ادمین")
+
+    now_text = _iso(_now())
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _expire_due(conn, telegram_id=uid)
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE telegram_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        current = _membership_from_row(row)
+        if not current:
+            raise ValueError("عضویت فعال پیدا نشد.")
+        detail = str(reason).strip()[:500] if reason else "manual revoke"
+        conn.execute(
+            "UPDATE vip_memberships SET status='revoked', updated_at=? WHERE id=?",
+            (now_text, current["id"]),
+        )
+        _insert_event(conn, current["id"], uid, "revoked", detail=detail,
+                      actor=admin_id, created_at=now_text)
+        conn.commit()
+        logger.info("VipRevoke: uid=%s mid=%s by=%s", uid, current["id"], admin_id)
+        current["status"] = "revoked"
+        current["updated_at"] = now_text
+        return current
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

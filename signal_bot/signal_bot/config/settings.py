@@ -123,6 +123,15 @@ SIGNAL_TYPE_LABELS = {
 PUBLIC_FEED_LIMIT = 10
 ALPHA_SCORE_CONFIDENCE_Z = 1.96
 
+# پلن‌های پایه‌ی اشتراک VIP؛ مدیریت این فاز فقط دستی است.
+VIP_PLANS = {
+    "trial": {"label": "🎁 آزمایشی", "days": 7, "price_usd": 0},
+    "monthly": {"label": "📅 یک‌ماهه", "days": 30, "price_usd": 25},
+    "quarterly": {"label": "📅 سه‌ماهه", "days": 90, "price_usd": 65},
+    "yearly": {"label": "📅 یک‌ساله", "days": 365, "price_usd": 200},
+    "lifetime": {"label": "♾️ مادام‌العمر", "days": None, "price_usd": 500},
+}
+
 NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
 IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
 IPN_WEBHOOK_HOST = os.environ.get("IPN_WEBHOOK_HOST", "0.0.0.0").strip()

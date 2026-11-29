@@ -17,7 +17,7 @@ from aiohttp import web
 from signal_bot.logger import logger
 from signal_bot.services import image_upload
 from signal_bot.services.watermark import ImageRejected
-from signal_bot.site import auth, content, ratings, signals, traders
+from signal_bot.site import auth, content, ratings, signals, traders, vip as vip_service
 from signal_bot.site.upload_limits import UploadLimiter
 from signal_bot.site import validation
 
@@ -522,7 +522,7 @@ async def handle_staff_add(request: web.Request) -> web.Response:
     if not _require_admin(request, body):
         return _json_error(403, "دسترسی فقط برای ادمین")
 
-    target_uid = _to_id(body.get("user_id")) if isinstance(body, dict) else None
+    target_uid = _vip_positive_int(body.get("user_id")) if isinstance(body, dict) else None
     if target_uid is None:
         return _json_error(400, "user_id عددی و role الزامی است")
     role = str(body.get("role", "admin")).strip()
@@ -541,6 +541,98 @@ async def handle_staff_delete(request: web.Request) -> web.Response:
 
     ok = auth.remove_staff(target_uid)
     return web.json_response({"ok": ok}) if ok else _json_error(400, "امکان حذف سوپرادمین وجود ندارد")
+
+
+def _vip_positive_int(value):
+    """اعتبارسنجی شناسه/مدت VIP بدون تبدیل بی‌صدای float به int."""
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value.isdecimal():
+            return None
+    if not isinstance(value, (int, str)):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number > 0 else None
+
+
+# ================= مدیریت اشتراک VIP =================
+
+async def handle_vip_list(request: web.Request) -> web.Response:
+    if not _require_admin(request):
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+    items = vip_service.list_active()
+    for item in items:
+        name, username = auth._resolve_identity(item["telegram_id"])
+        item["display_name"] = name
+        item["username"] = username
+    return web.json_response(items)
+
+
+async def handle_vip_grant(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_admin(request, body)
+    if not session:
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+
+    telegram_id = _vip_positive_int(body.get("user_id"))
+    days = _vip_positive_int(body.get("days"))
+    if telegram_id is None or days is None or days > 36500:
+        return _json_error(400, "user_id و days معتبر الزامی هستند (۱ تا ۳۶۵۰۰ روز)")
+    note = str(body.get("note") or "").strip()[:500] or None
+    try:
+        item = vip_service.grant(
+            telegram_id, days, granted_by=int(session["telegram_id"]),
+            note=note, source="manual",
+        )
+    except ValueError as exc:
+        message = str(exc)
+        return _json_error(409 if "عضویت فعال" in message else 400, message)
+    return web.json_response(item, status=201)
+
+
+async def handle_vip_extend(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_admin(request, body)
+    if not session:
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+
+    telegram_id = _path_int(request, "telegram_id")
+    days = _vip_positive_int(body.get("days"))
+    if telegram_id is None or days is None or days > 36500:
+        return _json_error(400, "شناسه کاربر یا تعداد روز معتبر نیست")
+    try:
+        item = vip_service.extend(
+            telegram_id, days, granted_by=int(session["telegram_id"])
+        )
+    except ValueError as exc:
+        return _json_error(400, str(exc))
+    return web.json_response(item)
+
+
+async def handle_vip_revoke(request: web.Request) -> web.Response:
+    session = _require_admin(request)
+    if not session:
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+    telegram_id = _path_int(request, "telegram_id")
+    if telegram_id is None:
+        return _json_error(400, "شناسه کاربر نامعتبر است")
+    try:
+        item = vip_service.revoke(
+            telegram_id, granted_by=int(session["telegram_id"]),
+            reason="manual revoke via web admin",
+        )
+    except ValueError as exc:
+        return _json_error(400, str(exc))
+    return web.json_response({"ok": True, "membership": item})
 
 
 # ================= مسیرهای فید سیگنال‌ها =================
@@ -1129,6 +1221,10 @@ def register(app: web.Application):
     app.router.add_get("/site/staff", handle_staff_list)
     app.router.add_post("/site/staff", handle_staff_add)
     app.router.add_delete("/site/staff/{user_id}", handle_staff_delete)
+    app.router.add_get("/site/vip", handle_vip_list)
+    app.router.add_post("/site/vip", handle_vip_grant)
+    app.router.add_post("/site/vip/{telegram_id}/extend", handle_vip_extend)
+    app.router.add_delete("/site/vip/{telegram_id}", handle_vip_revoke)
     app.router.add_get("/site/signals", handle_signals_get)
     app.router.add_post("/site/signals", handle_signals_create)
     app.router.add_patch("/site/signals/{id}", handle_signals_edit)

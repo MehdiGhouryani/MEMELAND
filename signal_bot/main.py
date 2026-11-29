@@ -26,8 +26,9 @@ from signal_bot.db import notify_db
 from signal_bot.services import outbox, announce
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
+from signal_bot.site import vip as site_vip
 
-from signal_bot.handlers import common, profile, signals, payments, admin, notifications
+from signal_bot.handlers import common, profile, signals, payments, admin, notifications, vip as vip_handlers
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
     daily_leaderboard_post,
@@ -314,6 +315,7 @@ def main():
 
     db_connection.init_db()
     site_db.init_db()
+    site_vip.init_db()
     notify_db.init_db()
 
     if prize_repo.get_active_season() is None:
@@ -339,6 +341,10 @@ def main():
     app.add_handler(CommandHandler("diag", handle_diag_command))
     app.add_handler(CommandHandler("sync_all", handle_sync_all_command))
     app.add_handler(CommandHandler("wipe_sessions", handle_wipe_sessions_command))
+    app.add_handler(CommandHandler("vip_grant", vip_handlers.vip_grant))
+    app.add_handler(CommandHandler("vip_extend", vip_handlers.vip_extend))
+    app.add_handler(CommandHandler("vip_revoke", vip_handlers.vip_revoke))
+    app.add_handler(CommandHandler("vip_list", vip_handlers.vip_list))
 
     # ── هندلرهای کال‌بک (Callbacks) ──────────────────────
     app.add_handler(CallbackQueryHandler(signals.direction_callback, pattern="^dir_"))
