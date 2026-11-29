@@ -332,6 +332,173 @@ def has_event(membership_id: int, event: str,
         conn.close()
 
 
+def get_membership(membership_id: int):
+    """بازیابی یک دوره‌ی اشتراک بر اساس شناسه‌ی داخلی."""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships WHERE id=?",
+            (int(membership_id),),
+        ).fetchone()
+        return _membership_from_row(row)
+    finally:
+        conn.close()
+
+
+def store_invite_link(membership_id: int, telegram_id: int, invite_link: str) -> bool:
+    """ذخیره‌ی آخرین لینک تک‌مصرف فقط برای عضویت فعال."""
+    if not invite_link or not str(invite_link).strip():
+        raise ValueError("لینک دعوت معتبر نیست.")
+    now_text = _iso(_now())
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "UPDATE vip_memberships SET tg_invite_link=?, updated_at=? "
+            "WHERE id=? AND telegram_id=? AND status='active'",
+            (str(invite_link).strip(), now_text, int(membership_id), int(telegram_id)),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("عضویت فعال برای ذخیره‌ی لینک دعوت پیدا نشد.")
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def record_group_join(telegram_id: int):
+    """ثبت اولین ورود واقعی کاربر به گروه برای عضویت فعال او."""
+    uid = _positive_id(telegram_id, "شناسه کاربر")
+    now = _now()
+    now_text = _iso(now)
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _expire_due(conn, telegram_id=uid, now=now)
+        row = conn.execute(
+            f"SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships "
+            "WHERE telegram_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        member = _membership_from_row(row)
+        if not member:
+            conn.commit()
+            return None
+
+        existing = conn.execute(
+            "SELECT 1 FROM vip_events WHERE membership_id=? AND event='joined' LIMIT 1",
+            (member["id"],),
+        ).fetchone()
+        if not existing:
+            conn.execute(
+                "UPDATE vip_memberships SET joined_group_at=?, updated_at=? "
+                "WHERE id=? AND status='active'",
+                (now_text, now_text, member["id"]),
+            )
+            _insert_event(
+                conn, member["id"], uid, "joined",
+                detail="telegram_chat_member_update", actor=0, created_at=now_text,
+            )
+            member["joined_group_at"] = now_text
+            member["updated_at"] = now_text
+        conn.commit()
+        return member
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def record_group_removed(membership_id: int, telegram_id: int) -> bool:
+    """ثبت خروج موفق از گروه و timestamp آن؛ تکرارپذیر و idempotent."""
+    now_text = _iso(_now())
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT 1 FROM vip_events WHERE membership_id=? AND event='removed' LIMIT 1",
+            (int(membership_id),),
+        ).fetchone()
+        if existing:
+            conn.commit()
+            return False
+        cursor = conn.execute(
+            "UPDATE vip_memberships SET removed_group_at=COALESCE(removed_group_at, ?), "
+            "updated_at=? WHERE id=? AND telegram_id=? AND status IN ('expired', 'revoked')",
+            (now_text, now_text, int(membership_id), int(telegram_id)),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("عضویت منقضی یا لغوشده برای ثبت خروج پیدا نشد.")
+        _insert_event(
+            conn, membership_id, telegram_id, "removed",
+            detail="telegram_ban_then_unban", actor=0, created_at=now_text,
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def list_active_missing_invite():
+    """عضویت‌های فعالی که پیام لینک دعوت آن‌ها هنوز با موفقیت ارسال نشده است."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"""SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships AS m
+                WHERE m.status='active'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_events AS e
+                      WHERE e.membership_id=m.id AND e.event='invite_issued'
+                  )
+                ORDER BY m.id ASC"""
+        ).fetchall()
+        return [_membership_from_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def list_pending_group_removals():
+    """دوره‌های واقعاً لغوشده/منقضی‌شده که هنوز خروج گروهی‌شان تأیید نشده است."""
+    columns = ", ".join(f"m.{column}" for column in _MEMBERSHIP_COLUMNS.split(", "))
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"""SELECT {columns}
+                FROM vip_memberships AS m
+                WHERE m.status IN ('expired', 'revoked')
+                  AND (
+                      (m.status='expired' AND EXISTS (
+                          SELECT 1 FROM vip_events AS state_event
+                          WHERE state_event.membership_id=m.id AND state_event.event='expired'
+                      ))
+                      OR
+                      (m.status='revoked' AND EXISTS (
+                          SELECT 1 FROM vip_events AS state_event
+                          WHERE state_event.membership_id=m.id AND state_event.event='revoked'
+                      ))
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_events AS removed
+                      WHERE removed.membership_id=m.id AND removed.event='removed'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_memberships AS active
+                      WHERE active.telegram_id=m.telegram_id AND active.status='active'
+                  )
+                ORDER BY m.id ASC"""
+        ).fetchall()
+        return [_membership_from_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
 def grant(telegram_id: int, days=None, granted_by: Optional[int] = None,
           note: Optional[str] = None, source: str = "manual",
           plan_key: Optional[str] = None):

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from aiohttp import web
 
 from signal_bot.logger import logger
-from signal_bot.services import image_upload
+from signal_bot.services import image_upload, vip_group
 from signal_bot.services.watermark import ImageRejected
 from signal_bot.site import auth, content, ratings, signals, traders, vip as vip_service
 from signal_bot.site.upload_limits import UploadLimiter
@@ -594,6 +594,9 @@ async def handle_vip_grant(request: web.Request) -> web.Response:
     except ValueError as exc:
         message = str(exc)
         return _json_error(409 if "عضویت فعال" in message else 400, message)
+    item["group_invite_status"] = await vip_group.issue_invite(
+        request.app.get("telegram_bot"), item
+    )
     return web.json_response(item, status=201)
 
 
@@ -615,6 +618,9 @@ async def handle_vip_extend(request: web.Request) -> web.Response:
         )
     except ValueError as exc:
         return _json_error(400, str(exc))
+    item["group_invite_status"] = await vip_group.issue_invite(
+        request.app.get("telegram_bot"), item
+    )
     return web.json_response(item)
 
 
@@ -632,7 +638,14 @@ async def handle_vip_revoke(request: web.Request) -> web.Response:
         )
     except ValueError as exc:
         return _json_error(400, str(exc))
-    return web.json_response({"ok": True, "membership": item})
+    group_status = await vip_group.remove_membership(
+        request.app.get("telegram_bot"), item
+    )
+    return web.json_response({
+        "ok": True,
+        "membership": item,
+        "group_removal_status": group_status,
+    })
 
 
 # ================= مسیرهای فید سیگنال‌ها =================

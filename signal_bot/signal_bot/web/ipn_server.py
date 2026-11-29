@@ -149,6 +149,7 @@ def create_web_app(bot) -> web.Application:
     # می‌شه؛ با تست واقعی هم تأیید شد: بدون این خط، درخواست قبل از رسیدن به
     # چک ۶ مگابایتیِ خودمون تو routes.py، با خطای عمومی aiohttp رد می‌شد.
     app = web.Application(client_max_size=10 * 1024 * 1024)
+    app["telegram_bot"] = bot
     if settings.NOWPAYMENTS_IPN_SECRET:
         app.router.add_post(settings.IPN_WEBHOOK_PATH, handle_ipn)
     # بک‌اند سایت (HTML + auth شامل webapp-auth + سیگنال‌ها) همیشه ثبت می‌شه —

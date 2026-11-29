@@ -14,6 +14,7 @@ from telegram.ext import (
     CommandHandler,
     CallbackQueryHandler,
     MessageHandler,
+    ChatMemberHandler,
     ContextTypes,
     PicklePersistence,
     filters,
@@ -23,7 +24,7 @@ from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import prize_repo
 from signal_bot.db import notify_db
-from signal_bot.services import outbox, announce
+from signal_bot.services import outbox, announce, vip_group
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
@@ -346,6 +347,12 @@ def main():
     app.add_handler(CommandHandler("vip_extend", vip_handlers.vip_extend))
     app.add_handler(CommandHandler("vip_revoke", vip_handlers.vip_revoke))
     app.add_handler(CommandHandler("vip_list", vip_handlers.vip_list))
+    app.add_handler(
+        ChatMemberHandler(
+            vip_group.handle_chat_member_update,
+            ChatMemberHandler.CHAT_MEMBER,
+        )
+    )
 
     # ── هندلرهای کال‌بک (Callbacks) ──────────────────────
     app.add_handler(CallbackQueryHandler(signals.direction_callback, pattern="^dir_"))

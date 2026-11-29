@@ -15,6 +15,7 @@ from signal_bot.services.notify import safe_send_message
 from signal_bot.services.price_feed import get_current_prices
 from signal_bot.site import signals as site_signals
 from signal_bot.site import vip as site_vip
+from signal_bot.services import vip_group
 
 
 async def daily_leaderboard_post(context: ContextTypes.DEFAULT_TYPE):
@@ -192,9 +193,25 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
         expired = site_vip.expire_due_memberships(now=now)
         pending_expiry = site_vip.list_pending_expiry_notifications()
         active_members = site_vip.list_active_for_notifications()
+        pending_group_removals = site_vip.list_pending_group_removals()
+        pending_invites = site_vip.list_active_missing_invite()
     except Exception as error:
         logger.error(f"VipJobLoadError: error={error}")
         return
+
+    # عملیات گروهی فقط وقتی VIP_GROUP_ID تنظیم شده باشد انجام می‌شود.
+    if settings.VIP_GROUP_ID:
+        for member in pending_group_removals:
+            result = await vip_group.remove_membership(context.bot, member)
+            if result == "removed":
+                logger.info(
+                    "VipGroupRemovalReconciled: uid=%s mid=%s",
+                    member["telegram_id"], member["id"],
+                )
+
+        # ارسال ناموفق لینک دعوت در grant/extend در اجرای بعدی دوباره تلاش می‌شود.
+        for member in pending_invites:
+            await vip_group.issue_invite(context.bot, member)
 
     # اعلان انقضا برای هر گیرنده جداگانه قفل می‌شود تا شکست یک گیرنده
     # باعث ارسال تکراری پیام به گیرنده‌های موفق نشود.

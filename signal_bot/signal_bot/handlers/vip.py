@@ -6,6 +6,7 @@ from telegram.ext import ContextTypes
 
 from signal_bot.config import settings
 from signal_bot.site import vip
+from signal_bot.services import vip_group
 
 
 def _admin_id(update: Update):
@@ -50,8 +51,14 @@ async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
         return
+    group_status = await vip_group.issue_invite(context.bot, item)
+    suffix = {
+        "sent": " لینک دعوت تک‌مصرف برای کاربر ارسال شد.",
+        "failed": " عضویت فعال است، اما ارسال لینک دعوت ناموفق بود و جاب دوباره تلاش می‌کند.",
+        "disabled": "",
+    }.get(group_status, "")
     await update.effective_message.reply_text(
-        f"✅ عضویت VIP اعطا شد — شناسه: {telegram_id} — {_membership_label(item)}"
+        f"✅ عضویت VIP اعطا شد — شناسه: {telegram_id} — {_membership_label(item)}{suffix}"
     )
 
 
@@ -71,8 +78,14 @@ async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
         return
+    group_status = await vip_group.issue_invite(context.bot, item)
+    suffix = {
+        "sent": " لینک دعوت تک‌مصرف جدید ارسال شد.",
+        "failed": " تمدید ثبت شد، اما ارسال لینک دعوت ناموفق بود و جاب دوباره تلاش می‌کند.",
+        "disabled": "",
+    }.get(group_status, "")
     await update.effective_message.reply_text(
-        f"✅ عضویت VIP تمدید شد — شناسه: {telegram_id} — {_membership_label(item)}"
+        f"✅ عضویت VIP تمدید شد — شناسه: {telegram_id} — {_membership_label(item)}{suffix}"
     )
 
 
@@ -88,11 +101,18 @@ async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
         telegram_id = int(context.args[0])
         if telegram_id <= 0:
             raise ValueError("شناسه تلگرام نامعتبر است.")
-        vip.revoke(telegram_id, granted_by=admin_id, reason="manual revoke via Telegram")
+        item = vip.revoke(telegram_id, granted_by=admin_id, reason="manual revoke via Telegram")
     except (TypeError, ValueError) as exc:
         await update.effective_message.reply_text(f"⚠️ {exc}")
         return
-    await update.effective_message.reply_text(f"✅ عضویت VIP کاربر {telegram_id} لغو شد.")
+    group_status = await vip_group.remove_membership(context.bot, item)
+    suffix = " کاربر از گروه خارج شد." if group_status == "removed" else (
+        " خروج گروهی ناموفق بود و جاب دوباره تلاش می‌کند."
+        if group_status == "failed" else ""
+    )
+    await update.effective_message.reply_text(
+        f"✅ عضویت VIP کاربر {telegram_id} لغو شد.{suffix}"
+    )
 
 
 async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):

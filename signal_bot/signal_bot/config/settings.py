@@ -135,6 +135,7 @@ VIP_PLANS = {
 # هشدار و مهلت نهایی‌سازی انقضای عضویت VIP
 VIP_WARN_DAYS = [3]
 VIP_GRACE_HOURS = 6
+VIP_GROUP_ID = os.environ.get("VIP_GROUP_ID", "").strip()
 
 NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
 IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
