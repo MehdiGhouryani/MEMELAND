@@ -17,10 +17,10 @@ signal_bot/
     ├── site/              بک‌اند وب‌اپ (auth, signals, ratings, routes, ...)
     ├── handlers/          هندلرهای تلگرام
     ├── keyboards/         کیبوردهای inline
-    ├── services/          همگام‌سازی، پرداخت، اعلان و آپلود
+    ├── services/          همگام‌سازی، اعلان و آپلود
     ├── formatters/        متن‌های نمایشی
     ├── jobs/              کارهای زمان‌بندی‌شده
-    └── web/               سرور aiohttp و وب‌هوک NOWPayments IPN
+    └── web/               سرور aiohttp؛ زیرساخت IPN در این فاز غیرفعال است
 
 memeland_site/              ← هم‌سطح signal_bot/، نه داخل آن
 ├── index.html
@@ -45,8 +45,9 @@ python main.py
 
 با اجرا، بات تلگرام (polling) و سرور وب بالا می‌آیند. سرور روی
 `IPN_WEBHOOK_HOST:IPN_WEBHOOK_PORT` (پیش‌فرض `0.0.0.0:8443`) گوش می‌دهد،
-صفحه‌ی وب‌اپ را از `GET /` و API را از مسیر `/site/...` سرو می‌کند. وب‌هوک
-پرداخت نیز از مسیر `/nowpayments-ipn` دریافت می‌شود.
+صفحه‌ی وب‌اپ را از `GET /` و API را از مسیر `/site/...` سرو می‌کند.
+خرید اشتراک VIP و درخواست پشتیبانی از طریق دکمه‌ی «پشتیبانی» و گفت‌وگوی مستقیم
+با ادمین انجام می‌شود؛ صدور فاکتور کاربر و وب‌هوک NOWPayments در این نسخه غیرفعال‌اند.
 
 ## همگام‌سازی سیگنال‌ها
 
@@ -59,8 +60,10 @@ python main.py
 |---|---|---|
 | `BOT_TOKEN` | بله | توکن ربات از BotFather |
 | `ADMIN_IDS` | توصیه‌شده | شناسه‌های عددی ادمین، جداشده با کاما |
-| `NOWPAYMENTS_API_KEY` | برای پرداخت | ساخت و بررسی فاکتورهای استخر جایزه |
-| `NOWPAYMENTS_IPN_SECRET` + `IPN_CALLBACK_URL` | اختیاری | تأیید خودکار پرداخت از طریق وب‌هوک |
+| `SUPPORT_USERNAME` | توصیه‌شده | یوزرنیم پشتیبانی؛ اولویت اول لینک تماس |
+| `SUPPORT_TELEGRAM_ID` | اختیاری | آیدی اختصاصی پشتیبانی؛ جایگزین یوزرنیم |
+| `SUPPORT_MESSAGE` | اختیاری | متن راهنمای تماس و خرید دستی VIP |
+| `NOWPAYMENTS_IPN_SECRET` + `IPN_CALLBACK_URL` | غیرفعال در این فاز | زیرساخت نگه داشته شده، اما مسیر IPN ثبت نمی‌شود |
 | `SITE_URL` | برای دکمه‌ی WebApp | آدرس HTTPS وب‌اپ؛ مقدار خالی دکمه را پنهان می‌کند |
 | `SITE_SUPABASE_URL` + `SITE_SUPABASE_SERVICE_KEY` | برای آپلود عکس | دسترسی سرور به Supabase Storage |
 | `DB_FILE` / `PERSISTENCE_FILE` | اختیاری | مسیر دیتابیس بات و فایل وضعیت مکالمه‌ها |

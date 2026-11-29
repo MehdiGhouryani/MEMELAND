@@ -150,7 +150,7 @@ def create_web_app(bot) -> web.Application:
     # چک ۶ مگابایتیِ خودمون تو routes.py، با خطای عمومی aiohttp رد می‌شد.
     app = web.Application(client_max_size=10 * 1024 * 1024)
     app["telegram_bot"] = bot
-    if settings.NOWPAYMENTS_IPN_SECRET:
+    if settings.NOWPAYMENTS_IPN_ENABLED and settings.NOWPAYMENTS_IPN_SECRET:
         app.router.add_post(settings.IPN_WEBHOOK_PATH, handle_ipn)
     # بک‌اند سایت (HTML + auth شامل webapp-auth + سیگنال‌ها) همیشه ثبت می‌شه —
     # از وقتی پیوت به SQLite انجام شد، دیگه به هیچ کلید Supabase نیازی نداره،
@@ -165,9 +165,9 @@ async def start_web_server(bot):
     سرویس بیرونی نیاز نداره) — فقط مسیر IPN شرطیه. فراخواننده (main.py)
     باید runner رو نگه داره تا موقع خاموش‌شدن ربات cleanup کنه.
     """
-    ipn_on = bool(settings.NOWPAYMENTS_IPN_SECRET)
+    ipn_on = bool(settings.NOWPAYMENTS_IPN_ENABLED and settings.NOWPAYMENTS_IPN_SECRET)
     if not ipn_on:
-        logging.info("NOWPAYMENTS_IPN_SECRET تنظیم نشده — فقط IPN غیرفعاله، بک‌اند سایت/webapp-auth عادی فعالن.")
+        logging.info("NOWPayments IPN در این فاز غیرفعال است؛ بک‌اند سایت و webapp-auth عادی فعال هستند.")
 
     app = create_web_app(bot)
     runner = web.AppRunner(app)

@@ -24,8 +24,6 @@ for _aid in _raw_admin_ids:
     if _clean_aid.isdigit():
         ADMIN_IDS.append(int(_clean_aid))
 
-NOWPAYMENTS_API = os.environ.get("NOWPAYMENTS_API_KEY", "").strip()
-SUCCESS_URL = os.environ.get("SUCCESS_URL", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 DB_FILE = os.environ.get("DB_FILE", "signals.db").strip()
 PERSISTENCE_FILE = os.environ.get("PERSISTENCE_FILE", "bot_state.pkl").strip()
@@ -35,9 +33,30 @@ SITE_SUPABASE_SERVICE_KEY = os.environ.get("SITE_SUPABASE_SERVICE_KEY", "").stri
 
 SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
 
+SUPPORT_TELEGRAM_ID = os.environ.get("SUPPORT_TELEGRAM_ID", "").strip()
+SUPPORT_USERNAME = os.environ.get("SUPPORT_USERNAME", "").strip().lstrip("@")
+_DEFAULT_SUPPORT_MESSAGE = "برای خرید اشتراک VIP یا پشتیبانی، به پیوی ادمین پیام بده."
+SUPPORT_MESSAGE = (
+    os.environ.get("SUPPORT_MESSAGE", _DEFAULT_SUPPORT_MESSAGE).strip()
+    or _DEFAULT_SUPPORT_MESSAGE
+)
+
+
+def get_support_url():
+    """ساخت لینک پشتیبانی با اولویت username، آیدی اختصاصی و سپس اولین ادمین."""
+    import re
+
+    if SUPPORT_USERNAME and re.fullmatch(r"[A-Za-z0-9_]{5,32}", SUPPORT_USERNAME):
+        return f"https://t.me/{SUPPORT_USERNAME}"
+
+    for candidate in [SUPPORT_TELEGRAM_ID, *ADMIN_IDS]:
+        raw = str(candidate or "").strip()
+        if raw.isdecimal() and int(raw) > 0:
+            return f"tg://user?id={int(raw)}"
+    return None
+
 
 IMAGES_PREWATERMARKED = True
-NOWPAYMENTS_BASE = "https://api.nowpayments.io/v1"
 SEP = "━━━━━━━━━━━━━━━━━━━━━━━━"
 SEP2 = "▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰"
 
@@ -137,6 +156,8 @@ VIP_WARN_DAYS = [3]
 VIP_GRACE_HOURS = 6
 VIP_GROUP_ID = os.environ.get("VIP_GROUP_ID", "").strip()
 
+# زیرساخت IPN باقی مانده، اما در فاز حذف پرداخت کاربر عمداً غیرفعال است.
+NOWPAYMENTS_IPN_ENABLED = False
 NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
 IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
 IPN_WEBHOOK_HOST = os.environ.get("IPN_WEBHOOK_HOST", "0.0.0.0").strip()

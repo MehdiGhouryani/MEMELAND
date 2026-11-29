@@ -2,8 +2,8 @@
 دامنه پروفایل/لیدربورد: لیدربورد هفتگی/ماهانه/کل، آمار من، پروفایل، تابلوی افتخار، پاداش‌های من.
 پترن ثبت‌نام: ^(menu_leader|leader_week|leader_month|leader_all|menu_stats|menu_profile|menu_profile_details|menu_halloffame|menu_myrewards)$
 
-فاز ۱ (بازبینی UX): لیدربورد/تابلوی افتخار/پاداش‌های من (+ استخر جایزه، تو
-payments.py) الان همه از یه کیبورد مشترک تب‌دار (ranking_hub_kb) استفاده
+فاز ۱ (بازبینی UX): لیدربورد/تابلوی افتخار/پاداش‌های من (+ استخر جایزه، در
+prize.py) الان همه از یه کیبورد مشترک تب‌دار (ranking_hub_kb) استفاده
 می‌کنن تا از هرکدوم بشه مستقیم به بقیه رفت، نه فقط برگشت به منوی اصلی.
 """
 from telegram import Update

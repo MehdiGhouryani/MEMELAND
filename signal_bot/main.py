@@ -29,7 +29,7 @@ from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
 
-from signal_bot.handlers import common, profile, signals, payments, admin, notifications, vip as vip_handlers
+from signal_bot.handlers import common, profile, signals, prize, admin, notifications, vip as vip_handlers
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
     daily_leaderboard_post,
@@ -358,7 +358,7 @@ def main():
     app.add_handler(CallbackQueryHandler(signals.direction_callback, pattern="^dir_"))
     app.add_handler(
         CallbackQueryHandler(
-            common.common_callback, pattern="^(back_main|cancel|menu_caller_hub)$"
+            common.common_callback, pattern="^(back_main|cancel|menu_caller_hub|menu_support)$"
         )
     )
     app.add_handler(
@@ -384,8 +384,8 @@ def main():
     )
     app.add_handler(
         CallbackQueryHandler(
-            payments.payments_callback,
-            pattern="^(menu_prize|menu_donate|donate_.*|checkpay_.*)$",
+            prize.prize_callback,
+            pattern="^menu_prize$",
         )
     )
     app.add_handler(

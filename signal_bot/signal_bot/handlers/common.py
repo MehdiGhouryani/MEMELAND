@@ -12,10 +12,10 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
-from signal_bot.config.settings import SEP
+from signal_bot.config.settings import SEP, SUPPORT_MESSAGE, get_support_url
 from signal_bot.db import users_repo, signals_repo
 from signal_bot.services import scoring, access
-from signal_bot.keyboards.keyboards import main_menu_kb, caller_menu_kb, back_main_kb
+from signal_bot.keyboards.keyboards import main_menu_kb, caller_menu_kb, back_main_kb, support_kb
 from signal_bot.utils import esc
 
 
@@ -64,7 +64,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"{SEP}\n"
         f"📡  سیگنال ثبت کن — امتیاز بگیر\n"
         f"🏆  در لیدربورد بالا برو\n"
-        f"💎  از استخر جایزه سهیم شو\n"
+        f"💎  وضعیت استخر جایزه رو دنبال کن\n"
         f"🔥  استریک بساز — بونوس بگیر\n"
         f"{SEP}\n\n"
         f"از منو زیر شروع کن 👇",
@@ -153,6 +153,12 @@ async def common_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "🏠  <b>منوی اصلی</b>\n\nیه گزینه انتخاب کن 👇",
             reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver), parse_mode=ParseMode.HTML
         )
+    elif data == "menu_support":
+        support_url = get_support_url()
+        message = SUPPORT_MESSAGE
+        if not support_url:
+            message += "\n\n⚠️ لینک پشتیبانی تنظیم نشده است. با مدیر سامانه تماس بگیرید."
+        await q.edit_message_text(message, reply_markup=support_kb())
     elif data == "menu_caller_hub":
         # فاز ۲: قبلاً استخر جایزه/سیگنال‌هام/ثبت‌نتیجه مستقیم تو منوی اصلی
         # بودن؛ حالا این‌جا جمع شدن — چون فقط برای کسی معنی دارن که سیگنال

@@ -44,8 +44,8 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False):
     kb += [
         [btn("📊  آمار من",    "menu_stats",  "primary"),
          btn("👤  پروفایل",    "menu_profile","primary")],
-        [btn("📡  ثبت سیگنال", "menu_signal", "success"),
-         btn("🤝  حمایت از ما","menu_donate", "success")],
+        [btn("📡  ثبت سیگنال", "menu_signal", "success")],
+        [btn("💬  پشتیبانی", "menu_support", "primary")],
         [btn("🔔  اعلان‌ها", "menu_notifications", "primary")],
     ]
     if is_signal_giver or is_admin:
@@ -172,23 +172,16 @@ def my_results_list_kb(rows):
     return InlineKeyboardMarkup(kb)
 
 
-def donate_amount_kb():
-    kb = [
-        [btn("5$", "donate_5", "primary"), btn("10$", "donate_10", "primary"),
-         btn("20$", "donate_20", "primary")],
-        [btn("50$", "donate_50", "success"), btn("100$", "donate_100", "success"),
-         btn("200$", "donate_200", "success")],
-        [btn("🔙  برگشت", "back_main", "primary")],
-    ]
-    return InlineKeyboardMarkup(kb)
+def support_kb():
+    """کیبورد تماس مستقیم با پشتیبانی؛ بدون لینک فقط دکمه‌ی بازگشت نمایش داده می‌شود."""
+    from signal_bot.config.settings import get_support_url
 
-
-def payment_link_kb(invoice_url: str, donate_id: int):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💳  پرداخت آنلاین", url=invoice_url)],
-        [btn("🔄  چک وضعیت پرداخت",f"checkpay_{donate_id}","primary")],
-        [btn("🔙  برگشت به منو","back_main","primary")],
-    ])
+    rows = []
+    support_url = get_support_url()
+    if support_url:
+        rows.append([InlineKeyboardButton("💬  پیام به پشتیبانی", url=support_url)])
+    rows.append([btn("🔙  برگشت به منو", "back_main", "primary")])
+    return InlineKeyboardMarkup(rows)
 
 
 def profile_headline_kb():
@@ -203,11 +196,8 @@ def ranking_hub_kb(active_tab="leader", period="week"):
     """
     فاز ۱ (بازبینی UX): قبلاً «لیدربورد»، «تابلوی افتخار» و «پاداش‌های من»
     سه دکمه‌ی جدا و غیرمجاور تو منوی اصلی بودن با هم‌پوشانی مفهومی زیاد.
-    الان زیر یه هاب مشترک با تب جمع شدن. «استخر جایزه» هم به‌عنوان تب
-    چهارم اضافه شد تا تناقض قبلی رفع بشه: قبلاً برنده‌های استخر جایزه
-    (تابلوی افتخار) برای همه دیده می‌شد ولی وضعیت فعلیِ خودِ استخر فقط
-    برای کسی که سیگنال داده — یعنی کاربر عادی که تو «حمایت از ما» پول
-    واریز می‌کنه (که مستقیم همین استخره)، هیچ‌راهی برای دیدن وضعیتش نداشت.
+    الان زیر یه هاب مشترک با تب جمع شدن. «استخر جایزه» هم تب چهارم است تا
+    وضعیت استخر و سوابق فصل برای همه‌ی کاربران، حتی بدون ثبت سیگنال، قابل مشاهده باشد.
 
     callback_data هرکدوم دست‌نخورده مونده (menu_leader/menu_halloffame/
     menu_myrewards/menu_prize) — پس هندلرهای موجودشون بدون تغییر routing
