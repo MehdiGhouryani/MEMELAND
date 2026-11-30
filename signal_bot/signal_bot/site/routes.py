@@ -729,12 +729,70 @@ def _vip_positive_int(value):
 async def handle_vip_list(request: web.Request) -> web.Response:
     if not _require_admin(request):
         return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
-    items = vip_service.list_active()
-    for item in items:
+
+    status = str(request.query.get("status", "all") or "all").strip().lower()
+    query = str(request.query.get("q", "") or "").strip()
+    try:
+        page = int(request.query.get("page", "1"))
+        page_size = int(request.query.get("limit", "10"))
+    except (TypeError, ValueError, OverflowError):
+        return _json_error(400, "پارامترهای صفحه‌بندی باید عدد صحیح باشند")
+    if page < 1 or page > 2**31 - 1:
+        return _json_error(400, "شماره صفحه خارج از محدوده مجاز است")
+    if page_size < 1 or page_size > 50:
+        return _json_error(400, "اندازه صفحه باید بین ۱ تا ۵۰ باشد")
+    if len(query) > 32 or (query and not query.isdecimal()):
+        return _json_error(400, "جست‌وجو باید شناسه عددی تلگرام باشد")
+    try:
+        result = vip_service.list_admin_memberships(
+            status=status, query=query, page=page, page_size=page_size
+        )
+    except ValueError as exc:
+        return _json_error(400, str(exc))
+    except Exception:
+        logger.exception("VipAdminListFailed")
+        return _json_error(503, "فهرست VIP موقتاً در دسترس نیست")
+
+    for item in result["items"]:
         name, username = auth._resolve_identity(item["telegram_id"])
         item["display_name"] = name
         item["username"] = username
-    return web.json_response(items)
+    return web.json_response(result)
+
+
+async def handle_vip_events(request: web.Request) -> web.Response:
+    if not _require_admin(request):
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+    membership_id = _path_int(request, "membership_id")
+    if membership_id is None:
+        return _json_error(400, "شناسه عضویت معتبر نیست")
+    if not vip_service.get_membership(membership_id):
+        return _json_error(404, "دوره عضویت پیدا نشد")
+    try:
+        events = vip_service.list_membership_events(membership_id, limit=30)
+    except Exception:
+        logger.exception("VipHistoryLoadFailed")
+        return _json_error(503, "تاریخچه VIP موقتاً در دسترس نیست")
+    return web.json_response({"items": events, "membership_id": membership_id})
+
+
+async def handle_vip_invite(request: web.Request) -> web.Response:
+    if not _require_admin(request):
+        return _json_error(403, "دسترسی فقط برای ادمین تأییدشده")
+    telegram_id = _path_int(request, "telegram_id")
+    if telegram_id is None:
+        return _json_error(400, "شناسه کاربر معتبر نیست")
+    membership = vip_service.get_active(telegram_id)
+    if not membership:
+        return _json_error(404, "عضویت فعال VIP پیدا نشد")
+    result = await vip_group.issue_invite(
+        request.app.get("telegram_bot"), membership, force=True
+    )
+    return web.json_response({
+        "ok": result in {"sent", "already_member"},
+        "invite_status": result,
+        "membership_id": membership["id"],
+    })
 
 
 async def handle_vip_grant(request: web.Request) -> web.Response:
@@ -1478,6 +1536,8 @@ def register(app: web.Application):
     app.router.add_post("/site/settings", handle_settings_post)
     app.router.add_get("/site/vip", handle_vip_list)
     app.router.add_post("/site/vip", handle_vip_grant)
+    app.router.add_get("/site/vip/{membership_id}/events", handle_vip_events)
+    app.router.add_post("/site/vip/{telegram_id}/invite", handle_vip_invite)
     app.router.add_post("/site/vip/{telegram_id}/extend", handle_vip_extend)
     app.router.add_delete("/site/vip/{telegram_id}", handle_vip_revoke)
     app.router.add_get("/site/signals", handle_signals_get)

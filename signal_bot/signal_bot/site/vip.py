@@ -538,6 +538,130 @@ def has_event_after(membership_id: int, event: str, after_event: str) -> bool:
         conn.close()
 
 
+def list_admin_memberships(status: str = "all", query: str = "",
+                           page: int = 1, page_size: int = 10):
+    """فهرست صفحه‌بندی‌شده‌ی همه‌ی دوره‌های VIP، فقط برای ابزار مدیریتی."""
+    allowed_statuses = {"all", "active", "expired", "revoked", "pending"}
+    status = str(status or "all").strip().lower()
+    if status not in allowed_statuses:
+        raise ValueError("فیلتر وضعیت VIP معتبر نیست.")
+    query = str(query or "").strip()
+    if len(query) > 32 or (query and not query.isdecimal()):
+        raise ValueError("جست‌وجو باید شناسه عددی تلگرام باشد.")
+    if isinstance(page, bool) or int(page) < 1:
+        raise ValueError("شماره صفحه معتبر نیست.")
+    if isinstance(page_size, bool) or int(page_size) < 1 or int(page_size) > 50:
+        raise ValueError("اندازه صفحه باید بین ۱ تا ۵۰ باشد.")
+
+    page = int(page)
+    page_size = int(page_size)
+    offset = (page - 1) * page_size
+    if offset > 2**63 - 1:
+        raise ValueError("شماره صفحه خارج از محدوده مجاز است.")
+
+    where = []
+    params = []
+    if status != "all":
+        where.append("m.status=?")
+        params.append(status)
+    if query:
+        where.append("CAST(m.telegram_id AS TEXT) LIKE ?")
+        params.append(f"%{query}%")
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+    conn = get_db()
+    try:
+        counts = {
+            str(row[0]): int(row[1])
+            for row in conn.execute(
+                "SELECT status, COUNT(*) FROM vip_memberships GROUP BY status"
+            ).fetchall()
+        }
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM vip_memberships AS m" + where_sql,
+            tuple(params),
+        ).fetchone()[0])
+
+        rows = conn.execute(
+            f"""SELECT {_MEMBERSHIP_COLUMNS},
+                    (SELECT state.event FROM vip_events AS state
+                     WHERE state.membership_id=m.id
+                       AND state.event IN ('joined', 'rejoined', 'left', 'removed')
+                     ORDER BY state.id DESC LIMIT 1) AS group_state_event,
+                    (SELECT invite.created_at FROM vip_events AS invite
+                     WHERE invite.membership_id=m.id AND invite.event='invite_issued'
+                     ORDER BY invite.id DESC LIMIT 1) AS last_invite_at
+                FROM vip_memberships AS m
+                {where_sql}
+                ORDER BY m.updated_at DESC, m.id DESC
+                LIMIT ? OFFSET ?""",
+            tuple(params + [page_size, offset]),
+        ).fetchall()
+
+        items = []
+        column_count = len(_MEMBERSHIP_COLUMNS.split(", "))
+        for row in rows:
+            item = _membership_from_row(row[:column_count])
+            group_event = row[column_count]
+            last_invite_at = row[column_count + 1]
+            if group_event in ("joined", "rejoined"):
+                group_status = "member"
+            elif group_event == "left":
+                group_status = "left"
+            elif group_event == "removed":
+                group_status = "removed"
+            elif last_invite_at:
+                group_status = "invited"
+            else:
+                group_status = "not_joined"
+            item["group_status"] = group_status
+            item["last_invite_at"] = last_invite_at
+            items.append(item)
+
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size,
+            "summary": {
+                "active": counts.get("active", 0),
+                "expired": counts.get("expired", 0),
+                "revoked": counts.get("revoked", 0),
+                "pending": counts.get("pending", 0),
+                "all": sum(counts.values()),
+            },
+        }
+    finally:
+        conn.close()
+
+
+def list_membership_events(membership_id: int, limit: int = 30):
+    """جدیدترین رویدادهای یک دوره‌ی عضویت برای جزئیات مدیریتی."""
+    mid = _positive_id(membership_id, "شناسه عضویت")
+    if isinstance(limit, bool) or int(limit) < 1 or int(limit) > 100:
+        raise ValueError("تعداد رویداد باید بین ۱ تا ۱۰۰ باشد.")
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, event, detail, actor, created_at FROM vip_events "
+            "WHERE membership_id=? ORDER BY id DESC LIMIT ?",
+            (mid, int(limit)),
+        ).fetchall()
+        return [
+            {
+                "id": int(row[0]),
+                "event": row[1],
+                "detail": row[2],
+                "actor": row[3],
+                "created_at": row[4],
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+
+
 def list_active_missing_invite(now: Optional[datetime] = None):
     """اعضای فعالِ خارج از گروه که دعوت تازه/قابل‌استفاده ندارند."""
     cutoff = _iso((now or _now()) - timedelta(hours=48))

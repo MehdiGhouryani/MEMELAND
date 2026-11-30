@@ -808,56 +808,102 @@ const Modals = {
     }
   },
 
-  // ================= مدیریت دستی اشتراک VIP =================
+  // ================= مدیریت اشتراک VIP =================
   async openManageVipModal() {
     this.haptic('selection');
+    this.vipPage = 1;
     document.getElementById('modalTitle').textContent = '👑 مدیریت اشتراک VIP';
     document.getElementById('modalBody').innerHTML = `
-      <div class="card-atomic" style="margin:0 0 14px; padding:14px;">
-        <div style="font-size:13px; font-weight:800; margin-bottom:12px;">➕ اعطای عضویت جدید</div>
-        <div class="field">
-          <label for="vipGrantUserId">شناسه عددی تلگرام</label>
-          <input id="vipGrantUserId" class="mono" inputmode="numeric" autocomplete="off" placeholder="مثلاً 2088114041">
+      <section class="vip-grant-panel">
+        <div class="vip-section-heading">
+          <div>
+            <div class="vip-section-title">اعطای عضویت جدید</div>
+            <div class="vip-section-caption">فعال‌سازی دستی پس از تأیید پشتیبانی</div>
+          </div>
+          <span class="vip-crown-mark" aria-hidden="true">♛</span>
+        </div>
+        <div class="vip-form-grid">
+          <div class="field">
+            <label for="vipGrantUserId">شناسه عددی تلگرام</label>
+            <input id="vipGrantUserId" class="mono" inputmode="numeric" autocomplete="off" placeholder="مثلاً 2088114041">
+          </div>
+          <div class="field">
+            <label for="vipGrantDays">مدت اشتراک (روز)</label>
+            <input id="vipGrantDays" type="number" min="1" max="36500" step="1" inputmode="numeric" placeholder="مثلاً 30">
+          </div>
         </div>
         <div class="field">
-          <label for="vipGrantDays">مدت اشتراک (روز)</label>
-          <input id="vipGrantDays" type="number" min="1" max="36500" step="1" inputmode="numeric" placeholder="مثلاً 30">
+          <label for="vipGrantNote">یادداشت مدیریتی (اختیاری)</label>
+          <textarea id="vipGrantNote" rows="2" maxlength="500" placeholder="شماره رسید یا توضیح کوتاه"></textarea>
         </div>
-        <div class="field">
-          <label for="vipGrantNote">یادداشت (اختیاری)</label>
-          <textarea id="vipGrantNote" rows="2" maxlength="500" placeholder="توضیح کوتاه برای سابقه عضویت"></textarea>
-        </div>
-        <div id="vipGrantMessage" role="alert" style="display:none; font-size:12px; line-height:1.7; margin:0 0 10px; color:var(--red);"></div>
-        <button class="btn btn-primary" id="vipGrantSubmit" style="width:100%; min-height:46px;" onclick="Modals.submitVipGrant()">اعطای عضویت VIP</button>
-      </div>
+        <div id="vipGrantMessage" role="alert" class="vip-inline-message" hidden></div>
+        <button class="btn btn-primary vip-full-button" id="vipGrantSubmit" onclick="Modals.submitVipGrant()">اعطای عضویت VIP</button>
+      </section>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 2px 10px;">
-        <div style="font-size:13px; font-weight:800;">اعضای فعال</div>
-        <button class="btn btn-secondary" style="min-height:38px; padding:7px 12px;" onclick="Modals.loadVipList()">↻ تازه‌سازی</button>
-      </div>
-      <div id="vipListContainer" style="display:flex; flex-direction:column; gap:9px;">
-        <div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت اعضای VIP...</div>
-      </div>
+      <section class="vip-admin-list">
+        <div class="vip-list-heading">
+          <div>
+            <div class="vip-section-title">سوابق عضویت</div>
+            <div class="vip-section-caption">وضعیت اشتراک و آخرین وضعیت ثبت‌شده در گروه</div>
+          </div>
+          <button class="btn btn-secondary vip-refresh-button" onclick="Modals.loadVipList(1)" aria-label="تازه‌سازی فهرست">↻ تازه‌سازی</button>
+        </div>
+        <div id="vipSummaryContainer" class="vip-summary-grid" aria-live="polite"></div>
+        <div class="vip-filter-row">
+          <label class="vip-search-field" for="vipSearchQuery">
+            <span aria-hidden="true">⌕</span>
+            <input id="vipSearchQuery" class="mono" inputmode="numeric" maxlength="32"
+              placeholder="جست‌وجوی شناسه تلگرام"
+              onkeydown="if(event.key==='Enter') Modals.loadVipList(1)">
+          </label>
+          <select id="vipStatusFilter" class="vip-status-filter" aria-label="فیلتر وضعیت عضویت"
+            onchange="Modals.loadVipList(1)">
+            <option value="all">همه وضعیت‌ها</option>
+            <option value="active">فعال</option>
+            <option value="expired">منقضی</option>
+            <option value="revoked">لغوشده</option>
+            <option value="pending">در انتظار</option>
+          </select>
+          <button class="btn btn-secondary vip-search-button" onclick="Modals.loadVipList(1)">جست‌وجو</button>
+        </div>
+        <div id="vipListContainer" class="vip-list-container" aria-live="polite">
+          <div class="vip-empty-state">در حال دریافت سوابق VIP...</div>
+        </div>
+        <div id="vipPagination" class="vip-pagination"></div>
+      </section>
     `;
     document.getElementById('modalOverlay').classList.add('show');
-    await this.loadVipList();
+    await this.loadVipList(1);
   },
 
-  async loadVipList() {
+  async loadVipList(page = this.vipPage || 1) {
     const { headers } = this.getAuthContext();
     const cont = document.getElementById('vipListContainer');
-    if (cont) cont.innerHTML = '<div style="text-align:center; padding:20px; color:var(--text-muted);">در حال بارگذاری...</div>';
+    const pagination = document.getElementById('vipPagination');
+    const status = document.getElementById('vipStatusFilter')?.value || 'all';
+    const query = (document.getElementById('vipSearchQuery')?.value || '').trim();
+    if (!/^\d{0,32}$/.test(query)) {
+      if (cont) cont.innerHTML = '<div class="vip-empty-state vip-error-state">جست‌وجو فقط با شناسه عددی تلگرام انجام می‌شود.</div>';
+      return;
+    }
+    if (cont) cont.innerHTML = '<div class="vip-empty-state">در حال بارگذاری سوابق...</div>';
+    if (pagination) pagination.innerHTML = '';
     try {
-      const resp = await fetch('/site/vip', { headers });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        throw new Error(body.error || 'دریافت فهرست VIP ناموفق بود');
-      }
-      this.vipList = await resp.json();
+      const params = new URLSearchParams({ status, page: String(page), limit: '10' });
+      if (query) params.set('q', query);
+      const resp = await fetch(`/site/vip?${params.toString()}`, { headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'دریافت فهرست VIP ناموفق بود');
+      this.vipList = Array.isArray(body.items) ? body.items : [];
+      this.vipPagination = body.pagination || {
+        page: body.page || page, page_size: body.page_size || 10,
+        total: body.total || 0, pages: body.pages || 0
+      };
+      this.vipSummary = body.summary || {};
+      this.vipPage = this.vipPagination.page || page;
       this.renderVipRows();
     } catch (e) {
-      const target = document.getElementById('vipListContainer');
-      if (target) target.innerHTML = `<div role="alert" style="padding:18px; text-align:center; color:var(--red); font-size:12px;">${escapeHtml(e.message || 'خطا در دریافت فهرست VIP')}</div>`;
+      if (cont) cont.innerHTML = `<div role="alert" class="vip-empty-state vip-error-state">${escapeHtml(e.message || 'خطا در دریافت سوابق VIP')}</div>`;
     }
   },
 
@@ -865,66 +911,192 @@ const Modals = {
     const cont = document.getElementById('vipListContainer');
     if (!cont) return;
     const list = this.vipList || [];
+    const summary = this.vipSummary || {};
+    const summaryNode = document.getElementById('vipSummaryContainer');
+    if (summaryNode) {
+      const stats = [
+        ['active', 'فعال', 'vip-stat-active'],
+        ['expired', 'منقضی', 'vip-stat-expired'],
+        ['revoked', 'لغوشده', 'vip-stat-revoked'],
+        ['all', 'کل دوره‌ها', 'vip-stat-total']
+      ];
+      summaryNode.innerHTML = stats.map(([key, label, cls]) => `
+        <div class="vip-stat-card ${cls}">
+          <span>${label}</span><strong>${Number(summary[key]) || 0}</strong>
+        </div>
+      `).join('');
+    }
+
     if (!list.length) {
       cont.innerHTML = `
-        <div style="padding:24px 14px; text-align:center; background:var(--bg); border:1px dashed var(--border); border-radius:var(--radius-md); color:var(--text-muted); font-size:12px;">
-          هنوز عضویت VIP فعالی ثبت نشده است.
+        <div class="vip-empty-state">
+          <span class="vip-empty-icon" aria-hidden="true">♛</span>
+          <strong>موردی پیدا نشد</strong>
+          <span>فیلتر وضعیت یا شناسه تلگرام را تغییر دهید.</span>
         </div>
       `;
+      this.renderVipPagination();
       return;
     }
 
     const planLabels = {
-      trial: '🎁 آزمایشی',
-      monthly: '📅 یک‌ماهه',
-      quarterly: '📅 سه‌ماهه',
-      yearly: '📅 یک‌ساله',
-      lifetime: '♾️ مادام‌العمر',
-      custom: 'اشتراک مدت‌دار'
+      trial: 'آزمایشی', monthly: 'یک‌ماهه', quarterly: 'سه‌ماهه',
+      yearly: 'یک‌ساله', lifetime: 'مادام‌العمر', custom: 'مدت‌دار'
+    };
+    const statusLabels = {
+      active: 'فعال', expired: 'منقضی', revoked: 'لغوشده', pending: 'در انتظار'
+    };
+    const groupLabels = {
+      member: 'عضو گروه', left: 'خروج داوطلبانه', removed: 'حذف از گروه',
+      invited: 'دعوت ارسال شده', not_joined: 'هنوز وارد نشده'
+    };
+    const eventLabels = {
+      granted: 'اعطای اشتراک', renewed: 'تمدید', expired: 'انقضا',
+      revoked: 'لغو توسط ادمین', joined: 'ورود به گروه',
+      rejoined: 'ورود مجدد به گروه', left: 'خروج داوطلبانه',
+      removed: 'حذف از گروه', invite_issued: 'ارسال لینک دعوت',
+      group_action_failed: 'خطای عملیات گروه', notify_failed: 'خطای اعلان',
+      warn_3d: 'هشدار سه‌روزه', expiry_notification_pending: 'صف اعلان انقضا',
+      expired_notified: 'اعلان انقضا ارسال شد',
+      expiry_notifications_complete: 'اعلان‌های انقضا تکمیل شد'
     };
     const formatDate = value => {
       if (!value) return '—';
       const date = new Date(value);
       return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('fa-IR');
     };
+    const safeNumber = value => {
+      const num = Number(value);
+      return Number.isSafeInteger(num) && num > 0 ? num : 0;
+    };
 
     cont.innerHTML = list.map(item => {
-      const uid = Number(item.telegram_id);
-      const safeUid = Number.isSafeInteger(uid) && uid > 0 ? uid : 0;
-      const name = escapeHtml(item.display_name || `کاربر ${safeUid}`);
-      const username = item.username ? '@' + escapeHtml(String(item.username).replace(/^@/, '')) : '';
+      const uid = safeNumber(item.telegram_id);
+      const mid = safeNumber(item.id);
+      const name = escapeHtml(item.display_name || `کاربر ${uid}`);
+      const username = item.username
+        ? '@' + escapeHtml(String(item.username).replace(/^@/, ''))
+        : 'کاربر تلگرام';
       const plan = escapeHtml(planLabels[item.plan_key] || item.plan_key || '—');
+      const status = statusLabels[item.status] || item.status || 'نامشخص';
+      const groupStatus = groupLabels[item.group_status] || 'نامشخص';
       const lifetime = item.expires_at === null;
-      const remaining = lifetime ? 'مادام‌العمر' : `${Number(item.days_remaining) || 0} روز باقی‌مانده`;
-      const expiry = lifetime ? 'بدون تاریخ انقضا' : formatDate(item.expires_at);
-      const started = formatDate(item.started_at);
+      const remaining = lifetime
+        ? 'بدون انقضا'
+        : `${Number(item.days_remaining) || 0} روز باقی‌مانده`;
+      const groupClass = item.group_status === 'member'
+        ? 'is-member' : item.group_status === 'left' ? 'is-left' : 'is-away';
+      const isActive = item.status === 'active';
       return `
-        <article class="card-atomic" style="margin:0; padding:13px; cursor:default;">
-          <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
-            <div style="min-width:0;">
-              <div style="font-size:13px; font-weight:800; color:var(--text); overflow-wrap:anywhere;">${name}</div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:3px;">
-                <span class="mono">${username || 'کاربر تلگرام'}</span>
-                <span style="opacity:.55;"> · </span>
-                <span class="mono">${safeUid}</span>
+        <article class="vip-member-card">
+          <div class="vip-member-top">
+            <div class="vip-member-identity">
+              <div class="vip-member-name">${name}</div>
+              <div class="vip-member-subline">
+                <span>${username}</span><span class="vip-identity-separator">·</span>
+                <span class="mono" dir="ltr">${uid}</span>
               </div>
             </div>
-            <span style="flex:none; padding:5px 9px; border-radius:999px; background:var(--green-subtle); color:var(--green); font-size:10px; font-weight:800;">فعال</span>
+            <span class="vip-status-pill vip-status-${escapeHtml(item.status)}">${escapeHtml(status)}</span>
           </div>
-          <div style="display:flex; flex-wrap:wrap; gap:7px 14px; margin-top:11px; font-size:11px; line-height:1.7; color:var(--text-muted);">
-            <span>پلن: <b style="color:var(--text);">${plan}</b></span>
-            <span>شروع: <b style="color:var(--text);">${started}</b></span>
-            <span>انقضا: <b style="color:var(--text);">${expiry}</b></span>
+          <div class="vip-member-meta">
+            <span>پلن <b>${plan}</b></span>
+            <span>شروع <b>${formatDate(item.started_at)}</b></span>
+            <span>انقضا <b>${lifetime ? 'نامحدود' : formatDate(item.expires_at)}</b></span>
           </div>
-          <div style="margin-top:8px; font-size:12px; font-weight:800; color:${lifetime ? 'var(--green)' : 'var(--gold)'};">⏳ ${remaining}</div>
-          <div style="display:grid; grid-template-columns:minmax(80px,1fr) auto auto; gap:7px; align-items:center; margin-top:12px;">
-            <input id="vipExtendDays-${safeUid}" type="number" min="1" max="36500" step="1" inputmode="numeric" placeholder="روز تمدید" aria-label="تعداد روز تمدید" style="min-width:0; min-height:42px; padding:8px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--bg); color:var(--text);">
-            <button class="btn btn-primary" id="vipExtendBtn-${safeUid}" style="min-height:42px; padding:8px 12px;" onclick="Modals.extendVipAction(${safeUid})">تمدید</button>
-            <button class="btn" id="vipRevokeBtn-${safeUid}" style="min-height:42px; padding:8px 12px; background:var(--red-subtle); color:var(--red); border:1px solid rgba(244,63,95,.25);" onclick="Modals.revokeVipAction(${safeUid})">لغو</button>
+          <div class="vip-member-state">
+            <span class="vip-group-state ${groupClass}">● ${escapeHtml(groupStatus)}</span>
+            ${isActive ? `<strong class="vip-remaining">${remaining}</strong>` : ''}
+            <span class="vip-member-id">دوره #${mid}</span>
           </div>
+          <div class="vip-member-actions">
+            ${isActive ? `
+              <input id="vipExtendDays-${mid}" type="number" min="1" max="36500" step="1"
+                inputmode="numeric" placeholder="روز تمدید" aria-label="تعداد روز تمدید">
+              <button class="btn btn-primary" id="vipExtendBtn-${mid}"
+                onclick="Modals.extendVipAction(${uid}, ${mid})">تمدید</button>
+              <button class="btn btn-secondary vip-invite-action" id="vipInviteBtn-${mid}"
+                onclick="Modals.reissueVipInvite(${uid}, ${mid})">ارسال دعوت</button>
+              <button class="btn vip-revoke-action" id="vipRevokeBtn-${mid}"
+                onclick="Modals.revokeVipAction(${uid}, ${mid})">لغو اشتراک</button>
+            ` : ''}
+            <button class="btn btn-secondary vip-history-action" id="vipHistoryBtn-${mid}"
+              aria-expanded="false" onclick="Modals.toggleVipHistory(${mid})">تاریخچه</button>
+          </div>
+          <div class="vip-event-list" id="vipEvents-${mid}" hidden></div>
         </article>
       `;
     }).join('');
+    this.renderVipPagination();
+  },
+
+  renderVipPagination() {
+    const node = document.getElementById('vipPagination');
+    if (!node) return;
+    const page = Number(this.vipPagination?.page) || 1;
+    const pages = Number(this.vipPagination?.pages) || 0;
+    const total = Number(this.vipPagination?.total) || 0;
+    if (!total) {
+      node.innerHTML = '<span class="vip-pagination-total">۰ دوره</span>';
+      return;
+    }
+    node.innerHTML = `
+      <span class="vip-pagination-total">${total.toLocaleString('fa-IR')} دوره · صفحه ${page.toLocaleString('fa-IR')} از ${pages.toLocaleString('fa-IR')}</span>
+      <div class="vip-pagination-actions">
+        <button class="btn btn-secondary" ${page <= 1 ? 'disabled' : ''}
+          onclick="Modals.loadVipList(${page - 1})">قبلی</button>
+        <button class="btn btn-secondary" ${page >= pages ? 'disabled' : ''}
+          onclick="Modals.loadVipList(${page + 1})">بعدی</button>
+      </div>
+    `;
+  },
+
+  async toggleVipHistory(membershipId) {
+    const mid = Number(membershipId);
+    const box = document.getElementById(`vipEvents-${mid}`);
+    const button = document.getElementById(`vipHistoryBtn-${mid}`);
+    if (!box || !button) return;
+    if (!box.hidden) {
+      box.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    box.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    if (box.dataset.loaded === 'true') return;
+    box.innerHTML = '<div class="vip-event-loading">در حال دریافت تاریخچه...</div>';
+    try {
+      const { headers } = this.getAuthContext();
+      const resp = await fetch(`/site/vip/${mid}/events`, { headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'دریافت تاریخچه ناموفق بود');
+      const labels = {
+        granted: 'اعطای اشتراک', renewed: 'تمدید', expired: 'انقضا',
+        revoked: 'لغو توسط ادمین', joined: 'ورود به گروه',
+        rejoined: 'ورود مجدد به گروه', left: 'خروج داوطلبانه',
+        removed: 'حذف از گروه', invite_issued: 'ارسال لینک دعوت',
+        group_action_failed: 'خطای عملیات گروه', notify_failed: 'خطای اعلان',
+        warn_3d: 'هشدار سه‌روزه', expiry_notification_pending: 'صف اعلان انقضا',
+        expired_notified: 'اعلان انقضا ارسال شد',
+        expiry_notifications_complete: 'اعلان‌ها تکمیل شد'
+      };
+      const events = Array.isArray(body.items) ? body.items : [];
+      box.innerHTML = events.length ? events.map(event => `
+        <div class="vip-event-row">
+          <span class="vip-event-dot" aria-hidden="true"></span>
+          <div class="vip-event-content">
+            <strong>${escapeHtml(labels[event.event] || event.event || 'رویداد')}</strong>
+            <span>${new Date(event.created_at).toLocaleString('fa-IR')}</span>
+            ${event.detail ? `<small>${escapeHtml(event.detail)}</small>` : ''}
+          </div>
+        </div>
+      `).join('') : '<div class="vip-event-loading">برای این دوره رویدادی ثبت نشده است.</div>';
+      box.dataset.loaded = 'true';
+    } catch (e) {
+      box.innerHTML = `<div class="vip-event-loading vip-error-state">${escapeHtml(e.message || 'خطا در دریافت تاریخچه')}</div>`;
+      button.setAttribute('aria-expanded', 'false');
+      box.hidden = true;
+    }
   },
 
   async submitVipGrant() {
@@ -938,69 +1110,50 @@ const Modals = {
     if (!/^\d{1,19}$/.test(uidText) || !Number.isSafeInteger(uid) || uid <= 0 ||
         !Number.isInteger(days) || days < 1 || days > 36500) {
       if (message) {
+        message.hidden = false;
         message.textContent = 'شناسه تلگرام و تعداد روز معتبر را وارد کنید.';
-        message.style.display = 'block';
       }
       return;
     }
-
     const { headers } = this.getAuthContext();
-    const originalButtonText = button?.textContent || 'اعطای عضویت VIP';
-    if (button) {
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      button.textContent = 'در حال ثبت...';
-    }
+    const originalText = button?.textContent || 'اعطای عضویت VIP';
+    if (button) { button.disabled = true; button.textContent = 'در حال ثبت...'; }
     try {
       const resp = await fetch('/site/vip', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ user_id: uid, days, note })
+        method: 'POST', headers, body: JSON.stringify({ user_id: uid, days, note })
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || 'ثبت عضویت انجام نشد');
-      this.haptic('success');
-      const successText = body.group_invite_status === 'sent'
-        ? 'عضویت ثبت شد و لینک دعوت گروه برای کاربر ارسال شد.'
+      const messageText = body.group_invite_status === 'sent'
+        ? 'عضویت ثبت شد و لینک دعوت ارسال شد.'
         : body.group_invite_status === 'failed'
-          ? 'عضویت ثبت شد، اما ارسال لینک گروه ناموفق بود؛ جاب دوباره تلاش می‌کند.'
-          : 'عضویت VIP با موفقیت ثبت شد.';
+          ? 'عضویت ثبت شد، اما ارسال دعوت ناموفق بود؛ جاب دوباره تلاش می‌کند.'
+          : body.group_invite_status === 'already_member'
+            ? 'عضویت ثبت شد؛ کاربر از قبل داخل گروه است.'
+            : 'عضویت VIP با موفقیت ثبت شد.';
       if (message) {
-        message.style.display = 'block';
-        message.style.color = body.group_invite_status === 'failed' ? 'var(--gold)' : 'var(--green)';
-        message.textContent = successText;
+        message.hidden = false;
+        message.classList.toggle('is-success', body.group_invite_status !== 'failed');
+        message.textContent = messageText;
       }
       document.getElementById('vipGrantUserId').value = '';
       document.getElementById('vipGrantDays').value = '';
       document.getElementById('vipGrantNote').value = '';
-      await this.loadVipList();
-      const refreshedMessage = document.getElementById('vipGrantMessage');
-      if (refreshedMessage) {
-        refreshedMessage.style.display = 'block';
-        refreshedMessage.style.color = 'var(--green)';
-        refreshedMessage.textContent = successText;
-      }
+      this.haptic('success');
+      await this.loadVipList(1);
+      if (window.TGBridge) TGBridge.showAlert(messageText);
     } catch (e) {
       this.haptic('error');
-      if (message) {
-        message.style.display = 'block';
-        message.style.color = 'var(--red)';
-        message.textContent = e.message || 'خطا در ثبت عضویت VIP';
-      } else if (window.TGBridge) {
-        TGBridge.showAlert(e.message || 'خطا در ثبت عضویت VIP');
-      }
+      if (message) { message.hidden = false; message.textContent = e.message || 'خطا در ثبت عضویت VIP'; }
+      else if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در ثبت عضویت VIP');
     } finally {
-      if (button) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        button.textContent = originalButtonText;
-      }
+      if (button) { button.disabled = false; button.textContent = originalText; }
     }
   },
 
-  async extendVipAction(uid) {
-    const input = document.getElementById(`vipExtendDays-${uid}`);
-    const button = document.getElementById(`vipExtendBtn-${uid}`);
+  async extendVipAction(uid, membershipId) {
+    const input = document.getElementById(`vipExtendDays-${membershipId}`);
+    const button = document.getElementById(`vipExtendBtn-${membershipId}`);
     const days = Number(input?.value);
     if (!Number.isInteger(days) || days < 1 || days > 36500) {
       if (window.TGBridge) TGBridge.showAlert('تعداد روز تمدید باید بین ۱ تا ۳۶۵۰۰ باشد.');
@@ -1008,53 +1161,41 @@ const Modals = {
     }
     if (button?.disabled) return;
     const originalText = button?.textContent || 'تمدید';
-    if (button) {
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      button.textContent = 'در حال تمدید...';
-    }
-    const { headers } = this.getAuthContext();
+    if (button) { button.disabled = true; button.textContent = 'در حال تمدید...'; }
     try {
+      const { headers } = this.getAuthContext();
       const resp = await fetch(`/site/vip/${uid}/extend`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ days })
+        method: 'POST', headers, body: JSON.stringify({ days })
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || 'تمدید عضویت ناموفق بود');
       this.haptic('success');
       await this.loadVipList();
       const message = body.group_invite_status === 'failed'
-        ? 'تمدید انجام شد، اما ارسال لینک گروه ناموفق بود؛ جاب دوباره تلاش می‌کند.'
-        : body.group_invite_status === 'sent'
-          ? 'عضویت تمدید و لینک دعوت جدید ارسال شد.'
-          : 'عضویت با موفقیت تمدید شد.';
+        ? 'تمدید انجام شد، اما ارسال دعوت ناموفق بود؛ جاب دوباره تلاش می‌کند.'
+        : body.group_invite_status === 'already_member'
+          ? 'تمدید انجام شد؛ کاربر از قبل عضو گروه است.'
+          : body.group_invite_status === 'sent'
+            ? 'تمدید شد و لینک دعوت ارسال شد.'
+            : 'عضویت با موفقیت تمدید شد.';
       if (window.TGBridge) TGBridge.showAlert(message);
     } catch (e) {
       this.haptic('error');
       if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در تمدید عضویت');
     } finally {
-      if (button) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        button.textContent = originalText;
-      }
+      if (button) { button.disabled = false; button.textContent = originalText; }
     }
   },
 
-  async revokeVipAction(uid) {
+  async revokeVipAction(uid, membershipId) {
     const confirmed = await this.confirmAction(`آیا عضویت VIP کاربر ${uid} لغو شود؟`);
     if (!confirmed) return;
-    const button = document.getElementById(`vipRevokeBtn-${uid}`);
+    const button = document.getElementById(`vipRevokeBtn-${membershipId}`);
     if (button?.disabled) return;
-    const originalText = button?.textContent || 'لغو';
-    if (button) {
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      button.textContent = 'در حال لغو...';
-    }
-    const { headers } = this.getAuthContext();
+    const originalText = button?.textContent || 'لغو اشتراک';
+    if (button) { button.disabled = true; button.textContent = 'در حال لغو...'; }
     try {
+      const { headers } = this.getAuthContext();
       const resp = await fetch(`/site/vip/${uid}`, { method: 'DELETE', headers });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || 'لغو عضویت ناموفق بود');
@@ -1070,11 +1211,35 @@ const Modals = {
       this.haptic('error');
       if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در لغو عضویت VIP');
     } finally {
-      if (button) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        button.textContent = originalText;
-      }
+      if (button) { button.disabled = false; button.textContent = originalText; }
+    }
+  },
+
+  async reissueVipInvite(uid, membershipId) {
+    const button = document.getElementById(`vipInviteBtn-${membershipId}`);
+    if (button?.disabled) return;
+    const originalText = button?.textContent || 'ارسال دعوت';
+    if (button) { button.disabled = true; button.textContent = 'در حال ارسال...'; }
+    try {
+      const { headers } = this.getAuthContext();
+      const resp = await fetch(`/site/vip/${uid}/invite`, { method: 'POST', headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'بازصدور دعوت ناموفق بود');
+      const messages = {
+        sent: 'لینک دعوت تازه به‌صورت خصوصی ارسال شد.',
+        already_member: 'کاربر همین حالا عضو گروه است.',
+        disabled: 'شناسه گروه VIP تنظیم نشده است.',
+        failed: 'ارسال دعوت ناموفق بود؛ خطا در لاگ ثبت شد.',
+        inactive: 'این دوره دیگر فعال نیست.'
+      };
+      this.haptic(body.invite_status === 'sent' || body.invite_status === 'already_member' ? 'success' : 'error');
+      await this.loadVipList();
+      if (window.TGBridge) TGBridge.showAlert(messages[body.invite_status] || 'وضعیت دعوت نامشخص است.');
+    } catch (e) {
+      this.haptic('error');
+      if (window.TGBridge) TGBridge.showAlert(e.message || 'خطا در بازصدور دعوت');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = originalText; }
     }
   },
 

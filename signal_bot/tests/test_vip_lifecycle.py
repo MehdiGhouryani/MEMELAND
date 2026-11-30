@@ -143,6 +143,30 @@ def main() -> None:
             conn.close()
         check("تاریخچه شامل رویداد ورود مجدد است", "rejoined" in events)
         check("تاریخچه خروج داوطلبانه را نگه می‌دارد", "left" in events)
+
+        admin_page = vip.list_admin_memberships(status="all", query=str(uid), page=1, page_size=10)
+        check("فهرست مدیریتی با شناسه جست‌وجو می‌کند",
+              admin_page["total"] == 1 and admin_page["items"][0]["telegram_id"] == uid)
+        check("فهرست مدیریتی وضعیت گروه را نشان می‌دهد",
+              admin_page["items"][0]["group_status"] == "member")
+        active_page = vip.list_admin_memberships(status="active", page=1, page_size=1)
+        check("فیلتر وضعیت فعال کار می‌کند", active_page["total"] == 1)
+        check("خلاصه وضعیت‌ها تعداد فعال را برمی‌گرداند",
+              active_page["summary"]["active"] == 1)
+        check("شماره صفحه و تعداد صفحات صحیح است",
+              active_page["page"] == 1 and active_page["pages"] == 1)
+        event_history = vip.list_membership_events(item["id"], limit=20)
+        check("API تاریخچه جدیدترین رویداد را اول برمی‌گرداند",
+              bool(event_history) and event_history[0]["event"] == "rejoined")
+        check("جست‌وجوی بدون نتیجه فهرست خالی می‌دهد",
+              vip.list_admin_memberships(query="123123123123")["total"] == 0)
+        try:
+            vip.list_admin_memberships(status="unknown")
+        except ValueError:
+            invalid_status_rejected = True
+        else:
+            invalid_status_rejected = False
+        check("وضعیت نامعتبر رد می‌شود", invalid_status_rejected)
     finally:
         vip.get_db = original_get_db
         vip_group._configured_group_id = original_group_id
