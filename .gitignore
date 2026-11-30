@@ -1,0 +1,42 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Runtime databases and SQLite sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.pkl
+
+# Logs and runtime state
+*.log
+logs/
+bot.log
+*.pid
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# JavaScript dependencies and test output
+node_modules/
+coverage/
+.nyc_output/
+
+# User-uploaded content must live outside source control
+memeland_site/static/uploads/*
+!memeland_site/static/uploads/.gitkeep
+
+# Local backups and temporary artifacts
+*.bak
+*.backup
+*.tmp
+.backup/

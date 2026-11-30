@@ -735,23 +735,37 @@ async def handle_signals_get(request: web.Request) -> web.Response:
     viewer = _with_vip_flags(_resolve_user_session(request))
 
     try:
-        limit = min(int(request.query.get("limit", 200)), 200)
-        offset = max(int(request.query.get("offset", 0)), 0)
-    except (ValueError, TypeError):
-        limit, offset = 200, 0
+        limit = int(request.query.get("limit", 200))
+        offset = int(request.query.get("offset", 0))
+    except (ValueError, TypeError, OverflowError):
+        return _json_error(400, "پارامترهای limit و offset باید عدد صحیح باشند")
+
+    # LIMIT منفی در SQLite به معنی «بدون محدودیت» است؛ بنابراین ورودی
+    # باید پیش از رسیدن به لایه‌ی دیتابیس اعتبارسنجی شود.
+    if limit < 1:
+        return _json_error(400, "پارامتر limit باید حداقل ۱ باشد")
+    if offset < 0 or offset > _MAX_DB_INT:
+        return _json_error(400, "پارامتر offset خارج از محدوده‌ی مجاز است")
+    limit = min(limit, 200)
 
     try:
         feed_data = signals.get_feed(limit=limit, offset=offset, viewer=viewer)
-    except Exception as e:
-        logger.error(f"SignalsFeedErr: {e}")
-        feed_data = {}
+    except Exception:
+        # خطای دیتابیس نباید با فید خالی اشتباه گرفته شود؛ جزئیات خطا فقط در لاگ می‌ماند.
+        logger.exception("SignalsFeedErr")
+        return _json_error(503, "فید سیگنال‌ها موقتاً در دسترس نیست")
 
     if isinstance(feed_data, dict):
         raw_list = feed_data.get("items", [])
     elif isinstance(feed_data, list):
         raw_list = feed_data
     else:
-        raw_list = []
+        logger.error("SignalsFeedErr: unexpected feed result type=%s", type(feed_data).__name__)
+        return _json_error(503, "ساختار پاسخ فید سیگنال‌ها نامعتبر است")
+
+    if not isinstance(raw_list, list):
+        logger.error("SignalsFeedErr: feed items is not a list")
+        return _json_error(503, "ساختار پاسخ فید سیگنال‌ها نامعتبر است")
 
     # ⚠️ اضافه شدن هویت بیننده: وقتی فید خالی برمی‌گرده، تنها سؤال مهم اینه
     # که «خالیه چون دیتابیس خالیه، یا چون بیننده دسترسی نداره؟». بدون uid و

@@ -107,6 +107,30 @@ async def main():
     vip = [x for x in anon if x.get("locked")]
     check("مهمان: سیگنال VIP قفل است", len(vip) == 1 and vip[0].get("note") is None)
 
+    print("\n=== 6ب) اعتبارسنجی پارامترهای فید ===")
+    for query in ("limit=-1", "limit=0", "limit=abc", "offset=-1",
+                  "offset=9223372036854775808"):
+        rr = await cli.get(f"/site/signals?{query}")
+        body = await rr.json()
+        check(f"{query} ⇒ 400", rr.status == 400 and "error" in body,
+              f"status={rr.status}, body={body}")
+    rr = await cli.get("/site/signals?limit=999")
+    check("limit بالاتر از سقف به ۲۰۰ محدود می‌شود", rr.status == 200, str(rr.status))
+
+    print("\n=== 6ج) خطای دیتابیس فید ⇒ 503، نه فید خالی ===")
+    original_get_feed = site_routes.signals.get_feed
+    try:
+        def _raise_feed_error(**kwargs):
+            raise RuntimeError("synthetic feed database failure")
+        site_routes.signals.get_feed = _raise_feed_error
+        rr = await cli.get("/site/signals")
+        body = await rr.json()
+        check("خطای داخلی فید ⇒ HTTP 503", rr.status == 503, str(rr.status))
+        check("جزئیات داخلی خطا به کلاینت نشت نمی‌کند",
+              "synthetic feed database failure" not in str(body), str(body))
+    finally:
+        site_routes.signals.get_feed = original_get_feed
+
     print("\n=== 7) لاگ کلاینت: batch / سطح / تزریق / نرخ ===")
     r = await cli.post("/site/client-log", json={"sid": "abc123", "build": "2026-09-20.1",
         "events": [{"lv": "I", "msg": "[BOOT] modules API=1 Views=1"},
