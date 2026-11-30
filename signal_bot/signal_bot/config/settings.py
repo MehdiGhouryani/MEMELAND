@@ -1,19 +1,23 @@
 """
 تنظیمات مرکزی ربات و وب‌سرور Memeland
 """
+import ipaddress
 import logging
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 except ImportError:
     pass
 
 # مسیر مبنای برنامه مستقل از WorkingDirectory است.
 APP_ROOT = Path(__file__).resolve().parents[2]
+MEMELAND_ENV = os.environ.get("MEMELAND_ENV", "development").strip().lower()
+WEBAPP_AUTH_MAX_AGE_SECONDS = int(os.environ.get("WEBAPP_AUTH_MAX_AGE_SECONDS", "86400"))
 
 
 def resolve_storage_path(env_name: str, default_name: str) -> str:
@@ -215,9 +219,65 @@ def setup_logging():
 
 
 def validate():
+    """اعتبارسنجی تنظیمات پیش از اتصال به دیتابیس و بازکردن پورت شبکه."""
     if not TOKEN:
         sys.exit("❌ BOT_TOKEN تنظیم نشده است!")
+
+    if MEMELAND_ENV not in {"development", "test", "staging", "production"}:
+        sys.exit("❌ MEMELAND_ENV باید development، test، staging یا production باشد.")
+
     if not ADMIN_IDS:
-        logging.warning("⚠️ ADMIN_IDS خالی است — دسترسی ادمین برای هیچ شناسه‌ای فعال نیست.")
-    if SITE_URL and not SITE_URL.startswith("https://"):
-        logging.warning(f"⚠️ SITE_URL باید حتماً HTTPS باشد: {SITE_URL}")
+        message = "ADMIN_IDS خالی است؛ دسترسی ادمین برای هیچ شناسه‌ای فعال نیست."
+        if MEMELAND_ENV == "production":
+            sys.exit("❌ " + message)
+        logging.warning("⚠️ " + message)
+
+    if not 60 <= WEBAPP_AUTH_MAX_AGE_SECONDS <= 86400:
+        sys.exit("❌ WEBAPP_AUTH_MAX_AGE_SECONDS باید بین ۶۰ و ۸۶۴۰۰ ثانیه باشد.")
+
+    if not 1 <= IPN_WEBHOOK_PORT <= 65535:
+        sys.exit("❌ IPN_WEBHOOK_PORT خارج از محدوده‌ی معتبر است.")
+    if UPLOAD_MAX_INFLIGHT < 1 or UPLOAD_DAILY_MIN < 0:
+        sys.exit("❌ محدودیت‌های UPLOAD باید مقادیر معتبر و غیرمنفی داشته باشند.")
+
+    if SITE_URL:
+        parsed = urlsplit(SITE_URL)
+        valid_https_url = (
+            parsed.scheme == "https"
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+        )
+        try:
+            if parsed.port is not None and not 1 <= parsed.port <= 65535:
+                valid_https_url = False
+        except ValueError:
+            valid_https_url = False
+        if not valid_https_url:
+            message = f"SITE_URL باید یک URL معتبر HTTPS باشد: {SITE_URL}"
+            if MEMELAND_ENV == "production":
+                sys.exit("❌ " + message)
+            logging.warning("⚠️ " + message)
+    elif MEMELAND_ENV == "production":
+        sys.exit("❌ در Production مقدار HTTPS برای SITE_URL الزامی است.")
+
+    if MEMELAND_ENV == "production":
+        invalid_proxies = []
+        for value in TRUSTED_PROXY_IPS:
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                invalid_proxies.append(value)
+        if invalid_proxies:
+            sys.exit(
+                "❌ TRUSTED_PROXY_IPS شامل IP نامعتبر است: "
+                + ", ".join(invalid_proxies)
+            )
+
+        if IPN_WEBHOOK_HOST in {"0.0.0.0", "::"}:
+            logging.warning(
+                "⚠️ وب‌سرور روی تمام Interfaceها گوش می‌دهد؛ "
+                "در Production پورت را با Firewall فقط به Reverse Proxy محدود کنید."
+            )
+        if NOWPAYMENTS_IPN_ENABLED and not NOWPAYMENTS_IPN_SECRET:
+            sys.exit("❌ IPN فعال است اما NOWPAYMENTS_IPN_SECRET تنظیم نشده است.")

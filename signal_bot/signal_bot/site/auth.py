@@ -552,7 +552,13 @@ def _extract_display_name(first_name: Optional[str], username: Optional[str], te
     return f"User_{telegram_id}"
 
 
-def authenticate_webapp(init_data: str, bot_token: str, max_age_seconds: int = 86400) -> Optional[Dict[str, Any]]:
+def authenticate_webapp(
+    init_data: str,
+    bot_token: str,
+    max_age_seconds: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    if max_age_seconds is None:
+        max_age_seconds = settings.WEBAPP_AUTH_MAX_AGE_SECONDS
     payload = verify_webapp_data(init_data, bot_token, max_age_seconds=max_age_seconds)
     if not payload or not payload.get("user"):
         logger.warning("AuthFail: TMA init_data invalid")
@@ -730,6 +736,9 @@ def wipe_all_sessions() -> int:
 def get_session(token: str) -> Optional[Dict[str, Any]]:
     if not token or not isinstance(token, str):
         return None
+    token = token.strip()
+    if len(token) != 64 or any(char not in "0123456789abcdefABCDEF" for char in token):
+        return None
 
     conn = get_db()
     try:
@@ -743,7 +752,8 @@ def get_session(token: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
     if not row:
-        logger.warning(f"SessNotFound: tok={token[:8]}...")
+        # هرگز بخشی از Credential نشست را در لاگ ثبت نکن.
+        logger.warning("SessNotFound: unknown bearer credential")
         return None
 
     telegram_id, username, first_name, role, expires_at_raw = row
