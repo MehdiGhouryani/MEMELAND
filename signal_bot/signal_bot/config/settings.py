@@ -4,12 +4,49 @@
 import logging
 import os
 import sys
+from pathlib import Path
 
 try:
     from dotenv import load_dotenv
     load_dotenv()
 except ImportError:
     pass
+
+# مسیر مبنای برنامه مستقل از WorkingDirectory است.
+APP_ROOT = Path(__file__).resolve().parents[2]
+
+
+def resolve_storage_path(env_name: str, default_name: str) -> str:
+    """مسیر پایدار فایل را به‌صورت مطلق برمی‌گرداند.
+
+    مسیر نسبی به ریشه‌ی پوشه‌ی signal_bot نسبت داده می‌شود. برای سازگاری با
+    نصب‌های قدیمی، فایل موجود در WorkingDirectory حفظ می‌شود. اگر هم‌زمان
+    هر دو مسیر وجود داشته باشند، Startup متوقف می‌شود تا مسیر صحیح صریح باشد.
+    """
+    raw = os.environ.get(env_name, "").strip()
+    value = Path(raw).expanduser() if raw else Path(default_name)
+    if value.is_absolute():
+        return str(value.resolve())
+
+    app_candidate = (APP_ROOT / value).resolve()
+    cwd_candidate = (Path.cwd() / value).resolve()
+    if cwd_candidate != app_candidate and cwd_candidate.exists():
+        if app_candidate.exists():
+            raise RuntimeError(
+                f"دو مسیر برای {env_name} وجود دارد: {cwd_candidate} و {app_candidate}. "
+                "مسیر صحیح را به‌صورت مطلق در متغیر محیطی مشخص کنید."
+            )
+        logging.warning("مسیر قدیمی %s از WorkingDirectory حفظ شد: %s", env_name, cwd_candidate)
+        return str(cwd_candidate)
+    return str(app_candidate)
+
+
+def ensure_storage_parent(path: str) -> None:
+    """پوشه‌ی والد دیتابیس یا Persistence را بدون لمس خود فایل بسازد."""
+    if not path or path == ":memory:" or path.startswith("file:"):
+        return
+    Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+
 
 # ══════════════════════════════════════════════════════════
 #  مقادیر حساس و متغیرهای محیطی
@@ -25,8 +62,11 @@ for _aid in _raw_admin_ids:
         ADMIN_IDS.append(int(_clean_aid))
 
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
-DB_FILE = os.environ.get("DB_FILE", "signals.db").strip()
-PERSISTENCE_FILE = os.environ.get("PERSISTENCE_FILE", "bot_state.pkl").strip()
+DB_FILE = resolve_storage_path("DB_FILE", "signals.db")
+SITE_DB_FILE = resolve_storage_path("SITE_DB_FILE", "site.db")
+NOTIFY_DB_FILE = resolve_storage_path("NOTIFY_DB_FILE", "notify.db")
+PERSISTENCE_FILE = resolve_storage_path("PERSISTENCE_FILE", "bot_state.pkl")
+UPLOAD_STORAGE_DIR = resolve_storage_path("UPLOAD_STORAGE_DIR", "uploads")
 
 SITE_SUPABASE_URL = os.environ.get("SITE_SUPABASE_URL", "").strip()
 SITE_SUPABASE_SERVICE_KEY = os.environ.get("SITE_SUPABASE_SERVICE_KEY", "").strip()

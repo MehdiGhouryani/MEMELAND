@@ -6,6 +6,7 @@ from signal_bot.config import settings
 
 
 def get_db():
+    settings.ensure_storage_parent(settings.DB_FILE)
     # ⚠️ همان سخت‌سازی که دور اول روی site.db انجام شد: timeout=۵ ثانیه‌ی
     # پیش‌فرض و journal_mode=DELETE یعنی خواننده و نویسنده همدیگر را بلاک
     # می‌کنند. با اضافه‌شدن کارگر صف اعلان (که هم‌زمان با هندلرها می‌نویسد)،

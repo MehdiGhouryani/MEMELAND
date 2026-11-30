@@ -11,10 +11,11 @@ signals داخلی بات و signals_feed سایت وجود داشت، فقط ا
 چون گفتی دیتای واقعی نیست، این یعنی از صفر شروع می‌کنیم، پس این یه طراحی
 جدیده، نه بازسازی چیزی که باید دقیقاً یکی باشه.
 """
-import os
 import sqlite3
 
-DB_FILE = os.environ.get("SITE_DB_FILE", "site.db")
+from signal_bot.config import settings
+
+DB_FILE = settings.SITE_DB_FILE
 
 # ⚠️ فیکس پایداری: وب‌سرور aiohttp و بات توی یه پروسه‌ی واحد و یه event loop
 # اجرا می‌شن، و همه‌ی فراخوانی‌های sqlite3 همگام‌ان. با تنظیمات پیش‌فرض:
@@ -32,6 +33,7 @@ _PRAGMAS = (
 
 
 def get_db():
+    settings.ensure_storage_parent(DB_FILE)
     conn = sqlite3.connect(DB_FILE, timeout=8.0)
     for pragma in _PRAGMAS:
         try:

@@ -6,17 +6,20 @@
 پیام کاربران سر قفل رقابت می‌کرد. یک فایل جدا با WAL، آن‌ها را از هم ایزوله
 می‌کند — و اگر روزی این فایل خراب شد، سیگنال‌ها و کاربران دست‌نخورده می‌مانند.
 """
-import os
 import sqlite3
+
+from signal_bot.config import settings
 
 
 def _path() -> str:
-    # در هر فراخوانی خوانده می‌شود (نه در import) تا تست‌ها و .env بعد از import هم اثر کنند.
-    return os.environ.get("NOTIFY_DB_FILE", "notify.db")
+    # در هر فراخوانی resolve می‌شود تا تغییر env در تست‌ها هم اعمال شود.
+    return settings.resolve_storage_path("NOTIFY_DB_FILE", "notify.db")
 
 
 def get_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(_path(), timeout=8.0)
+    path = _path()
+    settings.ensure_storage_parent(path)
+    conn = sqlite3.connect(path, timeout=8.0)
     for pragma in ("PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL",
                    "PRAGMA busy_timeout = 8000"):
         try:

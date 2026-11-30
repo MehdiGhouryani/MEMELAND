@@ -314,6 +314,7 @@ async def _purge_sessions_job(context: ContextTypes.DEFAULT_TYPE):
 def main():
     settings.setup_logging()
     settings.validate()
+    settings.ensure_storage_parent(settings.PERSISTENCE_FILE)
 
     db_connection.init_db()
     site_db.init_db()
