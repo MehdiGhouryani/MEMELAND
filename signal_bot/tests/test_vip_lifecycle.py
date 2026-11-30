@@ -112,19 +112,24 @@ def main() -> None:
         check("خروج داوطلبانه ثبت شد", left is True)
         check("callback خروج تکراری idempotent است", duplicate_left is False)
         check("خروج گروهی، اشتراک را لغو نمی‌کند", vip.get_active(uid)["status"] == "active")
+        check("خروج بعد از دعوت، کاربر را برای بازصدور لینک واجد شرایط می‌کند",
+              len(vip.list_active_missing_invite(now=now + timedelta(seconds=3))) == 1)
 
         rejoined = vip.record_group_join(uid, now=now + timedelta(seconds=4))
         check("ورود دوباره ثبت شد", rejoined["joined_group_at"] > joined["joined_group_at"])
 
         # Even transitions with identical second-resolution timestamps are ordered by event ID.
         same_second = now + timedelta(minutes=1)
-        vip.record_group_join(uid, now=same_second)
-        check("ورود تکراری در یک ثانیه رویداد تازه نمی‌سازد",
-              vip.record_group_join(uid, now=same_second)["joined_group_at"] == same_second.isoformat())
-        check("خروج هم‌ثانیه ثبت می‌شود", vip.record_group_leave(uid, now=same_second) is True)
-        check("خروج هم‌ثانیه دوباره ثبت نمی‌شود", vip.record_group_leave(uid, now=same_second) is False)
-        check("ورود مجدد هم‌ثانیه ثبت می‌شود",
-              bool(vip.record_group_join(uid, now=same_second)))
+        check("خروج هم‌ثانیه ثبت می‌شود",
+              vip.record_group_leave(uid, now=same_second) is True)
+        check("خروج هم‌ثانیه دوباره ثبت نمی‌شود",
+              vip.record_group_leave(uid, now=same_second) is False)
+        joined_same_second = vip.record_group_join(uid, now=same_second)
+        check("ورود مجدد در همان ثانیه ثبت می‌شود",
+              joined_same_second["joined_group_at"] == same_second.replace(microsecond=0).isoformat())
+        check("callback ورود تکراری در همان ثانیه رویداد تازه نمی‌سازد",
+              vip.record_group_join(uid, now=same_second)["joined_group_at"]
+              == joined_same_second["joined_group_at"])
 
         conn = temporary_db()
         try:
