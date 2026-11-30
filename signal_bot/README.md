@@ -66,14 +66,58 @@ python main.py
 | `NOWPAYMENTS_IPN_SECRET` + `IPN_CALLBACK_URL` | غیرفعال در این فاز | زیرساخت نگه داشته شده، اما مسیر IPN ثبت نمی‌شود |
 | `SITE_URL` | برای دکمه‌ی WebApp | آدرس HTTPS وب‌اپ؛ مقدار خالی دکمه را پنهان می‌کند |
 | `SITE_SUPABASE_URL` + `SITE_SUPABASE_SERVICE_KEY` | برای آپلود عکس | دسترسی سرور به Supabase Storage |
-| `DB_FILE` / `PERSISTENCE_FILE` | اختیاری | مسیر دیتابیس بات و فایل وضعیت مکالمه‌ها |
-| `SITE_DB_FILE` | اختیاری | پیش‌فرض `site.db` برای دیتابیس وب‌اپ |
+| `DB_FILE` | اختیاری | دیتابیس بات؛ پیش‌فرض `signal_bot/signals.db` |
+| `SITE_DB_FILE` | اختیاری | دیتابیس وب‌اپ؛ پیش‌فرض `signal_bot/site.db` |
+| `NOTIFY_DB_FILE` | اختیاری | دیتابیس اعلان؛ پیش‌فرض `signal_bot/notify.db` |
+| `PERSISTENCE_FILE` | اختیاری | وضعیت مکالمه‌ها؛ پیش‌فرض `signal_bot/bot_state.pkl` |
+| `UPLOAD_STORAGE_DIR` | اختیاری | پوشه‌ی آپلود؛ پیش‌فرض `signal_bot/uploads` |
 
 مقادیر پیش‌فرض تنظیمات شبکه، پروکسی مورد اعتماد، محدودیت آپلود و CSP نیز در
 `.env.example` آمده‌اند. کلید Service Role فقط در سمت سرور استفاده می‌شود و
 نباید در فایل‌ها یا کدهای مرورگر قرار بگیرد.
 
-## پیش از استقرار
+## مسیرهای پایدار و فایل‌های کاربران
 
-آپلود تصاویر وب‌اپ به تنظیمات معتبر Supabase Storage نیاز دارد. در صورت خالی
-بودن تنظیمات، آپلود غیرفعال می‌ماند؛ سایر بخش‌های بات و وب‌اپ مستقل از آن هستند.
+مسیرهای نسبی دیتابیس‌ها و Persistence از پوشه‌ی حاوی `main.py` (پوشه‌ی
+`signal_bot/`) resolve می‌شوند؛ بنابراین اجرای برنامه از WorkingDirectory
+متفاوت، به‌صورت پیش‌فرض دیتابیس تازه‌ای در یک مسیر تصادفی نمی‌سازد. فایل‌های
+قدیمی موجود در WorkingDirectory نیز برای سازگاری شناسایی می‌شوند. اگر دو نسخه
+از یک فایل داده هم‌زمان وجود داشته باشد، Startup عمداً متوقف می‌شود تا مسیر
+درست با یک مقدار مطلق در `.env` مشخص شود.
+
+آپلودهای جدید در `UPLOAD_STORAGE_DIR` ذخیره می‌شوند (پیش‌فرض
+`signal_bot/uploads`) و همچنان از URLهای `/static/uploads/<filename>`
+قابل دسترسی هستند. مسیر قدیمی `memeland_site/static/uploads` فقط برای
+خواندن فایل‌های قبلی حفظ شده است. انتقال غیرمخرب فایل‌ها:
+
+```bash
+cd signal_bot
+python3 tools/migrate_upload_storage.py          # فقط پیش‌نمایش
+python3 tools/migrate_upload_storage.py --apply  # کپی امن؛ مبدأ حذف نمی‌شود
+python3 tools/check_uploads.py --dir uploads
+```
+
+در Production مسیر آپلود را ترجیحاً خارج از Release و به‌صورت مطلق، مثلاً
+`/var/lib/memeland/uploads`، تنظیم کنید. پس از بررسی انتقال و بکاپ، پوشه‌ی
+قدیمی را فقط طی عملیات نگهداری جداگانه حذف کنید؛ برنامه آن را خودکار پاک نمی‌کند.
+
+## بکاپ SQLite
+
+برای snapshot سازگار با WAL از SQLite Online Backup API استفاده کنید؛ کپی
+مستقیم فایل `.db` در زمان اجرای سرویس قابل اتکا نیست:
+
+```bash
+cd signal_bot
+python3 tools/backup_sqlite.py backup --destination /var/backups/memeland
+python3 tools/backup_sqlite.py verify --backup-dir /var/backups/memeland/<backup-folder>
+```
+
+اسکریپت هر سه دیتابیس `signals`، `site` و `notify` را snapshot می‌گیرد،
+checksum و `integrity_check` را ثبت می‌کند و بازیابی آزمایشی را در مسیر موقت
+انجام می‌دهد. مقصد بکاپ باید خارج از پوشه‌ی سورس باشد. فایل `bot_state.pkl`
+عمداً در این snapshot نیست؛ برای نسخه‌ی سازگار از آن، بات را متوقف و فایل
+را جداگانه کپی کنید. پیش از Restore عملیاتی، سرویس باید متوقف و نسخه‌ی فعلی
+نیز جداگانه بکاپ گرفته شود.
+
+اگر Supabase تنظیم نشده باشد، آپلود تصویر به Storage محلی انجام می‌شود؛
+سایر بخش‌های بات و وب‌اپ مستقل از Supabase هستند.

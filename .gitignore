@@ -34,6 +34,8 @@ coverage/
 # User-uploaded content must live outside source control
 memeland_site/static/uploads/*
 !memeland_site/static/uploads/.gitkeep
+signal_bot/uploads/
+signal_bot/backups/
 
 # Local backups and temporary artifacts
 *.bak

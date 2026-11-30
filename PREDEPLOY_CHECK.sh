@@ -75,7 +75,11 @@ echo "✅ اسکریپت قدیمی APPLY از نظر Syntax معتبر است"
 
 if [[ "$MODE" == "--integration" ]]; then
   echo "🧪 اجرای تست یکپارچه روی دیتابیس موقت..."
-  (cd "$SIGNAL_BOT_DIR" && python3 tests/test_integration.py)
+  (
+    cd "$SIGNAL_BOT_DIR"
+    python3 tests/test_integration.py
+    python3 tests/test_storage_backup.py
+  )
 fi
 
 echo
