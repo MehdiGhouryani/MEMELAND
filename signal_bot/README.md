@@ -121,3 +121,59 @@ checksum و `integrity_check` را ثبت می‌کند و بازیابی آزم
 
 اگر Supabase تنظیم نشده باشد، آپلود تصویر به Storage محلی انجام می‌شود؛
 سایر بخش‌های بات و وب‌اپ مستقل از Supabase هستند.
+
+
+## سخت‌سازی محیط Production
+
+پیش از اجرای سرویس روی سرور عمومی، در فایل `.env` مقدارهای واقعی را تنظیم کنید:
+
+```dotenv
+MEMELAND_ENV=production
+BOT_TOKEN=<توکن واقعی بات>
+ADMIN_IDS=<آیدی عددی ادمین‌ها با کاما>
+SITE_URL=https://your-domain.example
+IPN_WEBHOOK_HOST=127.0.0.1
+IPN_WEBHOOK_PORT=8443
+TRUSTED_PROXY_IPS=127.0.0.1,::1
+UPLOAD_STORAGE_DIR=/var/lib/memeland/uploads
+WEBAPP_AUTH_MAX_AGE_SECONDS=3600
+```
+
+در حالت Production، Startup بدون `ADMIN_IDS` یا `SITE_URL` معتبر HTTPS متوقف
+می‌شود. همچنین IPهای `TRUSTED_PROXY_IPS`، پورت وب‌سرور و محدودیت‌های آپلود
+اعتبارسنجی می‌شوند. `WEBAPP_AUTH_MAX_AGE_SECONDS` باید بین ۶۰ ثانیه و ۲۴ ساعت
+باشد؛ مقدار ۳۶۰۰ ثانیه در نمونه‌ی بالا یک ساعت است و می‌تواند با توجه به چرخه‌ی
+بازشدن Mini App تنظیم شود.
+
+### Reverse Proxy و TLS
+
+TLS باید در Nginx یا Caddy terminate شود. نمونه‌ی حداقلی Nginx (داخل
+server block مربوط به HTTPS و پس از تنظیم certificateها):
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8443;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 60s;
+}
+
+add_header Strict-Transport-Security "max-age=31536000" always;
+```
+
+پورت ۸۴۴۳ را در Firewall فقط برای Loopback/Reverse Proxy قابل‌دسترسی کنید؛
+نباید مستقیماً به اینترنت باز باشد. مقدار `TRUSTED_PROXY_IPS` باید دقیقاً
+شامل IP مبدأ اتصال پروکسی به برنامه باشد. در صورت استفاده از چند Proxy، زنجیره‌ی
+آن‌ها را بررسی کنید؛ به هدرهای Forwarded از کلاینت ناشناس اعتماد نکنید.
+
+Rate Limitهای برنامه درون‌پردازه‌ای و به‌ازای IP هستند؛ در صورت اجرای چند
+Worker یا چند Instance، محدودیت تکمیلی در Reverse Proxy یا یک Store مشترک
+مانند Redis لازم است. HSTS در نمونه‌ی بالا در لایه‌ی HTTPS Proxy تنظیم می‌شود،
+نه روی اتصال HTTP داخلی برنامه.
+
+**محدودیت این مرحله:** توکن Session فعلی برای سازگاری با نشست‌های صادرشده‌ی
+قبلی همچنان در ستون موجود ذخیره می‌شود؛ تغییر آن به Hash نیازمند مهاجرت و
+سیاست چرخش/ابطال نشست جداگانه است و در این فاز بدون برنامه‌ی مهاجرت انجام نشده.

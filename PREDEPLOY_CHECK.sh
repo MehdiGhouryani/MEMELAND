@@ -79,6 +79,7 @@ if [[ "$MODE" == "--integration" ]]; then
     cd "$SIGNAL_BOT_DIR"
     python3 tests/test_integration.py
     python3 tests/test_storage_backup.py
+    python3 tests/test_security_config.py
   )
 fi
 
