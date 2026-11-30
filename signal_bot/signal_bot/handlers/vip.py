@@ -148,3 +148,41 @@ async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(items) > 35:
         lines.append(f"و {len(items) - 35} عضویت دیگر در فهرست وجود دارد.")
     await update.effective_message.reply_text("\n".join(lines))
+
+
+
+async def vip_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """صدور/ارسال مجدد لینک دعوت برای یک عضویت فعال."""
+    admin_id = _admin_id(update)
+    if admin_id is None:
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        return
+    if len(context.args or []) != 1:
+        await update.effective_message.reply_text("فرمت: /vip_invite <telegram_id>")
+        return
+    try:
+        telegram_id = int(context.args[0])
+        if telegram_id <= 0:
+            raise ValueError("شناسه تلگرام نامعتبر است.")
+        item = vip.get_active(telegram_id)
+        if not item:
+            await update.effective_message.reply_text("برای این کاربر عضویت VIP فعالی پیدا نشد.")
+            return
+    except (TypeError, ValueError) as exc:
+        await update.effective_message.reply_text(f"⚠️ {exc}")
+        return
+    except Exception:
+        logger.exception("VipInviteLookupFailed")
+        await update.effective_message.reply_text("❌ دریافت عضویت با خطا مواجه شد؛ جزئیات در لاگ ثبت شد.")
+        return
+
+    result = await vip_group.issue_invite(context.bot, item, force=True)
+    messages = {
+        "sent": "✅ لینک دعوت تازه به‌صورت خصوصی ارسال شد.",
+        "already_member": "✅ کاربر همین حالا عضو گروه VIP است؛ لینک تازه لازم نیست.",
+        "disabled": "⚠️ شناسه گروه VIP تنظیم نشده است.",
+        "failed": "❌ عملیات دعوت ناموفق بود؛ خطا در لاگ ثبت شد.",
+        "inactive": "⚠️ این دوره‌ی عضویت دیگر فعال نیست.",
+        "already_sent": "ℹ️ لینک معتبر قبلی از قبل ارسال شده است.",
+    }
+    await update.effective_message.reply_text(messages.get(result, "عملیات دعوت انجام نشد."))

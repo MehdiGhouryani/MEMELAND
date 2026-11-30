@@ -80,6 +80,7 @@ if [[ "$MODE" == "--integration" ]]; then
     python3 tests/test_integration.py
     python3 tests/test_storage_backup.py
     python3 tests/test_security_config.py
+    python3 tests/test_vip_lifecycle.py
   )
 fi
 

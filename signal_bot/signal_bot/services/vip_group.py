@@ -47,8 +47,8 @@ def _record_failure(membership, purpose: str, error: Exception):
     )
 
 
-async def issue_invite(bot, membership: dict) -> str:
-    """ساخت لینک با سقف یک عضو، ذخیره و ارسال خصوصی؛ خطا برای اجرای بعدی باقی می‌ماند."""
+async def issue_invite(bot, membership: dict, force: bool = False) -> str:
+    """دعوت تک‌مصرف؛ عضویت واقعی را می‌سنجد و لینک منقضی/مصرف‌شده را دوباره صادر می‌کند."""
     group_id = _configured_group_id()
     if group_id is None:
         return "disabled"
@@ -63,8 +63,31 @@ async def issue_invite(bot, membership: dict) -> str:
             current = vip_service.get_membership(membership_id)
             if not current or current.get("status") != "active":
                 return "inactive"
-            if vip_service.has_event(membership_id, "invite_issued"):
+
+            # خطای API را «عضو نیست» فرض نمی‌کنیم تا دعوت بی‌مورد ساخته نشود.
+            chat_member = await bot.get_chat_member(chat_id=group_id, user_id=telegram_id)
+            if _is_member(chat_member):
+                vip_service.record_group_join(telegram_id)
+                return "already_member"
+
+            recent_invite = vip_service.has_recent_event(membership_id, "invite_issued", 48)
+            left_after_invite = vip_service.has_event_after(
+                membership_id, "left", "invite_issued"
+            )
+            if recent_invite and not left_after_invite and not force:
                 return "already_sent"
+
+            old_link = current.get("tg_invite_link")
+            if old_link:
+                try:
+                    await bot.revoke_chat_invite_link(
+                        chat_id=group_id, invite_link=old_link
+                    )
+                except Exception as revoke_error:
+                    logger.warning(
+                        "VipInviteRevokeSkipped: uid=%s mid=%s error=%s",
+                        telegram_id, membership_id, revoke_error,
+                    )
 
             invite = await bot.create_chat_invite_link(
                 chat_id=group_id,
@@ -79,18 +102,21 @@ async def issue_invite(bot, membership: dict) -> str:
             await bot.send_message(
                 chat_id=telegram_id,
                 text=(
-                    "👑 عضویت VIP شما فعال شد.\n"
-                    "برای ورود به گروه، از لینک اختصاصی زیر استفاده کنید (معتبر تا ۴۸ ساعت):\n"
+                    "👑 عضویت VIP شما فعال است.\n"
+                    "برای ورود دوباره به گروه، از لینک اختصاصی زیر استفاده کنید "
+                    "(معتبر تا ۴۸ ساعت):\n"
                     f"{invite_link}"
                 ),
             )
             vip_service.log_event(
                 membership_id, telegram_id, "invite_issued",
-                detail="private_message_sent; member_limit=1; expires_in=48h", actor=0,
+                detail=("manual_reissue" if force else "reissued_or_initial")
+                + "; member_limit=1; expires_in=48h",
+                actor=0,
             )
             logger.info(
-                "VipInviteIssued: uid=%s mid=%s group=%s member_limit=1",
-                telegram_id, membership_id, group_id,
+                "VipInviteIssued: uid=%s mid=%s group=%s member_limit=1 force=%s",
+                telegram_id, membership_id, group_id, force,
             )
             return "sent"
         except Exception as error:
@@ -162,20 +188,29 @@ async def handle_chat_member_update(update, context):
 
     old_member = change.old_chat_member
     new_member = change.new_chat_member
-    if _is_member(old_member) or not _is_member(new_member):
+    was_member = _is_member(old_member)
+    is_member = _is_member(new_member)
+    if was_member == is_member:
         return
 
-    user = getattr(new_member, "user", None)
+    user = getattr(new_member, "user", None) or getattr(old_member, "user", None)
     if not user or getattr(user, "is_bot", False):
         return
 
     try:
-        membership = vip_service.record_group_join(user.id)
+        if is_member:
+            membership = vip_service.record_group_join(user.id)
+            if membership:
+                logger.info(
+                    "VipGroupJoined: uid=%s mid=%s group=%s",
+                    user.id, membership["id"], change.chat.id,
+                )
+        else:
+            recorded = vip_service.record_group_leave(user.id)
+            if recorded:
+                logger.info(
+                    "VipGroupLeft: uid=%s group=%s subscription=active",
+                    user.id, change.chat.id,
+                )
     except Exception as error:
-        logger.error("VipGroupJoinRecordFailed: uid=%s error=%s", user.id, error)
-        return
-    if membership:
-        logger.info(
-            "VipGroupJoined: uid=%s mid=%s group=%s",
-            user.id, membership["id"], change.chat.id,
-        )
+        logger.error("VipGroupMembershipRecordFailed: uid=%s error=%s", user.id, error)

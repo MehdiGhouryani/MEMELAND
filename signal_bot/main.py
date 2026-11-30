@@ -348,6 +348,7 @@ def main():
     app.add_handler(CommandHandler("vip_extend", vip_handlers.vip_extend))
     app.add_handler(CommandHandler("vip_revoke", vip_handlers.vip_revoke))
     app.add_handler(CommandHandler("vip_list", vip_handlers.vip_list))
+    app.add_handler(CommandHandler("vip_invite", vip_handlers.vip_invite))
     app.add_handler(
         ChatMemberHandler(
             vip_group.handle_chat_member_update,

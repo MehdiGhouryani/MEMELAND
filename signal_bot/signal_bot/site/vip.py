@@ -369,10 +369,10 @@ def store_invite_link(membership_id: int, telegram_id: int, invite_link: str) ->
         conn.close()
 
 
-def record_group_join(telegram_id: int):
-    """ثبت اولین ورود واقعی کاربر به گروه برای عضویت فعال او."""
+def record_group_join(telegram_id: int, now: Optional[datetime] = None):
+    """ورود/ورود مجدد به گروه را ثبت می‌کند؛ callback تکراری رویداد تکراری نمی‌سازد."""
     uid = _positive_id(telegram_id, "شناسه کاربر")
-    now = _now()
+    now = now or _now()
     now_text = _iso(now)
     conn = get_db()
     try:
@@ -388,24 +388,75 @@ def record_group_join(telegram_id: int):
             conn.commit()
             return None
 
-        existing = conn.execute(
-            "SELECT 1 FROM vip_events WHERE membership_id=? AND event='joined' LIMIT 1",
+        joined_at = _parse_datetime(member.get("joined_group_at"))
+        removed_at = _parse_datetime(member.get("removed_group_at"))
+        currently_member = bool(joined_at and (removed_at is None or joined_at > removed_at))
+        if currently_member:
+            conn.commit()
+            return member
+
+        history = conn.execute(
+            "SELECT 1 FROM vip_events WHERE membership_id=? "
+            "AND event IN ('joined', 'rejoined', 'left') LIMIT 1",
             (member["id"],),
         ).fetchone()
-        if not existing:
-            conn.execute(
-                "UPDATE vip_memberships SET joined_group_at=?, updated_at=? "
-                "WHERE id=? AND status='active'",
-                (now_text, now_text, member["id"]),
-            )
-            _insert_event(
-                conn, member["id"], uid, "joined",
-                detail="telegram_chat_member_update", actor=0, created_at=now_text,
-            )
-            member["joined_group_at"] = now_text
-            member["updated_at"] = now_text
+        event_name = "rejoined" if history else "joined"
+        conn.execute(
+            "UPDATE vip_memberships SET joined_group_at=?, updated_at=? "
+            "WHERE id=? AND status='active'",
+            (now_text, now_text, member["id"]),
+        )
+        _insert_event(
+            conn, member["id"], uid, event_name,
+            detail="telegram_chat_member_update", actor=0, created_at=now_text,
+        )
+        member["joined_group_at"] = now_text
+        member["updated_at"] = now_text
         conn.commit()
         return member
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def record_group_leave(telegram_id: int, now: Optional[datetime] = None) -> bool:
+    """خروج داوطلبانه را ثبت می‌کند؛ وضعیت اشتراک فعال را تغییر نمی‌دهد."""
+    uid = _positive_id(telegram_id, "شناسه کاربر")
+    now = now or _now()
+    now_text = _iso(now)
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _expire_due(conn, telegram_id=uid, now=now)
+        row = conn.execute(
+            "SELECT id, joined_group_at, removed_group_at FROM vip_memberships "
+            "WHERE telegram_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        if not row:
+            conn.commit()
+            return False
+
+        membership_id, joined_text, removed_text = row
+        joined_at = _parse_datetime(joined_text)
+        removed_at = _parse_datetime(removed_text)
+        if removed_at and (joined_at is None or removed_at >= joined_at):
+            conn.commit()
+            return False
+
+        conn.execute(
+            "UPDATE vip_memberships SET removed_group_at=?, updated_at=? "
+            "WHERE id=? AND status='active'",
+            (now_text, now_text, membership_id),
+        )
+        _insert_event(
+            conn, membership_id, uid, "left",
+            detail="telegram_chat_member_update", actor=0, created_at=now_text,
+        )
+        conn.commit()
+        return True
     except Exception:
         conn.rollback()
         raise
@@ -446,18 +497,67 @@ def record_group_removed(membership_id: int, telegram_id: int) -> bool:
         conn.close()
 
 
-def list_active_missing_invite():
-    """عضویت‌های فعالی که پیام لینک دعوت آن‌ها هنوز با موفقیت ارسال نشده است."""
+def has_recent_event(membership_id: int, event: str, within_hours: int,
+                     now: Optional[datetime] = None) -> bool:
+    """بررسی می‌کند رویدادی در بازه‌ی زمانی اخیر ثبت شده است یا نه."""
+    hours = max(0, int(within_hours))
+    cutoff = _iso((now or _now()) - timedelta(hours=hours))
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM vip_events WHERE membership_id=? AND event=? "
+            "AND created_at>=? LIMIT 1",
+            (int(membership_id), str(event), cutoff),
+        ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+def has_event_after(membership_id: int, event: str, after_event: str) -> bool:
+    """آیا رویداد event بعد از آخرین after_event اتفاق افتاده است؟"""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM vip_events AS candidate "
+            "WHERE candidate.membership_id=? AND candidate.event=? "
+            "AND candidate.id > COALESCE(("
+            "SELECT MAX(previous.id) FROM vip_events AS previous "
+            "WHERE previous.membership_id=? AND previous.event=?"
+            "), 0) LIMIT 1",
+            (int(membership_id), str(event), int(membership_id), str(after_event)),
+        ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+def list_active_missing_invite(now: Optional[datetime] = None):
+    """اعضای فعالِ خارج از گروه که دعوت تازه/قابل‌استفاده ندارند."""
+    cutoff = _iso((now or _now()) - timedelta(hours=48))
     conn = get_db()
     try:
         rows = conn.execute(
             f"""SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships AS m
                 WHERE m.status='active'
-                  AND NOT EXISTS (
-                      SELECT 1 FROM vip_events AS e
-                      WHERE e.membership_id=m.id AND e.event='invite_issued'
+                  AND NOT (
+                      m.joined_group_at IS NOT NULL
+                      AND (m.removed_group_at IS NULL
+                           OR m.joined_group_at > m.removed_group_at)
                   )
-                ORDER BY m.id ASC"""
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_events AS invite
+                      WHERE invite.membership_id=m.id
+                        AND invite.event='invite_issued'
+                        AND invite.created_at>=?
+                        AND invite.id > COALESCE((
+                            SELECT MAX(left_event.id) FROM vip_events AS left_event
+                            WHERE left_event.membership_id=m.id
+                              AND left_event.event='left'
+                        ), 0)
+                  )
+                ORDER BY m.id ASC""",
+            (cutoff,),
         ).fetchall()
         return [_membership_from_row(row) for row in rows]
     finally:
