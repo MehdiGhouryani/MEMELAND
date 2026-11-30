@@ -149,12 +149,29 @@ def main() -> None:
               admin_page["total"] == 1 and admin_page["items"][0]["telegram_id"] == uid)
         check("فهرست مدیریتی وضعیت گروه را نشان می‌دهد",
               admin_page["items"][0]["group_status"] == "member")
-        active_page = vip.list_admin_memberships(status="active", page=1, page_size=1)
-        check("فیلتر وضعیت فعال کار می‌کند", active_page["total"] == 1)
+
+        for extra_id in range(uid + 1, uid + 11):
+            vip.grant(extra_id, 30, granted_by=1)
+        revoked_item = vip.grant(uid + 11, 30, granted_by=1)
+        vip.revoke(uid + 11, granted_by=1, reason="pagination test")
+
+        active_page = vip.list_admin_memberships(status="active", page=1, page_size=5)
+        check("فیلتر فعال و تعداد کل کار می‌کند", active_page["total"] == 11)
+        check("صفحه اول تعداد محدود رکورد دارد", len(active_page["items"]) == 5)
         check("خلاصه وضعیت‌ها تعداد فعال را برمی‌گرداند",
-              active_page["summary"]["active"] == 1)
-        check("شماره صفحه و تعداد صفحات صحیح است",
-              active_page["page"] == 1 and active_page["pages"] == 1)
+              active_page["summary"]["active"] == 11)
+        check("تعداد صفحات برای فهرست بزرگ درست است",
+              active_page["page"] == 1 and active_page["pages"] == 3)
+        last_page = vip.list_admin_memberships(status="active", page=3, page_size=5)
+        check("صفحه آخر رکورد باقی‌مانده را نشان می‌دهد",
+              last_page["page"] == 3 and len(last_page["items"]) == 1)
+        clamped_page = vip.list_admin_memberships(status="active", page=99, page_size=5)
+        check("صفحه خارج از محدوده به آخرین صفحه معتبر برمی‌گردد",
+              clamped_page["page"] == 3 and len(clamped_page["items"]) == 1)
+        revoked_page = vip.list_admin_memberships(status="revoked", page=1, page_size=5)
+        check("فیلتر لغوشده‌ها کار می‌کند", revoked_page["total"] == 1)
+        check("خلاصه وضعیت، تعداد لغوشده را گزارش می‌کند",
+              revoked_page["summary"]["revoked"] == 1 and revoked_page["summary"]["all"] == 12)
         event_history = vip.list_membership_events(item["id"], limit=20)
         check("API تاریخچه جدیدترین رویداد را اول برمی‌گرداند",
               bool(event_history) and event_history[0]["event"] == "rejoined")

@@ -950,16 +950,6 @@ const Modals = {
       member: 'عضو گروه', left: 'خروج داوطلبانه', removed: 'حذف از گروه',
       invited: 'دعوت ارسال شده', not_joined: 'هنوز وارد نشده'
     };
-    const eventLabels = {
-      granted: 'اعطای اشتراک', renewed: 'تمدید', expired: 'انقضا',
-      revoked: 'لغو توسط ادمین', joined: 'ورود به گروه',
-      rejoined: 'ورود مجدد به گروه', left: 'خروج داوطلبانه',
-      removed: 'حذف از گروه', invite_issued: 'ارسال لینک دعوت',
-      group_action_failed: 'خطای عملیات گروه', notify_failed: 'خطای اعلان',
-      warn_3d: 'هشدار سه‌روزه', expiry_notification_pending: 'صف اعلان انقضا',
-      expired_notified: 'اعلان انقضا ارسال شد',
-      expiry_notifications_complete: 'اعلان‌های انقضا تکمیل شد'
-    };
     const formatDate = value => {
       if (!value) return '—';
       const date = new Date(value);

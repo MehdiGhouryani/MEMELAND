@@ -581,6 +581,9 @@ def list_admin_memberships(status: str = "all", query: str = "",
             "SELECT COUNT(*) FROM vip_memberships AS m" + where_sql,
             tuple(params),
         ).fetchone()[0])
+        pages = (total + page_size - 1) // page_size
+        page = min(page, pages) if pages else 1
+        offset = (page - 1) * page_size
 
         rows = conn.execute(
             f"""SELECT {_MEMBERSHIP_COLUMNS},
@@ -632,7 +635,7 @@ def list_admin_memberships(status: str = "all", query: str = "",
             "total": total,
             "page": page,
             "page_size": page_size,
-            "pages": (total + page_size - 1) // page_size,
+            "pages": pages,
             "summary": {
                 "active": counts.get("active", 0),
                 "expired": counts.get("expired", 0),
