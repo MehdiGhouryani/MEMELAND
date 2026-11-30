@@ -47,6 +47,7 @@ def main() -> int:
     cases = [
         ("production accepts valid HTTPS and required admin", {}, True),
         ("production rejects missing ADMIN_IDS", {"ADMIN_IDS": ""}, False),
+        ("production rejects malformed ADMIN_IDS", {"ADMIN_IDS": "123456789,not-a-number"}, False),
         ("production rejects HTTP SITE_URL", {"SITE_URL": "http://memeland.example"}, False),
         ("production rejects malformed trusted proxy", {"TRUSTED_PROXY_IPS": "not-an-ip"}, False),
         ("production rejects too-short initData max age", {"WEBAPP_AUTH_MAX_AGE_SECONDS": "10"}, False),

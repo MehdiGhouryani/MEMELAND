@@ -60,10 +60,13 @@ TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 # پارس ایمن و مقاوم در برابر کوتیشن و فاصله‌های اضافی
 _raw_admin_ids = os.environ.get("ADMIN_IDS", "").split(",")
 ADMIN_IDS = []
+INVALID_ADMIN_ID_VALUES = []
 for _aid in _raw_admin_ids:
     _clean_aid = _aid.strip().strip('"').strip("'")
     if _clean_aid.isdigit():
         ADMIN_IDS.append(int(_clean_aid))
+    elif _clean_aid:
+        INVALID_ADMIN_ID_VALUES.append(_clean_aid)
 
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 DB_FILE = resolve_storage_path("DB_FILE", "signals.db")
@@ -226,6 +229,11 @@ def validate():
     if MEMELAND_ENV not in {"development", "test", "staging", "production"}:
         sys.exit("❌ MEMELAND_ENV باید development، test، staging یا production باشد.")
 
+    if INVALID_ADMIN_ID_VALUES and MEMELAND_ENV == "production":
+        sys.exit(
+            "❌ ADMIN_IDS فقط باید شامل شناسه‌های عددی باشد؛ مقدار نامعتبر: "
+            + ", ".join(INVALID_ADMIN_ID_VALUES)
+        )
     if not ADMIN_IDS:
         message = "ADMIN_IDS خالی است؛ دسترسی ادمین برای هیچ شناسه‌ای فعال نیست."
         if MEMELAND_ENV == "production":
