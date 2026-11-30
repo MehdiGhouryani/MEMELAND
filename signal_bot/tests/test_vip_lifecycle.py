@@ -115,6 +115,17 @@ def main() -> None:
 
         rejoined = vip.record_group_join(uid, now=now + timedelta(seconds=4))
         check("ورود دوباره ثبت شد", rejoined["joined_group_at"] > joined["joined_group_at"])
+
+        # Even transitions with identical second-resolution timestamps are ordered by event ID.
+        same_second = now + timedelta(minutes=1)
+        vip.record_group_join(uid, now=same_second)
+        check("ورود تکراری در یک ثانیه رویداد تازه نمی‌سازد",
+              vip.record_group_join(uid, now=same_second)["joined_group_at"] == same_second.isoformat())
+        check("خروج هم‌ثانیه ثبت می‌شود", vip.record_group_leave(uid, now=same_second) is True)
+        check("خروج هم‌ثانیه دوباره ثبت نمی‌شود", vip.record_group_leave(uid, now=same_second) is False)
+        check("ورود مجدد هم‌ثانیه ثبت می‌شود",
+              bool(vip.record_group_join(uid, now=same_second)))
+
         conn = temporary_db()
         try:
             events = [

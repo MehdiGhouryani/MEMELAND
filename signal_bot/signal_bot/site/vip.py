@@ -388,19 +388,21 @@ def record_group_join(telegram_id: int, now: Optional[datetime] = None):
             conn.commit()
             return None
 
-        joined_at = _parse_datetime(member.get("joined_group_at"))
-        removed_at = _parse_datetime(member.get("removed_group_at"))
-        currently_member = bool(joined_at and (removed_at is None or joined_at > removed_at))
-        if currently_member:
+        last_transition = conn.execute(
+            "SELECT event FROM vip_events WHERE membership_id=? "
+            "AND event IN ('joined', 'rejoined', 'left') "
+            "ORDER BY id DESC LIMIT 1",
+            (member["id"],),
+        ).fetchone()
+        if last_transition and last_transition[0] in ("joined", "rejoined"):
             conn.commit()
             return member
 
-        history = conn.execute(
-            "SELECT 1 FROM vip_events WHERE membership_id=? "
-            "AND event IN ('joined', 'rejoined', 'left') LIMIT 1",
-            (member["id"],),
-        ).fetchone()
-        event_name = "rejoined" if history else "joined"
+        event_name = (
+            "rejoined"
+            if last_transition or member.get("joined_group_at") or member.get("removed_group_at")
+            else "joined"
+        )
         conn.execute(
             "UPDATE vip_memberships SET joined_group_at=?, updated_at=? "
             "WHERE id=? AND status='active'",
@@ -440,9 +442,13 @@ def record_group_leave(telegram_id: int, now: Optional[datetime] = None) -> bool
             return False
 
         membership_id, joined_text, removed_text = row
-        joined_at = _parse_datetime(joined_text)
-        removed_at = _parse_datetime(removed_text)
-        if removed_at and (joined_at is None or removed_at >= joined_at):
+        last_transition = conn.execute(
+            "SELECT event FROM vip_events WHERE membership_id=? "
+            "AND event IN ('joined', 'rejoined', 'left') "
+            "ORDER BY id DESC LIMIT 1",
+            (membership_id,),
+        ).fetchone()
+        if last_transition and last_transition[0] == "left":
             conn.commit()
             return False
 
@@ -540,8 +546,19 @@ def list_active_missing_invite(now: Optional[datetime] = None):
         rows = conn.execute(
             f"""SELECT {_MEMBERSHIP_COLUMNS} FROM vip_memberships AS m
                 WHERE m.status='active'
+                  AND COALESCE((
+                      SELECT state.event FROM vip_events AS state
+                      WHERE state.membership_id=m.id
+                        AND state.event IN ('joined', 'rejoined', 'left')
+                      ORDER BY state.id DESC LIMIT 1
+                  ), '') NOT IN ('joined', 'rejoined')
                   AND NOT (
-                      m.joined_group_at IS NOT NULL
+                      NOT EXISTS (
+                          SELECT 1 FROM vip_events AS state
+                          WHERE state.membership_id=m.id
+                            AND state.event IN ('joined', 'rejoined', 'left')
+                      )
+                      AND m.joined_group_at IS NOT NULL
                       AND (m.removed_group_at IS NULL
                            OR m.joined_group_at > m.removed_group_at)
                   )
