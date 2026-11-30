@@ -53,7 +53,7 @@ def _save_local(image_bytes: bytes, filename: str) -> str:
     یادش بمونه fallback بسازه (دقیقاً همون الگوی باگی که routes.py قبلاً
     داشت و اینجا نداشت).
     """
-    if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\\.jpg", filename):
+    if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.jpg", filename):
         raise ValueError("نام فایل آپلود معتبر نیست")
 
     os.makedirs(_UPLOAD_DIR, mode=0o750, exist_ok=True)

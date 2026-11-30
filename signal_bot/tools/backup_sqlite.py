@@ -62,7 +62,12 @@ def verify_backup(backup_dir: Path) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     files = manifest.get("files")
     required = {"signals.sqlite3", "site.sqlite3", "notify.sqlite3"}
-    if not isinstance(files, list) or {item.get("name") for item in files} != required:
+    if (
+        not isinstance(files, list)
+        or len(files) != 3
+        or any(not isinstance(item, dict) for item in files)
+        or {item.get("name") for item in files} != required
+    ):
         raise ValueError("Backup manifest does not contain exactly three databases")
 
     verified = []
@@ -107,7 +112,8 @@ def create_backup(destination: Path) -> Path:
         for logical_name, source_path in DATABASES.items():
             target_name = f"{logical_name}.sqlite3"
             target_path = temp_dir / target_name
-            source = sqlite3.connect(str(source_path), timeout=30)
+            source_uri = source_path.resolve().as_uri() + "?mode=ro"
+            source = sqlite3.connect(source_uri, uri=True, timeout=30)
             target = sqlite3.connect(str(target_path), timeout=30)
             try:
                 source.backup(target, pages=256, sleep=0.1)
@@ -131,7 +137,7 @@ def create_backup(destination: Path) -> Path:
 
         manifest_path = temp_dir / "manifest.json"
         manifest_path.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+            json.dumps(manifest, ensure_ascii=False, indent=2) + chr(10),
             encoding="utf-8",
         )
         try:
