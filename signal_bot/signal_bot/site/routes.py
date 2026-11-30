@@ -331,6 +331,45 @@ def _trusted_proxies() -> set:
     return {n for n in (_normalize_ip(x) for x in raw) if n}
 
 
+_REQUEST_RATE_BUCKETS = {}
+_REQUEST_RATE_LIMITS = {
+    "auth": (30, 60.0),
+    "feed": (180, 60.0),
+    "upload": (15, 60.0),
+}
+
+
+def _request_rate_allowed(namespace: str, ip: str) -> bool:
+    """Rate limit درون‌پردازه‌ای با پاک‌سازی سطل‌های قدیمی."""
+    limit, window = _REQUEST_RATE_LIMITS[namespace]
+    now = time.monotonic()
+    key = f"{namespace}:{ip}"
+    started, used = _REQUEST_RATE_BUCKETS.get(key, (now, 0))
+    if now - started >= window:
+        started, used = now, 0
+    if used >= limit:
+        _REQUEST_RATE_BUCKETS[key] = (started, used)
+        return False
+    _REQUEST_RATE_BUCKETS[key] = (started, used + 1)
+
+    if len(_REQUEST_RATE_BUCKETS) > 4096:
+        cutoff = now - max(window for _, window in _REQUEST_RATE_LIMITS.values()) * 2
+        for bucket, value in list(_REQUEST_RATE_BUCKETS.items()):
+            if value[0] < cutoff:
+                _REQUEST_RATE_BUCKETS.pop(bucket, None)
+        while len(_REQUEST_RATE_BUCKETS) > 4096:
+            _REQUEST_RATE_BUCKETS.pop(next(iter(_REQUEST_RATE_BUCKETS)))
+    return True
+
+
+def _rate_limited_response() -> web.Response:
+    return web.json_response(
+        {"error": "تعداد درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید."},
+        status=429,
+        headers={"Retry-After": "60", "Cache-Control": "no-store"},
+    )
+
+
 def _client_ip(request: web.Request) -> str:
     """IP کلاینت برای سهمیه‌ی لاگ (محدودیت نرخ per-IP).
 
@@ -424,6 +463,11 @@ async def handle_client_log(request: web.Request) -> web.Response:
 async def handle_webapp_auth(request: web.Request) -> web.Response:
     from signal_bot.config import settings
 
+    if not _request_rate_allowed("auth", _client_ip(request)):
+        return _rate_limited_response()
+    if request.content_length is not None and request.content_length > 64 * 1024:
+        return _json_error(413, "بدنه‌ی درخواست احراز هویت بیش از حد بزرگ است")
+
     try:
         payload = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
@@ -439,8 +483,7 @@ async def handle_webapp_auth(request: web.Request) -> web.Response:
     logger.info(
         f"WebAppAuthReq: path={request.path} initDataLen={len(init_data or '')} "
         f"hasInitHeader={bool(request.headers.get('X-Telegram-Init-Data'))} "
-        f"hdrUserId={request.headers.get('X-Telegram-User-Id')} "
-        f"bodyUserId={payload.get('user_id')}"
+        f"hasUserId={bool(request.headers.get('X-Telegram-User-Id') or payload.get('user_id'))}"
     )
 
     if not init_data:
@@ -491,6 +534,8 @@ def _upload_daily_cap(session) -> int:
 
 
 async def handle_image_upload(request: web.Request) -> web.Response:
+    if not _request_rate_allowed("upload", _client_ip(request)):
+        return _rate_limited_response()
     session = _resolve_user_session(request)
     # 🚨 فیکس: قبلاً نتیجه‌ی این فراخوانی هیچ‌وقت چک نمی‌شد — یعنی یه غریبه‌ی
     # کاملاً ناشناس می‌تونست هر فایل ۱۰ مگابایتی رو توی /static/uploads بنویسه
@@ -770,6 +815,9 @@ async def handle_vip_revoke(request: web.Request) -> web.Response:
 # ================= مسیرهای فید سیگنال‌ها =================
 
 async def handle_signals_get(request: web.Request) -> web.Response:
+    if not _request_rate_allowed("feed", _client_ip(request)):
+        return _rate_limited_response()
+
     # ⚠️ فیکس امنیتی: قبلاً وقتی session معتبر نبود، به یه ادمین ساختگی
     # fallback می‌کرد (احتمالاً یه shortcut دیباگ که به‌اشتباه commit شده بود)
     # و کل پی‌وال VIP رو برای هر بازدیدکننده‌ی ناشناس دور می‌زد. viewer=None
@@ -1348,7 +1396,25 @@ def _apply_security_headers(resp, request) -> None:
     try:
         h = resp.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         h.setdefault("Referrer-Policy", "no-referrer")
+
+        private_prefixes = ("/site/staff", "/site/settings", "/site/vip")
+        is_private = (
+            request.path in {
+                "/webapp-auth", "/site/auth", "/site/webapp-auth",
+                "/site/session", "/site/diag",
+            }
+            or request.path.startswith(private_prefixes)
+            or bool(request.headers.get("Authorization"))
+            or bool(request.headers.get("X-Telegram-Init-Data"))
+        )
+        if is_private:
+            h["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+            h["Pragma"] = "no-cache"
+
         if request.path == "/" and (resp.content_type or "") == "text/html":
             from signal_bot.config import settings
             name = ("Content-Security-Policy" if getattr(settings, "CSP_ENFORCE", False)

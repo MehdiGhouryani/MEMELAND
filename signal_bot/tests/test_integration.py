@@ -78,6 +78,8 @@ async def main():
     check("auth 200", r.status == 200, str(r.status))
     check("ادمین شناخته شد", a.get("is_admin") is True, f"is_admin={a.get('is_admin')}")
     check("توکن صادر شد", bool(a.get("token")))
+    check("پاسخ احراز هویت Cache-Control no-store دارد",
+          "no-store" in r.headers.get("Cache-Control", ""))
     check("quota.is_admin درست", a.get("quota", {}).get("is_admin") is True)
     admin_token = a.get("token")
 
@@ -238,13 +240,31 @@ async def main():
                        headers={"Authorization": f"Bearer {admin_token}"})
     check("مالک واقعی ⇒ 200", r.status == 200, str(r.status))
 
-    print("\n=== 13) خواندن عمومی هنوز باز است ===")
+    print("\n=== 13) خواندن عمومی و هدرهای امنیتی ===")
     r = await cli.get("/site/signals?limit=10")
     check("فید مهمان بدون هدر = 200", r.status == 200, str(r.status))
+    r = await cli.get("/")
+    check("هدر ضد فریم روی صفحه اصلی فعال است",
+          r.headers.get("X-Frame-Options") == "DENY", str(r.headers.get("X-Frame-Options")))
+    r = await cli.get("/site/session", headers={"Authorization": f"Bearer {admin_token}"})
+    check("پاسخ Session خصوصی cache نمی‌شود",
+          "no-store" in r.headers.get("Cache-Control", ""))
     r = await cli.get("/site/leaderboard")
     check("لیدربورد عمومی = 200", r.status == 200, str(r.status))
     r = await cli.get("/site/content/articles")
     check("مقالات عمومی = 200", r.status == 200, str(r.status))
+
+    print("\n=== 14) Rate limit روی احراز هویت ===")
+    auth_statuses = []
+    for _ in range(35):
+        rr = await cli.post("/site/auth", json={"init_data": make_init_data(ADMIN_ID)})
+        auth_statuses.append(rr.status)
+    check("تلاش‌های احراز هویت پس از سقف با HTTP 429 محدود می‌شوند",
+          429 in auth_statuses and all(status in (200, 429) for status in auth_statuses),
+          f"200={auth_statuses.count(200)} 429={auth_statuses.count(429)}")
+    throttled_response = await cli.post("/site/auth", json={"init_data": make_init_data(ADMIN_ID)})
+    check("پاسخ Rate limit دارای Retry-After است",
+          throttled_response.status == 429 and throttled_response.headers.get("Retry-After") == "60")
 
     await cli.close(); await server.close()
 
