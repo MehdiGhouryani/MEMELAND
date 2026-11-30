@@ -610,6 +610,15 @@ def list_admin_memberships(status: str = "all", query: str = "",
                 group_status = "left"
             elif group_event == "removed":
                 group_status = "removed"
+            elif item.get("joined_group_at"):
+                joined_at = _parse_datetime(item.get("joined_group_at"))
+                removed_at = _parse_datetime(item.get("removed_group_at"))
+                if joined_at and (removed_at is None or joined_at > removed_at):
+                    group_status = "member"
+                elif removed_at:
+                    group_status = "left"
+                else:
+                    group_status = "unknown"
             elif last_invite_at:
                 group_status = "invited"
             else:
