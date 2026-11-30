@@ -52,9 +52,17 @@ def is_public_participant(telegram_id: int) -> bool:
         return False
 
 
-def get_trader_dossier(telegram_id: int) -> Optional[Dict[str, Any]]:
-    """محاسبه و تجمیع آمار عملکرد تریدر برای نمایش در پرونده عمومی"""
+def get_trader_dossier(telegram_id: int, viewer=None) -> Optional[Dict[str, Any]]:
+    """آمار عمومی تریدر؛ سیگنال VIP فقط برای عضو فعال VIP یا ادمین محاسبه می‌شود."""
     telegram_id = int(telegram_id)
+    can_view_vip = bool(
+        viewer and not viewer.get("unverified") and (
+            viewer.get("is_vip") is True
+            or viewer.get("is_admin") is True
+            or viewer.get("is_super_admin") is True
+        )
+    )
+    vip_filter = "" if can_view_vip else " AND COALESCE(tier, 'free') != 'vip'"
     if not is_public_participant(telegram_id):
         return None
     quota_info = auth.get_user_role_and_quota(telegram_id)
@@ -85,8 +93,8 @@ def get_trader_dossier(telegram_id: int) -> Optional[Dict[str, Any]]:
                 SUM(CASE WHEN outcome_status = 'loss' THEN 1 ELSE 0 END) as losses,
                 SUM(CASE WHEN outcome_status = 'open' THEN 1 ELSE 0 END) as opens
             FROM signals 
-            WHERE owner_telegram_id = ?
-            """,
+            WHERE owner_telegram_id = ?{vip_filter}
+            """.format(vip_filter=vip_filter),
             (telegram_id,),
         )
         stats = c.fetchone()
@@ -103,9 +111,9 @@ def get_trader_dossier(telegram_id: int) -> Optional[Dict[str, Any]]:
         c.execute(
             """
             SELECT coin, result FROM signals 
-            WHERE owner_telegram_id = ? AND outcome_status = 'win' AND result IS NOT NULL 
+            WHERE owner_telegram_id = ? AND outcome_status = 'win' AND result IS NOT NULL{vip_filter}
             ORDER BY id DESC LIMIT 1
-            """,
+            """.format(vip_filter=vip_filter),
             (telegram_id,),
         )
         best_call_row = c.fetchone()
@@ -116,9 +124,9 @@ def get_trader_dossier(telegram_id: int) -> Optional[Dict[str, Any]]:
             """
             SELECT id, coin, channel, result, outcome_status, created_at 
             FROM signals 
-            WHERE owner_telegram_id = ? 
+            WHERE owner_telegram_id = ?{vip_filter}
             ORDER BY id DESC LIMIT 5
-            """,
+            """.format(vip_filter=vip_filter),
             (telegram_id,),
         )
         recent_signals = [

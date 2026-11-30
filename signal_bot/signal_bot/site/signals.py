@@ -411,6 +411,7 @@ def delete_signal(signal_id: int) -> bool:
 _VIP_GATED_FIELDS = [
     "coin", "direction", "note", "hashtag", "thesis", "hold_period",
     "before_img", "after_img", "buy_link", "contract_address", "dex_type",
+    "entry_open", "result", "history",
     "chain", "entry_price",
     # ⚠️ current_price/price_updated_at هم باید همراه entry_price/contract_address
     # قفل بشن — وگرنه یه بیننده‌ی بدون دسترسی، با اینکه CA و قیمت ورود رو نمی‌بینه،
@@ -420,10 +421,15 @@ _VIP_GATED_FIELDS = [
 ]
 
 
-def _viewer_has_vip_access(viewer, owner_telegram_id) -> bool:
-    if viewer and viewer.get("role") in ("admin", "caller", "subscriber", "community"):
-        return True
-    return bool(viewer) and owner_telegram_id is not None and owner_telegram_id == viewer.get("telegram_id")
+def _viewer_has_vip_access(viewer, owner_telegram_id=None) -> bool:
+    """دسترسی فقط برای عضویت فعال VIP یا ادمین؛ نقش عادی و مالکیت سیگنال کافی نیست."""
+    if not viewer or viewer.get("unverified"):
+        return False
+    return bool(
+        viewer.get("is_vip") is True
+        or viewer.get("is_admin") is True
+        or viewer.get("is_super_admin") is True
+    )
 
 
 def get_feed(limit: int = 200, offset: int = 0, status: str = None, channel: str = None, q: str = None, viewer=None):
@@ -502,10 +508,14 @@ def get_feed(limit: int = 200, offset: int = 0, status: str = None, channel: str
             # زیر نظره یا نه) و باید همراه بقیه‌ی بسته‌ی VIP قفل بشه.
             row["price_tracking_active"] = _is_price_tracking_active(row)
             row["price_updated_at"] = _iso_utc(row.get("price_updated_at"))
-            if row["tier"] == "vip" and not _viewer_has_vip_access(viewer, row["owner_telegram_id"]):
-                for f in _VIP_GATED_FIELDS:
-                    row[f] = None
+            if row["tier"] == "vip" and not _viewer_has_vip_access(viewer):
+                for field in _VIP_GATED_FIELDS:
+                    row[field] = None
+                row["history"] = []
                 row["price_tracking_active"] = False
+                # وضعیت برد/باخت فقط به «بسته‌شده» تقلیل می‌یابد تا فیلتر تب‌ها حفظ شود.
+                if row.get("outcome_status") in ("win", "loss"):
+                    row["outcome_status"] = "closed"
                 row["locked"] = True
         return {"items": rows, "total": total}
     finally:

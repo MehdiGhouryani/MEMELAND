@@ -92,6 +92,35 @@ const Views = {
     </div>`;
   },
 
+  vipLockNotice(signal, compact = false) {
+    const supportUrl = escapeHtml(signal?.support_url || App.state.session?.support_url || '');
+    const channel = escapeHtml((signal?.channel || 'سیگنال').toString().toUpperCase());
+    const spacing = compact ? 'padding:12px;' : 'padding:20px 14px;';
+    return `
+      <div style="${spacing} text-align:center;">
+        <div style="display:flex; justify-content:center; align-items:center; gap:8px; margin-bottom:10px;">
+          <span style="font-size:21px;" aria-hidden="true">🔒</span>
+          <span class="badge-vip">VIP</span>
+          <span class="badge-chain">${channel}</span>
+        </div>
+        <div style="font-size:12px; font-weight:700; color:var(--text); line-height:1.8; margin-bottom:10px;">
+          این بخش مخصوص اعضای VIP است. برای عضویت با پشتیبانی در ارتباط باش.
+        </div>
+        <button class="btn btn-secondary" style="width:auto; min-height:38px; padding:7px 14px;"
+          data-support-url="${supportUrl}" onclick="event.stopPropagation(); Views.openVipSupport(this)">💬 پشتیبانی</button>
+      </div>`;
+  },
+
+  openVipSupport(button) {
+    const url = button?.dataset?.supportUrl || App.state.session?.support_url || '';
+    if (!url) {
+      if (window.TGBridge) TGBridge.showAlert('لینک پشتیبانی تنظیم نشده است.');
+      return;
+    }
+    if (window.TGBridge) TGBridge.openLink(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  },
+
   renderSignalsList() {
     const listEl = document.getElementById('signalsFeedList');
     if (!listEl) return;
@@ -183,6 +212,9 @@ const Views = {
     }
 
     listEl.innerHTML = staleBanner + filterNotice + list.map(s => {
+      if (s.locked) {
+        return `<div class="card-atomic" style="cursor:pointer;" onclick="Views.openSignalDetails(${s.id})">${Views.vipLockNotice(s, true)}</div>`;
+      }
       const statusKey = String(s.outcome_status || s.status || 'open').toLowerCase();
       // ⚠️ بازبینی UI: چهار وضعیت ساده برای همه‌ی کاربران (تازه‌کار و حرفه‌ای):
       // سود / ضرر / باز / منقضی. درصد زنده با ▲▼ هم نشان داده می‌شود (نه فقط رنگ).
@@ -284,6 +316,17 @@ const Views = {
     const isAdmin = Boolean(session?.is_admin || session?.is_super_admin);
     const body = document.getElementById('sheetContent');
     if (!body) return;
+
+    if (s.locked) {
+      body.innerHTML = Views.vipLockNotice(s, false);
+      const sheet = document.getElementById('bottomSheet');
+      if (sheet) sheet.classList.add('show');
+      if (window.TGBridge) {
+        TGBridge.syncBackButton(true);
+        TGBridge.hideDockActions();
+      }
+      return;
+    }
 
     const coinTitle = escapeHtml(s.coin || s.symbol || '—');
     const channelTitle = escapeHtml((s.channel || s.category || 'DEX').toUpperCase());

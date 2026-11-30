@@ -732,7 +732,7 @@ async def handle_signals_get(request: web.Request) -> web.Response:
     # و کل پی‌وال VIP رو برای هر بازدیدکننده‌ی ناشناس دور می‌زد. viewer=None
     # دقیقاً همون چیزیه که signals.get_feed()/​_viewer_has_vip_access از قبل
     # برای مهمانِ بدون دسترسی طراحی شده بودن که باهاش کار کنن.
-    viewer = _resolve_user_session(request)
+    viewer = _with_vip_flags(_resolve_user_session(request))
 
     try:
         limit = min(int(request.query.get("limit", 200)), 200)
@@ -756,9 +756,15 @@ async def handle_signals_get(request: web.Request) -> web.Response:
     # ⚠️ اضافه شدن هویت بیننده: وقتی فید خالی برمی‌گرده، تنها سؤال مهم اینه
     # که «خالیه چون دیتابیس خالیه، یا چون بیننده دسترسی نداره؟». بدون uid و
     # total این خط چیزی رو مشخص نمی‌کرد.
+    support_url = app_settings.get_support_url()
+    for item in raw_list:
+        if isinstance(item, dict) and item.get("locked"):
+            item["support_url"] = support_url
+
     logger.info(
         f"FeedDeliver: count={len(raw_list)} total={feed_data.get('total') if isinstance(feed_data, dict) else '?'} "
-        f"uid={(viewer or {}).get('telegram_id', 'anon')} adm={(viewer or {}).get('is_admin', False)}"
+        f"uid={(viewer or {}).get('telegram_id', 'anon')} adm={(viewer or {}).get('is_admin', False)} "
+        f"vip={(viewer or {}).get('is_vip', False)}"
     )
     return web.json_response(raw_list)
 
@@ -784,12 +790,42 @@ def _can_publish_from_web(session) -> bool:
         return False
 
 
-def _with_publish_flag(session: dict) -> dict:
-    """فلگ‌های رابط برای پاسخ نشست؛ نام بات از cache حافظه‌ای Bot API خوانده می‌شود."""
-    from signal_bot.services.bot_identity import get_bot_username
+def _with_vip_flags(session: dict) -> dict:
+    """فلگ دسترسی VIP فقط بر اساس عضویت فعال site.vip؛ هویت تأییدنشده مجوز نمی‌گیرد."""
+    if not session:
+        return None
     out = dict(session)
+    out["is_vip"] = False
+    out["vip_expires_at"] = None
+    out["vip_days_remaining"] = None
+
+    if not _require_verified(session):
+        return out
+
+    telegram_id = _to_id(session.get("telegram_id"))
+    if telegram_id is None:
+        return out
+
+    try:
+        membership = vip_service.get_active(telegram_id)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("VipAccessLookupFailed: uid=%s error=%s", telegram_id, error)
+        return out
+
+    if membership:
+        out["is_vip"] = True
+        out["vip_expires_at"] = membership.get("expires_at")
+        out["vip_days_remaining"] = membership.get("days_remaining")
+    return out
+
+
+def _with_publish_flag(session: dict) -> dict:
+    """فلگ‌های نشست؛ VIP از عضویت واقعی و لینک پشتیبانی از تنظیمات مرکزی می‌آید."""
+    from signal_bot.services.bot_identity import get_bot_username
+    out = _with_vip_flags(session)
     out["can_publish"] = _can_publish_from_web(session)
     out["bot_username"] = get_bot_username()
+    out["support_url"] = app_settings.get_support_url()
     return out
 
 
@@ -948,7 +984,8 @@ async def handle_trader_dossier(request: web.Request) -> web.Response:
         return _json_error(400, "شناسه تریدر نامعتبر است")
 
     logger.info(f"DossierReq: target_uid={trader_id}")
-    dossier = traders.get_trader_dossier(trader_id)
+    viewer = _with_vip_flags(_resolve_user_session(request))
+    dossier = traders.get_trader_dossier(trader_id, viewer=viewer)
     if not dossier:
         return _json_error(404, "پرونده تریدر یافت نشد")
 
