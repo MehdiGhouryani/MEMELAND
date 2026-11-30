@@ -16,6 +16,7 @@ from signal_bot.config import settings
 settings.setup_logging()
 from signal_bot.db import connection as bot_db
 from signal_bot.site import db as site_db, routes as site_routes, signals as site_signals, auth as site_auth
+from signal_bot.services import image_upload
 from aiohttp import web
 from aiohttp.test_utils import TestServer, TestClient
 
@@ -39,6 +40,37 @@ async def main():
     site_routes.register(app)
     server = TestServer(app); await server.start_server()
     cli = TestClient(server); await cli.start_server()
+
+    print("\\n=== 0) Storage آپلود جدید و مسیر سازگار قدیمی ===")
+    original_upload_dir = image_upload._UPLOAD_DIR
+    original_static_dir = site_routes._STATIC_DIR
+    new_upload_dir = os.path.join(TMP, "managed_uploads")
+    legacy_static_dir = os.path.join(TMP, "legacy_site", "static")
+    os.makedirs(new_upload_dir, exist_ok=True)
+    os.makedirs(os.path.join(legacy_static_dir, "uploads"), exist_ok=True)
+    image_upload._UPLOAD_DIR = new_upload_dir
+    site_routes._STATIC_DIR = legacy_static_dir
+    try:
+        with open(os.path.join(new_upload_dir, "managed-asset.jpg"), "wb") as f:
+            f.write(b"new-storage-content")
+        with open(os.path.join(legacy_static_dir, "uploads", "legacy-asset.jpg"), "wb") as f:
+            f.write(b"legacy-storage-content")
+        new_asset = await cli.get("/static/uploads/managed-asset.jpg")
+        new_bytes = await new_asset.read()
+        check("آپلود از Storage جدید سرو می‌شود",
+              new_asset.status == 200 and new_bytes == b"new-storage-content",
+              f"status={new_asset.status}")
+        legacy_asset = await cli.get("/static/uploads/legacy-asset.jpg")
+        legacy_bytes = await legacy_asset.read()
+        check("فایل‌های مسیر قدیمی همچنان قابل خواندن‌اند",
+              legacy_asset.status == 200 and legacy_bytes == b"legacy-storage-content",
+              f"status={legacy_asset.status}")
+        traversal = await cli.get("/static/uploads/%2e%2e%2fmanaged-asset.jpg")
+        check("مسیر آپلود در برابر traversal بسته است", traversal.status == 404,
+              str(traversal.status))
+    finally:
+        image_upload._UPLOAD_DIR = original_upload_dir
+        site_routes._STATIC_DIR = original_static_dir
 
     print("\n=== 1) احراز هویت با initData معتبر (ادمین) ===")
     r = await cli.post("/site/auth", json={"init_data": make_init_data(ADMIN_ID)})

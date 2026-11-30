@@ -39,6 +39,49 @@ def _resolve_html_path() -> str:
     return os.path.join(_SITE_DIR, "index.html")
 
 
+def _resolve_local_upload_path(filename: str):
+    """فقط فایل‌های تخت با نام امن را از Storage جدید یا مسیر قدیمی resolve می‌کند."""
+    if (
+        not isinstance(filename, str)
+        or filename.startswith(".")
+        or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.(?:jpg|jpeg|png|webp)",
+            filename,
+            re.IGNORECASE,
+        )
+    ):
+        return None
+
+    roots = (
+        image_upload._UPLOAD_DIR,
+        os.path.join(_STATIC_DIR, "uploads"),  # fallback فقط‌خواندنی برای فایل‌های قدیمی
+    )
+    for root in roots:
+        try:
+            root_real = os.path.realpath(root)
+            candidate = os.path.realpath(os.path.join(root_real, filename))
+            if os.path.commonpath((root_real, candidate)) != root_real:
+                continue
+        except (OSError, ValueError):
+            continue
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+async def handle_local_upload(request: web.Request) -> web.Response:
+    path = _resolve_local_upload_path(request.match_info.get("filename", ""))
+    if path is None:
+        raise web.HTTPNotFound()
+    return web.FileResponse(
+        path,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 def _json_error(status: int, message: str) -> web.Response:
     return web.json_response({"error": message}, status=status)
 
@@ -1346,6 +1389,10 @@ def register(app: web.Application):
     app.middlewares.append(_security_headers_mw)
     app.router.add_post("/site/csp-report", handle_csp_report)
     app.router.add_get("/", handle_index)
+    # پیش از StaticResource عمومی ثبت می‌شود: Storage جدید و مسیر legacy هر دو سرو می‌شوند.
+    app.router.add_get(
+        "/static/uploads/{filename}", handle_local_upload, name="local_upload"
+    )
 
     if os.path.exists(_STATIC_DIR):
         app.router.add_static("/static/", _STATIC_DIR, name="static")

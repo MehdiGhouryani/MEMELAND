@@ -3,6 +3,8 @@
 """
 import asyncio
 import os
+import re
+import tempfile
 import uuid
 import aiohttp
 from telegram import Bot
@@ -14,14 +16,10 @@ from signal_bot.services.watermark import apply_watermark, ImageRejected
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 BUCKET = "signal-images"
 
-# ⚠️ مسیر پوشه‌ی استاتیک وب‌اپ. از این ماژول (signal_bot/signal_bot/services)
-# تا memeland_site دقیقاً همون فاصله‌ای‌ست که routes.py (signal_bot/signal_bot
-# /site) داره — هر دو مستقیم زیر signal_bot/signal_bot هستن، پس همون سه‌تا
-# ".." درست کار می‌کنه.
-_SITE_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..", "memeland_site")
-)
-_UPLOAD_DIR = os.path.join(_SITE_DIR, "static", "uploads")
+# فایل‌های آپلودشده بخشی از سورس وب‌اپ نیستند و در مسیر پایدار جدا نگه‌داری می‌شوند.
+# مسیر پیش‌فرض signal_bot/uploads است؛ در Production مسیر مطلقی مثل
+# /var/lib/memeland/uploads را در UPLOAD_STORAGE_DIR تنظیم کنید.
+_UPLOAD_DIR = settings.UPLOAD_STORAGE_DIR
 
 # ⚠️ S1: decode + واترمارک + encode سنگین‌اند. در ترد جدا اجرا می‌شوند تا حلقه‌ی رویداد
 # (که بات و API هر دو روی آن‌اند) بلاک نشود، و فقط یکی هم‌زمان: آپلودهای همزمان رم را
@@ -55,10 +53,24 @@ def _save_local(image_bytes: bytes, filename: str) -> str:
     یادش بمونه fallback بسازه (دقیقاً همون الگوی باگی که routes.py قبلاً
     داشت و اینجا نداشت).
     """
-    os.makedirs(_UPLOAD_DIR, exist_ok=True)
+    if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\\.jpg", filename):
+        raise ValueError("نام فایل آپلود معتبر نیست")
+
+    os.makedirs(_UPLOAD_DIR, mode=0o750, exist_ok=True)
     file_path = os.path.join(_UPLOAD_DIR, filename)
-    with open(file_path, "wb") as f:
-        f.write(image_bytes)
+    fd, temp_path = tempfile.mkstemp(prefix=".upload-", dir=_UPLOAD_DIR)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(image_bytes)
+            output.flush()
+            os.fsync(output.fileno())
+        # hard-link اتمیک از overwrite شدن فایل موجود جلوگیری می‌کند.
+        os.link(temp_path, file_path)
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
     return f"/static/uploads/{filename}"
 
 
