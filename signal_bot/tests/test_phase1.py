@@ -145,6 +145,25 @@ def sync_checks():
         check("verify_signature: امضای غیر-ASCII ⇒ False", r is False, repr(r))
     except Exception as e:
         check("verify_signature: امضای غیر-ASCII ⇒ False", False, type(e).__name__)
+    # Even a correctly signed payload with duplicate user keys is ambiguous:
+    # reject it rather than allowing dict() to silently pick the last value.
+    duplicate_pairs = [
+        ("auth_date", str(int(time.time()))),
+        ("query_id", "AAA"),
+        ("user", json.dumps({"id": 1, "first_name": "A"}, separators=(",", ":"))),
+        ("user", json.dumps({"id": 2, "first_name": "B"}, separators=(",", ":"))),
+    ]
+    duplicate_check = "\n".join(f"{k}={v}" for k, v in sorted(duplicate_pairs))
+    duplicate_secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    duplicate_hash = hmac.new(duplicate_secret, duplicate_check.encode(), hashlib.sha256).hexdigest()
+    duplicate_init = urlencode(duplicate_pairs) + "&hash=" + duplicate_hash
+    check("initData امضاشده با کلید تکراری ⇒ رد", webapp_auth.verify_webapp_data(duplicate_init, TOKEN) is None)
+    too_many_pairs = [("auth_date", str(int(time.time()))), ("user", '{"id":1}')]
+    too_many_pairs.extend((f"extra{i}", str(i)) for i in range(64))
+    too_many_check = "\n".join(f"{k}={v}" for k, v in sorted(too_many_pairs))
+    too_many_hash = hmac.new(duplicate_secret, too_many_check.encode(), hashlib.sha256).hexdigest()
+    check("initData با بیش از ۶۴ پارامتر ⇒ رد",
+          webapp_auth.verify_webapp_data(urlencode(too_many_pairs) + "&hash=" + too_many_hash, TOKEN) is None)
     check("verify_login_widget_payload حذف شده است", not hasattr(site_auth, "verify_login_widget_payload"))
 
     print("=== S8: X-Forwarded-For فقط از پروکسی مورد اعتماد، راست‌ترین مقدار، و فقط IP معتبر")
@@ -301,6 +320,11 @@ async def http_and_concurrency_checks():
         check("/site/auth با hash غیر-ASCII ⇒ 4xx", 400 <= r.status < 500, str(r.status))
         r = await cli.post("/site/auth", json={"init_data": init_data(555)})
         check("/site/auth با initData سالم ⇒ ۲۰۰ (رگرسیون)", r.status == 200, str(r.status))
+
+        print("=== محدودیت اندازه‌ی لاگ کلاینت، پیش از JSON parsing")
+        oversized_log = b"x" * (site_routes._CLIENT_LOG_MAX_BODY + 1)
+        r = await cli.post("/site/client-log", data=oversized_log, headers={"Content-Type": "application/json"})
+        check("بدنه‌ی لاگ بیش از ۱۶ KiB ⇒ ۴۱۳", r.status == 413, str(r.status))
 
         print("=== S1/S2 (HTTP): /site/upload")
         admin = await cli.post("/site/auth", json={"init_data": init_data(777, first="Admin")})
