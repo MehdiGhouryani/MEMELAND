@@ -1,8 +1,8 @@
 """
-Phase 2 · S7 — تأیید امضای IPN: سازگاری با JSON.stringify و رفتار خطاها.
+Phase 2 · S7 — سازگاری رمزنگاری امضای IPN و تضمین غیرفعال‌بودن endpoint در محصول فعلی.
 اجرا (از پوشه‌ی signal_bot):  python3 tests/test_phase2_s7.py
 """
-import os, sys, json, hmac, hashlib, asyncio, subprocess, random, sqlite3, tempfile
+import os, sys, json, hmac, hashlib, asyncio, subprocess, random, tempfile
 SECRET = "test-ipn-secret-0123456789"
 TMP = tempfile.mkdtemp(prefix="p2s7_")
 os.environ.update(BOT_TOKEN="123456:TEST", ADMIN_IDS="777", NOWPAYMENTS_IPN_SECRET=SECRET,
@@ -85,37 +85,17 @@ def unit_checks():
 
 async def http_checks():
     app = ipn_server.create_web_app(bot=None)
-    srv = TestServer(app); await srv.start_server(); cli = TestClient(srv); await cli.start_server()
-    path = settings.IPN_WEBHOOK_PATH
+    srv = TestServer(app); await srv.start_server()
+    cli = TestClient(srv); await cli.start_server()
     try:
-        print("=== S7 HTTP: پاسخ‌ها")
-        body = {"payment_id": 1, "payment_status": "waiting", "order_id": "other_1", "price_amount": 1e-7}
-        raw = S._canon(body, False).encode()
-        r = await cli.post(path, data=raw, headers={"x-nowpayments-sig": sign_js(body), "Content-Type": "application/json"})
-        txt = await r.text()
-        check("IPN با امضای JS ⇒ ۲۰۰ (امضا پذیرفته شد)", r.status == 200 and "ignored" in txt, f"{r.status} {txt}")
-        r = await cli.post(path, data=raw, headers={"x-nowpayments-sig": "0" * 128})
-        check("امضای نادرست ⇒ ۴۰۱", r.status == 401, str(r.status))
-        r = await cli.post(path, data=raw)
-        check("امضای غایب ⇒ ۴۰۱", r.status == 401, str(r.status))
-        pool = {"payment_id": 2, "payment_status": "finished", "order_id": "pool_9", "price_amount": 1.0}
-        pool_raw = S._canon(pool, False).encode()
-        real = ipn_server._handle_pool_payment
-
-        async def locked(*a, **k):
-            raise sqlite3.OperationalError("database is locked")
-
-        async def boom(*a, **k):
-            raise RuntimeError("bug")
-        try:
-            ipn_server._handle_pool_payment = locked
-            r = await cli.post(path, data=pool_raw, headers={"x-nowpayments-sig": sign_js(pool)})
-            check("خطای موقت دیتابیس ⇒ ۵۰۰ تا NOWPayments دوباره بفرستد", r.status == 500, str(r.status))
-            ipn_server._handle_pool_payment = boom
-            r = await cli.post(path, data=pool_raw, headers={"x-nowpayments-sig": sign_js(pool)})
-            check("خطای برنامه‌نویسی ⇒ ۲۰۰ (رفتار قبلی، بدون حلقه‌ی retry)", r.status == 200, str(r.status))
-        finally:
-            ipn_server._handle_pool_payment = real
+        print("=== S7 HTTP: پرداخت خودکار در محصول فعلی عمداً خاموش است")
+        check("IPN feature flag خاموش است", settings.NOWPAYMENTS_IPN_ENABLED is False)
+        r = await cli.post(
+            settings.IPN_WEBHOOK_PATH,
+            json=SAMPLE,
+            headers={"x-nowpayments-sig": sign_js(SAMPLE)},
+        )
+        check("تنظیم Secret به‌تنهایی endpoint را فعال نمی‌کند (404)", r.status == 404, str(r.status))
     finally:
         await cli.close(); await srv.close()
 
