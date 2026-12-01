@@ -331,16 +331,24 @@ def delete_from_site(site_signal_id: int) -> bool:
     bot_id = signals_repo.get_by_site_id(site_signal_id)
     if bot_id is None:
         return True
+    conn = None
     try:
         conn = get_db()
         conn.execute("DELETE FROM signals WHERE id=?", (bot_id,))
         conn.commit()
-        conn.close()
         logger.info("site_sync: سیگنال ربات #%s همراه سایت #%s حذف شد", bot_id, site_signal_id)
         return True
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         logger.error("site_sync: حذف ربات #%s ناموفق: %s", bot_id, e)
         return False
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ══════════════════════════════════════════════════════════════════════════
