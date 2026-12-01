@@ -12,7 +12,7 @@ from signal_bot.db.connection import get_db
 from signal_bot.services import scoring
 
 
-def apply_result(signal_id: int, result_key: str, set_by_user_id: int):
+def apply_result(signal_id: int, result_key: str, set_by_user_id: int, sync_event_id: str = None):
     """
     ثبت یا به‌روزرسانی نتیجه‌ی سیگنال در یک تراکنش اتمیک.
 
@@ -20,9 +20,17 @@ def apply_result(signal_id: int, result_key: str, set_by_user_id: int):
     "old_result", "delta_points", "new_points", "new_total_points", "bonus",
     "milestone"}. خطاهای business: not_found / not_approved.
     """
+    from signal_bot.services import durable_sync
+
     conn = get_db()
     try:
+        durable_sync.ensure_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
+        if sync_event_id and conn.execute(
+            "SELECT 1 FROM sync_inbox WHERE event_id=?", (sync_event_id,)
+        ).fetchone():
+            conn.rollback()
+            return {"ok": False, "duplicate": True}
         row = conn.execute(
             """SELECT user_id, coin, direction, status, result, points
                FROM signals WHERE id=?""",
@@ -84,6 +92,22 @@ def apply_result(signal_id: int, result_key: str, set_by_user_id: int):
                WHERE id=?""",
             (result_key, new_points, datetime.now().isoformat(), set_by_user_id, signal_id),
         )
+        if sync_event_id:
+            durable_sync._record_inbox(
+                conn,
+                {
+                    "event_id": sync_event_id,
+                    "signal_id": signal_id,
+                    "event_type": "signal.result",
+                },
+                "site",
+                signal_id,
+            )
+        else:
+            durable_sync.enqueue_event(
+                conn, signal_id, "signal.result",
+                {"result_key": result_key, "points": new_points},
+            )
         conn.commit()
 
         return {
