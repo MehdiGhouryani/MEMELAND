@@ -3,6 +3,7 @@
 اجرا (از پوشه‌ی signal_bot):  python3 tests/test_phase3_review.py
 """
 import os, sys, json, hmac, hashlib, time, asyncio, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 
 TMP = tempfile.mkdtemp(prefix="p3rv_")
@@ -54,13 +55,16 @@ async def main():
         check("رتبه ثبت شد و کالر روی لیدربورد است", ok and any(c.get("caller_telegram_id") == 600 for c in ratings.get_top_callers(10)))
         print("=== سهمیه‌ی امتیازدهی: اتمیک و سخت‌گیرانه")
         rating_actor = 6601
-        rating_results = [
-            ratings.submit_rating(
+        def submit_concurrent_rating(i):
+            return ratings.submit_rating(
                 rater_telegram_id=rating_actor, rating=(i % 5) + 1,
                 caller_telegram_id=7000 + i, caller_name=f"Caller{i}",
             )[0]
-            for i in range(ratings.RATING_MAX_PER_HOUR + 3)
-        ]
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            rating_results = list(pool.map(
+                submit_concurrent_rating, range(ratings.RATING_MAX_PER_HOUR + 3)
+            ))
         rating_conn = site_db.get_db()
         try:
             attempt_count = rating_conn.execute(
