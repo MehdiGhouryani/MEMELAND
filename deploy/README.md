@@ -94,7 +94,24 @@ sudo -u memeland env \
   -c 'from signal_bot.config import settings; settings.validate()'
 ~~~
 
-3. **داده‌های موجود را مهاجرت کورکورانه نکنید.** قبل از شروع، محل واقعی دیتابیس‌های فعلی، bot_state.pkl و هر دو پوشهٔ Upload را شناسایی کنید. آن‌ها را به مسیرهای پایدار منتقل نکنید مگر این‌که یک Full Backup مستقل گرفته شده، checksumها ثبت شده و فایل مقصد با منبع مقایسه شده باشد. اسکریپت migration آپلود فقط Copy می‌کند و Source را حذف نمی‌کند.
+3. **داده‌های موجود را مهاجرت کورکورانه نکنید.** ابتدا تمام پردازش‌های قبلی بات را متوقف کنید. مسیر دقیق هر سه SQLite، فایل bot_state.pkl، پوشهٔ signal_bot/uploads و پوشهٔ memeland_site/static/uploads را از نصب قبلی مشخص کنید؛ فرض نکنید همه در یک محل‌اند.
+   - برای SQLite از Online Backup API نسخهٔ قدیمی/جدید ابزار استفاده کنید؛ کپی مستقیم فایل .db در حالی‌که WAL فعال است قابل اتکا نیست. فایل‌های Snapshot را پس از Verify به مسیرهای نهایی کپی کنید.
+   - فایل bot_state.pkl را فقط وقتی بات متوقف است کپی کنید. Pickle را در مرحلهٔ مهاجرت Deserialize نکنید؛ فقط اندازه و SHA-256 منبع/مقصد را مقایسه کنید.
+   - هر دو پوشهٔ Upload محلی را با ابزار زیر به مسیر پایدار کپی کنید. این ابزار فایل‌ها را اعتبارسنجی می‌کند، روی Conflict متوقف می‌شود و Source را حذف نمی‌کند:
+~~~bash
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  /opt/memeland/releases/<release-id>/.venv/bin/python \
+  /opt/memeland/releases/<release-id>/signal_bot/tools/migrate_upload_storage.py \
+  --source /path/to/old-release/signal_bot/uploads \
+  --destination /var/lib/memeland/uploads --apply
+
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  /opt/memeland/releases/<release-id>/.venv/bin/python \
+  /opt/memeland/releases/<release-id>/signal_bot/tools/migrate_upload_storage.py \
+  --source /path/to/old-release/memeland_site/static/uploads \
+  --destination /var/lib/memeland/uploads --apply
+~~~
+   بعد از Copy، تعداد فایل‌ها و Hash چند نمونه و سپس خروجی check_uploads را بررسی کنید. مبدأهای قدیمی را تا پایان دورهٔ اطمینان حذف نکنید.
 4. لینک اولیه را بسازید:
 
 ~~~bash
