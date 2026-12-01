@@ -184,6 +184,28 @@ def set_bot_signal_id(site_signal_id: int, bot_signal_id: int):
         conn.close()
 
 
+def repair_bot_signal_link(site_signal_id: int, bot_signal_id: int) -> bool:
+    """فقط bot_signal_id خالی را ترمیم می‌کند؛ provenance رکورد را تغییر نمی‌دهد."""
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT bot_signal_id FROM signals WHERE id=?", (site_signal_id,)).fetchone()
+        if row is None or (row[0] is not None and row[0] != bot_signal_id):
+            conn.rollback()
+            return False
+        conn.execute(
+            "UPDATE signals SET bot_signal_id=? WHERE id=? AND bot_signal_id IS NULL",
+            (bot_signal_id, site_signal_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def get_unlinked_rows():
     """
     سیگنال‌های سایت که هنوز به هیچ سیگنال رباتی لینک نشدن — ورودیِ backfill.
