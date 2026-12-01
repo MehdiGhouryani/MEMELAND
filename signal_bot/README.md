@@ -104,7 +104,7 @@ python3 tools/check_uploads.py --dir uploads
 ## بکاپ کامل داده‌های Production
 
 نسخهٔ جدید ابزار، بکاپ آفلاین و قابل Verify از هر سه دیتابیس، فایل Persistence
-و پوشه‌های Upload جدید و Legacy می‌گیرد. برای Snapshot یکپارچه، سرویس باید
+و پوشه‌های Upload جدید و Legacy و در صورت پیکربندی، تمام فایل‌های باکت Supabase Storage با نام signal-images می‌گیرد. برای Snapshot یکپارچه، سرویس باید
 متوقف باشد؛ اسکریپت به گزینهٔ --service-stopped نیاز دارد و اگر systemctl
 در دسترس باشد، فعال‌بودن Unit را رد می‌کند. در غیر این صورت این گزینه صرفاً
 تأیید اپراتور است و توقف سرویس باید دستی انجام شده باشد.
@@ -121,11 +121,10 @@ sudo systemctl start memeland.service
 sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env /opt/memeland/current/.venv/bin/python /opt/memeland/current/signal_bot/tools/backup_sqlite.py verify --backup-dir /var/backups/memeland/<backup-folder>
 ~~~
 
-Manifest نسخهٔ ۲ سه Snapshot با SQLite integrity_check، فایل
+Manifest نسخهٔ ۳ سه Snapshot با SQLite integrity_check، فایل
 bot_state.pkl (در صورت وجود)، و تمام فایل‌های پوشهٔ Upload جاری و
 Legacy را با SHA-256 و اندازه ثبت می‌کند. محتوای pickle Deserialize نمی‌شود؛
-فقط byte-for-byte کپی و Verify می‌شود. بکاپ‌های قدیمی نسخهٔ ۱ نیز همچنان
-قابل Verify هستند، اما شامل Persistence و Upload نیستند.
+فقط byte-for-byte کپی و Verify می‌شود. بکاپ‌های قدیمی نسخهٔ ۱ و ۲ نیز همچنان قابل Verify هستند؛ نسخهٔ ۱ فقط دیتابیس‌ها را دارد و نسخهٔ ۲ شامل فایل‌های محلی است، اما Export باکت Supabase را ندارد.
 
 Restore عملیاتی عمداً خودکار نیست: ابتدا سرویس را متوقف کنید، از وضعیت فعلی
 کپی جداگانه بگیرید، Backup را Verify کنید، سپس همهٔ فایل‌ها را به مسیرهای
