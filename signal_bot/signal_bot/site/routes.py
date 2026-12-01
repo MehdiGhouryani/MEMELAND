@@ -1066,7 +1066,9 @@ async def handle_signals_create(request: web.Request) -> web.Response:
         return _json_error(400, str(e))
 
     try:
-        sid = signals.create_signal(**payload)
+        sid = signals.create_signal(
+            **payload, owner_username=session.get("username"), sync_to_bot=True
+        )
     except TypeError as e:
         return _json_error(400, str(e))
 
