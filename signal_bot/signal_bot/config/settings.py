@@ -10,7 +10,12 @@ from urllib.parse import urlsplit
 
 try:
     from dotenv import load_dotenv
-    load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
+    _default_env_file = Path(__file__).resolve().parents[2] / ".env"
+    _configured_env_file = os.environ.get("MEMELAND_ENV_FILE", "").strip()
+    load_dotenv(
+        dotenv_path=Path(_configured_env_file).expanduser() if _configured_env_file else _default_env_file,
+        override=False,
+    )
 except ImportError:
     pass
 
