@@ -36,6 +36,7 @@ def ensure_tables(conn) -> None:
             attempts INTEGER NOT NULL DEFAULT 0,
             next_attempt_at REAL NOT NULL DEFAULT 0,
             locked_until REAL,
+            lease_token TEXT,
             last_error TEXT,
             created_at TEXT NOT NULL,
             delivered_at TEXT
