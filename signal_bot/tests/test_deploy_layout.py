@@ -26,7 +26,7 @@ def main() -> int:
         ("backup command requires offline attestation", "--service-stopped --service-name \"$SERVICE\"" in script),
         ("backup happens before release pointer swap", script.index("backup --destination") < script.index('mv -Tf "$NEXT_LINK" "$CURRENT_LINK"')),
         ("health check happens after successful service start",
-         script.index('if systemctl start "$SERVICE"; then\\n  for ((attempt=1;') < script.index("/healthz")),
+         script.index('if systemctl start "$SERVICE"; then') < script.index("for ((attempt=1; attempt<=HEALTH_RETRIES; attempt++))") < script.index("/healthz")),
         ("code rollback pointer is retained", 'ln -s "$OLD_RELEASE" "$ROLLBACK_LINK"' in script),
         ("runbook distinguishes first install and release activation", "اولین نصب" in runbook and "فعال‌سازی Release بعدی" in runbook),
         ("runbook documents that persistent data is not auto-restored", "Restore عملیاتی خودکار نیست" in runbook),
