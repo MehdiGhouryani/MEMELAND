@@ -230,12 +230,36 @@ def failed_refund_and_mismatch_checks():
           str((mismatch, payment_status("prize_pool", mismatch_id))))
 
 
+def amount_mismatch_checks():
+    print("\n=== ۶) کنترل مبلغ مورد انتظار سفارش ===")
+    reset()
+    mismatch_id = pool_payment("pool_amount_mismatch", amount=25.0)
+    mismatch = payment_ipn.record_ipn_event(
+        make_ipn("pool_amount_mismatch", "finished", "pay-amount", price_amount=24.99),
+        now=3500,
+    )
+    mismatch_status = payment_status("prize_pool", mismatch_id)
+    check("مبلغ متفاوت باعث paid نمی‌شود و برای بررسی ثبت می‌شود",
+          mismatch["outcome"] == "price_amount_mismatch"
+          and mismatch_status[0] == "pending" and not outbox_rows(),
+          str((mismatch, mismatch_status)))
+
+    missing_id = pool_payment("pool_amount_missing", amount=10.0)
+    payload = make_ipn("pool_amount_missing", "finished", "pay-no-amount")
+    payload.pop("price_amount")
+    missing = payment_ipn.record_ipn_event(payload, now=3501)
+    check("Webhook نهایی بدون price_amount تأیید نمی‌شود",
+          missing["outcome"] == "missing_price_amount"
+          and payment_status("prize_pool", missing_id)[0] == "pending",
+          str((missing, payment_status("prize_pool", missing_id))))
+
+
 def support_notifications_checks():
     print("\n=== ۶) پرداخت حمایت مستقیم و اعلان تمام گیرندگان ===")
     reset()
     donation_id = support_payment("support_success")
     result = payment_ipn.record_ipn_event(
-        make_ipn("support_success", "finished", "support-pay"), now=4000
+        make_ipn("support_success", "finished", "support-pay", price_amount=2.5), now=4000
     )
     queued = outbox_rows()
     recipients = {row[2] for row in queued}
@@ -321,6 +345,7 @@ def main():
     pool_success_and_dedup_checks()
     non_final_and_terminal_checks()
     failed_refund_and_mismatch_checks()
+    amount_mismatch_checks()
     support_notifications_checks()
     notification_retry_and_recovery_checks()
     review_and_http_off_checks()
