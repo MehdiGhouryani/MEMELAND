@@ -2,13 +2,14 @@
 # Activate one immutable MEMELAND release. Run as root on the production host only.
 set -Eeuo pipefail
 
-ROOT="\${MEMELAND_ROOT:-/opt/memeland}"
-SERVICE="\${MEMELAND_SERVICE:-memeland.service}"
-ENV_FILE="\${MEMELAND_ENV_FILE:-/etc/memeland/memeland.env}"
-BACKUP_ROOT="\${MEMELAND_BACKUP_ROOT:-/var/backups/memeland}"
-SERVICE_USER="\${MEMELAND_SERVICE_USER:-memeland}"
+# Fixed paths: keep in sync with deploy/systemd/memeland.service and deploy/README.md.
+ROOT="/opt/memeland"
+SERVICE="memeland.service"
+ENV_FILE="/etc/memeland/memeland.env"
+BACKUP_ROOT="/var/backups/memeland"
+SERVICE_USER="memeland"
 HEALTH_HOST="127.0.0.1"
-HEALTH_RETRIES="\${MEMELAND_HEALTH_RETRIES:-30}"
+HEALTH_RETRIES=30
 
 usage() {
   echo "Usage: $0 /opt/memeland/releases/<release-id> --confirm" >&2
@@ -20,7 +21,7 @@ fail() {
 }
 
 [[ $# -eq 2 && "$2" == "--confirm" ]] || { usage; exit 2; }
-[[ "\${EUID}" -eq 0 ]] || fail "Run as root."
+[[ "${EUID}" -eq 0 ]] || fail "Run as root."
 command -v systemctl >/dev/null 2>&1 || fail "systemctl is required."
 command -v realpath >/dev/null 2>&1 || fail "realpath is required."
 command -v curl >/dev/null 2>&1 || fail "curl is required."
@@ -76,17 +77,17 @@ print(settings.PERSISTENCE_FILE)
 print(settings.UPLOAD_STORAGE_DIR)
 PY
 )
-[[ "\${#APP_SETTINGS[@]}" -eq 7 ]] || fail "Could not read validated runtime settings."
-[[ "\${APP_SETTINGS[0]}" == "$HEALTH_HOST" ]] || fail "This release helper requires IPN_WEBHOOK_HOST=127.0.0.1."
-PORT="\${APP_SETTINGS[1]}"
+[[ "${#APP_SETTINGS[@]}" -eq 7 ]] || fail "Could not read validated runtime settings."
+[[ "${APP_SETTINGS[0]}" == "$HEALTH_HOST" ]] || fail "This release helper requires IPN_WEBHOOK_HOST=127.0.0.1."
+PORT="${APP_SETTINGS[1]}"
 [[ "$PORT" =~ ^[0-9]+$ ]] || fail "Invalid IPN_WEBHOOK_PORT."
 
 # Ensure state parents exist and can be written by the service account.
-for state_file in "\${APP_SETTINGS[@]:2:4}"; do
+for state_file in "${APP_SETTINGS[@]:2:4}"; do
   state_dir="$(dirname "$state_file")"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$state_dir"
 done
-install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "\${APP_SETTINGS[6]}"
+install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "${APP_SETTINGS[6]}"
 install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/log/memeland
 install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$BACKUP_ROOT"
 chown -R "$SERVICE_USER:$SERVICE_USER" /var/log/memeland
