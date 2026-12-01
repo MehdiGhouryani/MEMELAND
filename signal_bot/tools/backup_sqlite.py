@@ -711,6 +711,35 @@ def publish_backup(backup_dir: Path, remote: str) -> str:
     if not rclone:
         raise RuntimeError("rclone executable not found; install/configure rclone before publishing")
 
+    # The crypt remote encrypts backup objects, but its config file also contains
+    # storage credentials and crypt keys. Require rclone's own config encryption.
+    config_password_available = bool(
+        os.environ.get("RCLONE_CONFIG_PASS")
+        or os.environ.get("RCLONE_PASSWORD_COMMAND")
+    )
+    if not config_password_available:
+        raise ValueError(
+            "Encrypted rclone.conf is required; provide RCLONE_CONFIG_PASS "
+            "or RCLONE_PASSWORD_COMMAND from a protected secret source"
+        )
+    rclone_env = os.environ.copy()
+    try:
+        config_check = subprocess.run(
+            [rclone, "config", "encryption", "check"],
+            text=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            env=rclone_env,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not verify rclone config-file encryption") from exc
+    if config_check.returncode != 0:
+        raise ValueError(
+            "rclone config file is not encrypted or its encryption password could not be verified"
+        )
+
     remote_value = str(remote or "").strip()
     if not remote_value or any(char in remote_value for char in ("\n", "\r", "\x00")):
         raise ValueError("Remote must use the safe rclone remote:path form")
@@ -732,6 +761,7 @@ def publish_backup(backup_dir: Path, remote: str) -> str:
             text=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
+            env=rclone_env,
             timeout=30,
             check=False,
         )
@@ -774,6 +804,7 @@ def publish_backup(backup_dir: Path, remote: str) -> str:
             text=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
+            env=rclone_env,
             timeout=6 * 60 * 60,
             check=False,
         )
@@ -789,6 +820,7 @@ def publish_backup(backup_dir: Path, remote: str) -> str:
             text=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
+            env=rclone_env,
             timeout=6 * 60 * 60,
             check=False,
         )

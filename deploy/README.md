@@ -244,9 +244,11 @@ sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
 ~~~
 
 Remote باید type=crypt، رمز محتوا و رمزگذاری نام فایل/دایرکتوری فعال داشته
-باشد. rclone.conf نیز نباید فقط به Obscured password متکی باشد؛ خود فایل
-پیکربندی را با قابلیت encryption داخلی rclone حفاظت کنید و رمز بازکردن آن
-را خارج از repository و با دسترسی محدود در اختیار سرویس قرار دهید.
+باشد. خود rclone.conf هم باید با قابلیت encryption داخلی rclone رمزگذاری
+شود؛ فرمان publish پیش از مشاهدهٔ remote، دستور rclone config encryption check
+را اجرا می‌کند و بدون فایل رمزگذاری‌شده یا secret بازکردن آن Upload را متوقف
+می‌کند. رمز را از یک secret manager و با RCLONE_PASSWORD_COMMAND به سرویس
+بدهید؛ از ذخیرهٔ plaintext آن در repository یا فایل .env خودداری کنید.
 فرمان publish فقط Backup را Verify و منتشر می‌کند؛ retention/delete خودکار،
 مدیریت کلید و Restore از remote را انجام نمی‌دهد. برای بازیابی، ابتدا remote
 را با rclone به یک مسیر محلی ایزوله دریافت و سپس فرمان restore را اجرا کنید.

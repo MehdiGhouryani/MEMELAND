@@ -187,6 +187,9 @@ def main() -> int:
             "args = sys.argv[1:]\n"
             "with open(os.environ['RCLONE_CALLS_FILE'], 'a', encoding='utf-8') as stream:\n"
             "    stream.write(json.dumps(args) + '\\n')\n"
+            "if args[:3] == ['config', 'encryption', 'check']:\n"
+            "    encrypted = os.environ.get('TEST_RCLONE_CONFIG_ENCRYPTED', '1') == '1'\n"
+            "    raise SystemExit(0 if encrypted else 1)\n"
             "if args[:2] == ['config', 'show']:\n"
             "    remote_type = os.environ.get('TEST_RCLONE_TYPE', 'crypt')\n"
             "    print(f\"[{args[2]}]\\ntype = {remote_type}\\nremote = base:encrypted\\nfilename_encryption = standard\\ndirectory_name_encryption = true\\npassword = fake-obscured\\n\")\n"
@@ -202,6 +205,8 @@ def main() -> int:
             "PATH": str(fake_bin) + os.pathsep + publish_env.get("PATH", ""),
             "RCLONE_CALLS_FILE": str(calls_file),
             "TEST_RCLONE_TYPE": "crypt",
+            "TEST_RCLONE_CONFIG_ENCRYPTED": "1",
+            "RCLONE_CONFIG_PASS": "local-test-config-password",
         })
         published = run([
             sys.executable, str(BACKUP_SCRIPT), "publish",
@@ -213,11 +218,15 @@ def main() -> int:
             return 1
         calls = [json.loads(line) for line in calls_file.read_text(encoding="utf-8").splitlines()]
         expected_remote_target = f"secure:memeland/backups/{backup.name}"
-        if len(calls) != 3 or calls[0][:3] != ["config", "show", "secure"]:
+        if (
+            len(calls) != 4
+            or calls[0][:3] != ["config", "encryption", "check"]
+            or calls[1][:3] != ["config", "show", "secure"]
+        ):
             print(f"Unexpected rclone publication calls: {calls}", file=sys.stderr)
             return 1
-        copy_call = calls[1]
-        check_call = calls[2]
+        copy_call = calls[2]
+        check_call = calls[3]
         if (
             copy_call[0] != "copy" or "--immutable" not in copy_call
             or "--checksum" not in copy_call or copy_call[-1] != expected_remote_target
@@ -242,8 +251,47 @@ def main() -> int:
             print("Plain rclone remote unexpectedly accepted for offsite backup", file=sys.stderr)
             return 1
         plain_calls_data = [json.loads(line) for line in plain_calls.read_text(encoding="utf-8").splitlines()]
-        if len(plain_calls_data) != 1 or plain_calls_data[0][:2] != ["config", "show"]:
+        if (
+            len(plain_calls_data) != 2
+            or plain_calls_data[0][:3] != ["config", "encryption", "check"]
+            or plain_calls_data[1][:2] != ["config", "show"]
+        ):
             print(f"Plain remote was not rejected before transfer: {plain_calls_data}", file=sys.stderr)
+            return 1
+
+        # No config password means publish must stop before invoking rclone.
+        unprotected_calls = root / "rclone-unprotected-calls.jsonl"
+        unprotected_env = publish_env.copy()
+        unprotected_env.pop("RCLONE_CONFIG_PASS", None)
+        unprotected_env.pop("RCLONE_PASSWORD_COMMAND", None)
+        unprotected_env["RCLONE_CALLS_FILE"] = str(unprotected_calls)
+        unprotected = run([
+            sys.executable, str(BACKUP_SCRIPT), "publish",
+            "--backup-dir", str(backup), "--remote", "secure:memeland/backups",
+        ], unprotected_env)
+        if unprotected.returncode == 0 or unprotected_calls.exists():
+            print("Offsite publish unexpectedly proceeded without a config-encryption secret", file=sys.stderr)
+            return 1
+
+        # rclone must positively confirm config encryption before inspecting a remote.
+        unencrypted_calls = root / "rclone-unencrypted-calls.jsonl"
+        unencrypted_env = publish_env.copy()
+        unencrypted_env.update({
+            "RCLONE_CALLS_FILE": str(unencrypted_calls),
+            "TEST_RCLONE_CONFIG_ENCRYPTED": "0",
+        })
+        unencrypted = run([
+            sys.executable, str(BACKUP_SCRIPT), "publish",
+            "--backup-dir", str(backup), "--remote", "secure:memeland/backups",
+        ], unencrypted_env)
+        if unencrypted.returncode == 0:
+            print("Unencrypted rclone config unexpectedly accepted for offsite backup", file=sys.stderr)
+            return 1
+        unencrypted_calls_data = [
+            json.loads(line) for line in unencrypted_calls.read_text(encoding="utf-8").splitlines()
+        ]
+        if len(unencrypted_calls_data) != 1 or unencrypted_calls_data[0][:3] != ["config", "encryption", "check"]:
+            print(f"Unencrypted config was not rejected before remote inspection: {unencrypted_calls_data}", file=sys.stderr)
             return 1
 
         # A damaged upload must be noticed by restore verification.
