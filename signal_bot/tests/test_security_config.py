@@ -24,6 +24,12 @@ def run_case(name: str, overrides: dict[str, str], should_pass: bool) -> bool:
         **overrides,
     })
     with tempfile.TemporaryDirectory(prefix="memeland-settings-cwd-") as cwd:
+        persistent_root = Path(cwd) / "persistent"
+        env.setdefault("DB_FILE", str(persistent_root / "signals.db"))
+        env.setdefault("SITE_DB_FILE", str(persistent_root / "site.db"))
+        env.setdefault("NOTIFY_DB_FILE", str(persistent_root / "notify.db"))
+        env.setdefault("PERSISTENCE_FILE", str(persistent_root / "bot_state.pkl"))
+        env.setdefault("UPLOAD_STORAGE_DIR", str(Path(cwd) / "uploads"))
         result = subprocess.run(
             [sys.executable, "-c", CODE],
             cwd=cwd,
@@ -45,7 +51,25 @@ def run_case(name: str, overrides: dict[str, str], should_pass: bool) -> bool:
 
 def main() -> int:
     cases = [
-        ("production accepts valid HTTPS and required admin", {}, True),
+        ("production accepts valid HTTPS, loopback bind and external storage", {}, True),
+        ("production accepts explicit loopback IPN bind",
+         {"IPN_WEBHOOK_HOST": "127.0.0.1"}, True),
+        ("production rejects wildcard IPv4 bind",
+         {"IPN_WEBHOOK_HOST": "0.0.0.0"}, False),
+        ("production rejects wildcard IPv6 bind",
+         {"IPN_WEBHOOK_HOST": "::"}, False),
+        ("production rejects empty IPN bind",
+         {"IPN_WEBHOOK_HOST": ""}, False),
+        ("production rejects database path inside release",
+         {"DB_FILE": str(SIGNAL_BOT_ROOT.parent / "signal_bot" / "unsafe.db")}, False),
+        ("production rejects upload path inside release",
+         {"UPLOAD_STORAGE_DIR": str(SIGNAL_BOT_ROOT.parent / "signal_bot" / "uploads")}, False),
+        ("production rejects database nested inside upload directory",
+         {"DB_FILE": str(Path(tempfile.gettempdir()) / "memeland-test-uploads" / "signals.db"),
+          "UPLOAD_STORAGE_DIR": str(Path(tempfile.gettempdir()) / "memeland-test-uploads")}, False),
+        ("production rejects duplicate database paths",
+         {"SITE_DB_FILE": str(Path(tempfile.gettempdir()) / "memeland-test-duplicate.db"),
+          "DB_FILE": str(Path(tempfile.gettempdir()) / "memeland-test-duplicate.db")}, False),
         ("production rejects missing ADMIN_IDS", {"ADMIN_IDS": ""}, False),
         ("production rejects malformed ADMIN_IDS", {"ADMIN_IDS": "123456789,not-a-number"}, False),
         ("production rejects HTTP SITE_URL", {"SITE_URL": "http://memeland.example"}, False),
