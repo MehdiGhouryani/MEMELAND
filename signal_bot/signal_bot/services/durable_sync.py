@@ -75,9 +75,6 @@ def ensure_tables(conn) -> None:
         )"""
     )
 
-    versions_existed = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_field_versions'"
-    ).fetchone() is not None
     conn.execute(
         """CREATE TABLE IF NOT EXISTS sync_field_versions (
             signal_id INTEGER NOT NULL,
@@ -87,27 +84,49 @@ def ensure_tables(conn) -> None:
             PRIMARY KEY(signal_id, field_name)
         )"""
     )
-    if not versions_existed:
-        # Backfill versions from source-side events written before this migration.
-        # This prevents a delayed pre-migration event from overriding a newer
-        # local result/edit that was already queued in the same database.
-        legacy_events = conn.execute(
-            """SELECT event_id, signal_id, event_type, payload_json, created_at
-               FROM sync_outbox
-               WHERE event_type IN ('signal.edited', 'signal.result')
-               ORDER BY created_at, id"""
-        ).fetchall()
-        for event_id, signal_id, event_type, payload_json, created_at in legacy_events:
-            try:
-                payload = json.loads(payload_json or "{}")
-                for field_name in _event_version_fields(event_type, payload):
-                    _store_field_version(
-                        conn, signal_id, field_name, created_at, event_id
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sync_schema_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )"""
+    )
+    # Keep the migration marker and its backfill in one transaction. If a
+    # process stops after creating the tables but before completing the scan,
+    # the missing marker causes the next startup to safely retry the backfill.
+    owns_migration_transaction = not conn.in_transaction
+    if owns_migration_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        migrated = conn.execute(
+            "SELECT 1 FROM sync_schema_meta WHERE key='field_versions_backfilled_v1'"
+        ).fetchone()
+        if not migrated:
+            legacy_events = conn.execute(
+                """SELECT event_id, signal_id, event_type, payload_json, created_at
+                   FROM sync_outbox
+                   WHERE event_type IN ('signal.edited', 'signal.result')
+                   ORDER BY created_at, id"""
+            ).fetchall()
+            for event_id, signal_id, event_type, payload_json, created_at in legacy_events:
+                try:
+                    payload = json.loads(payload_json or "{}")
+                    for field_name in _event_version_fields(event_type, payload):
+                        _store_field_version(
+                            conn, signal_id, field_name, created_at, event_id
+                        )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    logger.warning(
+                        "DurableSyncVersionBackfillSkipped event=%s", event_id
                     )
-            except (TypeError, ValueError, json.JSONDecodeError):
-                logger.warning(
-                    "DurableSyncVersionBackfillSkipped event=%s", event_id
-                )
+            conn.execute(
+                "INSERT INTO sync_schema_meta(key, value) VALUES ('field_versions_backfilled_v1', 'done')"
+            )
+        if owns_migration_transaction:
+            conn.commit()
+    except Exception:
+        if owns_migration_transaction:
+            conn.rollback()
+        raise
 
 
 def _event_version_fields(event_type: str, payload: dict) -> list[str]:
@@ -533,9 +552,6 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
         "coin": "coin", "direction": "direction", "note": "description",
         "channel": "channel", "risk_level": "risk_level",
     }
-    updates = [(field_map[key], value) for key, value in payload.get("fields", {}).items()
-               if key in field_map]
-
     conn = get_bot_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
