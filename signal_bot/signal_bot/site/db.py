@@ -202,6 +202,9 @@ def init_db():
         updated_by INTEGER
     )""")
 
+    from signal_bot.services import durable_sync
+    durable_sync.ensure_tables(conn)
+
     conn.commit()
     conn.close()
 
