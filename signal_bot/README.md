@@ -135,6 +135,10 @@ SITE_URL=https://your-domain.example
 IPN_WEBHOOK_HOST=127.0.0.1
 IPN_WEBHOOK_PORT=8443
 TRUSTED_PROXY_IPS=127.0.0.1,::1
+DB_FILE=/var/lib/memeland/data/signals.db
+SITE_DB_FILE=/var/lib/memeland/data/site.db
+NOTIFY_DB_FILE=/var/lib/memeland/data/notify.db
+PERSISTENCE_FILE=/var/lib/memeland/data/bot_state.pkl
 UPLOAD_STORAGE_DIR=/var/lib/memeland/uploads
 WEBAPP_AUTH_MAX_AGE_SECONDS=3600
 ```
@@ -144,6 +148,15 @@ WEBAPP_AUTH_MAX_AGE_SECONDS=3600
 اعتبارسنجی می‌شوند. `WEBAPP_AUTH_MAX_AGE_SECONDS` باید بین ۶۰ ثانیه و ۲۴ ساعت
 باشد؛ مقدار ۳۶۰۰ ثانیه در نمونه‌ی بالا یک ساعت است و می‌تواند با توجه به چرخه‌ی
 بازشدن Mini App تنظیم شود.
+
+در Production چهار فایل `DB_FILE`، `SITE_DB_FILE`، `NOTIFY_DB_FILE` و
+`PERSISTENCE_FILE` و همین‌طور `UPLOAD_STORAGE_DIR` باید مسیر مطلقِ پایدار
+خارج از پوشه‌ی Release باشند. نمونه‌ی بالا این مسیرها را زیر
+`/var/lib/memeland` قرار می‌دهد؛ مالکیت و دسترسی این پوشه را به کاربر سرویس
+محدود کنید. Startup در صورت استفاده از مسیر نسبی/داخل Release، Bind عمومی
+(`0.0.0.0` یا `::`)، یا هم‌پوشانی مسیر دیتابیس با پوشه‌ی آپلود، fail-closed
+متوقف می‌شود. مسیرهای واقعی سرور را قبل از Restart با دقت تنظیم کنید؛ این تغییر
+فایل‌های موجود را جابه‌جا یا حذف نمی‌کند.
 
 ### Reverse Proxy و TLS
 
