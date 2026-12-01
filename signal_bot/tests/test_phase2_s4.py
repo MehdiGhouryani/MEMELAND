@@ -77,6 +77,43 @@ async def main():
         check("سیگنال‌های رد‌شده در فید نیامدند (سه سیگنال مجاز اضافه شد)", feed_after - feed_before == 3,
               f"{feed_before}->{feed_after}")
 
+        print("=== رگرسیون سطح ریسک: ذخیره‌ی یکسان در site.db و signals.db")
+        r = await cli.post(
+            "/site/signals",
+            json={"coin": "$S4RISK", "channel": "dex", "risk_level": "high"},
+            headers=H["guard"],
+        )
+        risk_response = await r.json()
+        check("ثبت سیگنال پرریسک از وب‌اپ ⇒ ۲۰۰", r.status == 200, str(r.status))
+        site_row = bot_row = None
+        if r.status == 200:
+            site_conn = site_db.get_db()
+            try:
+                site_row = site_conn.execute(
+                    "SELECT id, risk_level FROM signals WHERE id=?",
+                    (risk_response.get("id"),),
+                ).fetchone()
+            finally:
+                site_conn.close()
+            if site_row:
+                bot_conn = bot_db.get_db()
+                try:
+                    bot_row = bot_conn.execute(
+                        "SELECT risk_level FROM signals WHERE site_signal_id=?",
+                        (site_row[0],),
+                    ).fetchone()
+                finally:
+                    bot_conn.close()
+        check("risk_level=high در دیتابیس سایت حفظ شد", bool(site_row and site_row[1] == "high"), str(site_row))
+        check("risk_level=high در دیتابیس ربات همسان شد", bool(bot_row and bot_row[0] == "high"), str(bot_row))
+
+        r = await cli.post(
+            "/site/signals",
+            json={"coin": "$S4BADRISK", "channel": "dex", "risk_level": "medium"},
+            headers=H["guard"],
+        )
+        check("سطح ریسک نامعتبر همچنان رد می‌شود ⇒ ۴۰۰", r.status == 400, str(r.status))
+
         print("=== S4: آپلود تصویر (فقط همان‌ها که سیگنال می‌گذارند)")
         fd = FormData(); fd.add_field("image", png(), filename="a.png", content_type="image/png")
         r = await cli.post("/site/upload", data=fd, headers=H["rookie"])
