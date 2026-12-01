@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import time
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 
 from signal_bot.db.connection import get_db
@@ -53,6 +54,21 @@ def _event_key(order_id: str, payment_id: str | None, raw_status: str) -> str:
 def _notification_key(event_key: str, chat_id: int, role: str) -> str:
     value = "\0".join((event_key, str(chat_id), role))
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _price_amount_matches(expected_amount, payload: dict) -> bool:
+    """Require the signed order price to match the amount stored locally."""
+    if expected_amount is None or payload.get("price_amount") is None:
+        return False
+    try:
+        expected = Decimal(str(expected_amount))
+        received = Decimal(str(payload["price_amount"]))
+        if not expected.is_finite() or not received.is_finite() or expected <= 0 or received <= 0:
+            return False
+        tolerance = max(Decimal("0.00000001"), abs(expected) * Decimal("0.000001"))
+        return abs(expected - received) <= tolerance
+    except (InvalidOperation, TypeError, ValueError):
+        return False
 
 
 def _amount_label(value) -> str:
@@ -239,6 +255,12 @@ def record_ipn_event(payload: dict, *, now: float | None = None) -> dict:
                         (payment_id, payment_row["id"]),
                     )
                 outcome = "non_final"
+            elif normalized == "paid" and not _price_amount_matches(payment_row["amount"], payload):
+                outcome = (
+                    "missing_price_amount"
+                    if payload.get("price_amount") is None
+                    else "price_amount_mismatch"
+                )
             else:
                 current = payment_row["status"]
                 target = normalized
@@ -276,7 +298,10 @@ def record_ipn_event(payload: dict, *, now: float | None = None) -> dict:
             (outcome, t, key),
         )
         conn.commit()
-        if outcome in ("unmatched", "ambiguous_order", "payment_id_mismatch", "unknown_status"):
+        if outcome in (
+            "unmatched", "ambiguous_order", "payment_id_mismatch", "unknown_status",
+            "missing_price_amount", "price_amount_mismatch",
+        ):
             logger.warning(f"PaymentIPNReview: order={order_id} status={raw_status} outcome={outcome}")
         return {"outcome": outcome, "event_key": key}
     except Exception:
@@ -406,11 +431,18 @@ async def process_notification_batch(bot, *, now: float | None = None,
             )
             # Honor a provider's rate limit on the next attempt.
             if result == "pending":
+                retry_after = error.retry_after
+                if hasattr(retry_after, "total_seconds"):
+                    retry_after = retry_after.total_seconds()
+                try:
+                    retry_after_seconds = max(0, float(retry_after))
+                except (TypeError, ValueError, OverflowError):
+                    retry_after_seconds = 0
                 conn = get_db()
                 try:
                     conn.execute(
                         "UPDATE payment_notification_outbox SET next_try_at=? WHERE notification_key=? AND status='pending'",
-                        (t + max(_retry_delay(job["attempts"]), int(error.retry_after) + 1),
+                        (t + max(_retry_delay(job["attempts"]), int(retry_after_seconds) + 1),
                          job["notification_key"]),
                     )
                     conn.commit()
@@ -447,7 +479,8 @@ def stats(now: float | None = None) -> dict:
         ).fetchall())
         review = conn.execute(
             """SELECT outcome, COUNT(*) FROM payment_ipn_events
-               WHERE outcome IN ('unmatched','ambiguous_order','payment_id_mismatch','unknown_status')
+               WHERE outcome IN ('unmatched','ambiguous_order','payment_id_mismatch','unknown_status',
+                                 'missing_price_amount','price_amount_mismatch')
                GROUP BY outcome"""
         ).fetchall()
         review_counts = dict(review)
