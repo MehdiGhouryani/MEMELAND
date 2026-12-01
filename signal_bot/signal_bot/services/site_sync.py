@@ -94,14 +94,31 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
 
 async def push_signal_result(bot_signal_id: int, result_key: str, points: int) -> bool:
     """رویداد نتیجه‌ی ثبت‌شده در bot.db را به‌صورت durable تحویل سایت می‌دهد."""
+    from signal_bot.db import signals_repo
     from signal_bot.services import durable_sync
 
-    await asyncio.to_thread(durable_sync.process_pending_events, 20)
+    conn = None
     try:
+        current = signals_repo.get_signal_for_result(bot_signal_id)
+        if current is None or current[4] != result_key:
+            return False
+        conn = durable_sync._get_db("bot")
+        conn.execute("BEGIN IMMEDIATE")
+        durable_sync.ensure_event(
+            conn, bot_signal_id, "signal.result",
+            {"result_key": result_key, "points": int(points)},
+        )
+        conn.commit()
+        await asyncio.to_thread(durable_sync.process_pending_events, 20)
         return durable_sync.event_status("bot", bot_signal_id, "signal.result") == "delivered"
     except Exception:
+        if conn is not None:
+            conn.rollback()
         logger.exception("site_sync: بررسی نتیجه‌ی bot#%s ناموفق بود", bot_signal_id)
         return False
+    finally:
+        if conn is not None:
+            conn.close()
 
 # ══════════════════════════════════════════════════════════════════════════
 #  جهت معکوس: سایت → ربات
