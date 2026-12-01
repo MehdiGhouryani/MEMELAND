@@ -356,7 +356,7 @@ def create_backup(destination: Path, service_name: str = "memeland.service") -> 
             })
 
         state_relative = "state/bot_state.pkl"
-        if PERSISTENCE_FILE.exists():
+        if PERSISTENCE_FILE.exists() or PERSISTENCE_FILE.is_symlink():
             artifacts.append(_copy_regular_file(
                 PERSISTENCE_FILE, temp_dir / state_relative, "state_file", state_relative
             ))
