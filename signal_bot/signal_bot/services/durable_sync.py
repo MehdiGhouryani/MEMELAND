@@ -41,6 +41,11 @@ def ensure_tables(conn) -> None:
             delivered_at TEXT
         )"""
     )
+    # A lease token fences off workers whose lease expired and was reclaimed.
+    # This migration is safe for databases created by earlier durable-sync builds.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(sync_outbox)").fetchall()}
+    if "lease_token" not in columns:
+        conn.execute("ALTER TABLE sync_outbox ADD COLUMN lease_token TEXT")
     conn.execute(
         """CREATE INDEX IF NOT EXISTS idx_sync_outbox_ready
            ON sync_outbox(status, next_attempt_at, id)"""
@@ -885,6 +890,7 @@ def _apply_event(source: str, event: dict) -> None:
 def _claim_next(source: str):
     conn = _get_db(source)
     now = time.time()
+    lease_token = uuid.uuid4().hex
     try:
         ensure_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
@@ -908,13 +914,14 @@ def _claim_next(source: str):
             return None
         conn.execute(
             """UPDATE sync_outbox SET status='processing', attempts=attempts+1,
-               locked_until=?, last_error=NULL WHERE id=?""",
-            (now + LEASE_SECONDS, row[0]),
+               locked_until=?, lease_token=?, last_error=NULL WHERE id=?""",
+            (now + LEASE_SECONDS, lease_token, row[0]),
         )
         conn.commit()
         return {
             "id": row[0], "event_id": row[1], "signal_id": row[2],
             "event_type": row[3], "payload_json": row[4], "attempts": row[5] + 1,
+            "lease_token": lease_token,
         }
     except Exception:
         conn.rollback()
@@ -923,29 +930,35 @@ def _claim_next(source: str):
         conn.close()
 
 
-def _mark_delivered(source: str, event_id: str) -> None:
+def _mark_delivered(source: str, event_id: str, lease_token: str) -> bool:
+    """Commit delivery only when this worker still owns the current lease."""
     conn = _get_db(source)
     try:
-        conn.execute(
+        cursor = conn.execute(
             """UPDATE sync_outbox SET status='delivered', delivered_at=?,
-               locked_until=NULL, last_error=NULL WHERE event_id=?""",
-            (_utc_now(), event_id),
+               locked_until=NULL, lease_token=NULL, last_error=NULL
+               WHERE event_id=? AND status='processing' AND lease_token=?""",
+            (_utc_now(), event_id, lease_token),
         )
         conn.commit()
+        return cursor.rowcount == 1
     finally:
         conn.close()
 
 
-def _mark_failed(source: str, event: dict, error: Exception) -> None:
+def _mark_failed(source: str, event: dict, error: Exception) -> bool:
+    """Return an event to pending only if this worker still owns its lease."""
     conn = _get_db(source)
     delay = min(MAX_BACKOFF_SECONDS, 2 ** min(int(event.get("attempts", 1)), 8))
     try:
-        conn.execute(
+        cursor = conn.execute(
             """UPDATE sync_outbox SET status='pending', next_attempt_at=?,
-               locked_until=NULL, last_error=? WHERE event_id=?""",
-            (time.time() + delay, str(error)[:1000], event["event_id"]),
+               locked_until=NULL, lease_token=NULL, last_error=?
+               WHERE event_id=? AND status='processing' AND lease_token=?""",
+            (time.time() + delay, str(error)[:1000], event["event_id"], event.get("lease_token")),
         )
         conn.commit()
+        return cursor.rowcount == 1
     finally:
         conn.close()
 
@@ -972,18 +985,28 @@ def process_pending_events(limit: int = 20) -> dict:
         stats["processed"] += 1
         try:
             _apply_event(source, event)
-            _mark_delivered(source, event["event_id"])
-            stats["delivered"] += 1
+            if _mark_delivered(source, event["event_id"], event["lease_token"]):
+                stats["delivered"] += 1
+            else:
+                logger.info(
+                    "DurableSyncLeaseLost source=%s event=%s",
+                    source, event["event_id"],
+                )
         except Exception as error:
             logger.exception(
                 "DurableSyncFailed source=%s event=%s type=%s signal=%s",
                 source, event["event_id"], event["event_type"], event["signal_id"],
             )
             try:
-                _mark_failed(source, event, error)
+                if _mark_failed(source, event, error):
+                    stats["failed"] += 1
+                else:
+                    logger.info(
+                        "DurableSyncFailureIgnoredStaleLease source=%s event=%s",
+                        source, event["event_id"],
+                    )
             except Exception:
                 logger.exception("DurableSyncFailurePersistFailed event=%s", event["event_id"])
-            stats["failed"] += 1
 
     for source in sources:
         conn = _get_db(source)
