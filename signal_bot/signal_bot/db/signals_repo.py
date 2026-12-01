@@ -475,6 +475,28 @@ def link_site_id(bot_signal_id, site_signal_id):
         conn.close()
 
 
+def repair_site_signal_link(bot_signal_id: int, site_signal_id: int) -> bool:
+    """فقط لینکِ خالی را ترمیم می‌کند؛ لینک متعارض را هرگز بازنویسی نمی‌کند."""
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT site_signal_id FROM signals WHERE id=?", (bot_signal_id,)).fetchone()
+        if row is None or (row[0] is not None and row[0] != site_signal_id):
+            conn.rollback()
+            return False
+        conn.execute(
+            "UPDATE signals SET site_signal_id=? WHERE id=? AND site_signal_id IS NULL",
+            (site_signal_id, bot_signal_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def update_from_site(site_signal_id, fields: dict) -> bool:
     """همگام‌سازی فیلدهای مشترک پس از ویرایش سیگنال در وب‌اپ.
 
