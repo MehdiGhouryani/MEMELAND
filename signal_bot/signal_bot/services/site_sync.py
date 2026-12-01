@@ -37,7 +37,7 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
                                channel: str = "alt", tier: str = "free",
                                photo_url=None, caller_name: str = None,
                                risk_level: str = "low", created_at: str = None) -> bool:
-    """رویداد ایجاد سیگنال بات را از Outbox پایدار تحویل سایت می‌دهد."""
+    """ثبت/تحویل سیگنال و تصویر آن با دو رویداد durable و مستقل."""
     from signal_bot.db.connection import get_db
     from signal_bot.services import durable_sync
 
@@ -51,15 +51,6 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
             conn.rollback()
             return False
         already_linked = row[0] is not None
-        if already_linked and not photo_url:
-            conn.commit()
-            return True
-
-        extra = {}
-        if photo_url:
-            extra["photo_url"] = photo_url
-        if caller_name is not None:
-            extra["caller_name"] = caller_name
         payload = {
             "owner_telegram_id": owner_telegram_id,
             "coin": coin or "",
@@ -69,14 +60,24 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
             "channel": channel or "alt",
             "risk_level": risk_level or "low",
             "created_at": created_at,
-            **extra,
         }
-        event_id = durable_sync.update_pending_payload(
-            conn, bot_signal_id, "signal.created", payload
-        )
-        if event_id is None:
-            event_id = durable_sync.ensure_event(
-                conn, bot_signal_id, "signal.created", payload, requeue_delivered=True
+        if caller_name is not None:
+            payload["caller_name"] = caller_name
+
+        create_event_id = None
+        if not already_linked:
+            create_event_id = durable_sync.update_pending_payload(
+                conn, bot_signal_id, "signal.created", payload
+            )
+            if create_event_id is None:
+                create_event_id = durable_sync.ensure_event(
+                    conn, bot_signal_id, "signal.created", payload, requeue_delivered=True
+                )
+
+        image_event_id = None
+        if photo_url:
+            image_event_id = durable_sync.ensure_event(
+                conn, bot_signal_id, "signal.image", {"photo_url": photo_url}
             )
         conn.commit()
     except Exception:
@@ -88,7 +89,15 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
 
     await asyncio.to_thread(durable_sync.process_pending_events, 20)
     try:
-        return durable_sync.event_status("bot", bot_signal_id, "signal.created") == "delivered"
+        create_delivered = (
+            durable_sync.event_status("bot", bot_signal_id, "signal.created") == "delivered"
+            if create_event_id is not None else already_linked
+        )
+        image_delivered = (
+            durable_sync.event_status("bot", bot_signal_id, "signal.image") == "delivered"
+            if image_event_id is not None else True
+        )
+        return create_delivered and image_delivered
     except Exception:
         logger.exception("site_sync: بررسی رسید ایجاد bot#%s ناموفق بود", bot_signal_id)
         return False
