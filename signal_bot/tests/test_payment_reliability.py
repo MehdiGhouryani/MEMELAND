@@ -213,6 +213,16 @@ def failed_refund_and_mismatch_checks():
           late_paid["outcome"] == "terminal_unchanged"
           and payment_status("prize_pool", failed_id)[0] == "failed")
 
+    premature_refund_id = pool_payment("pool_premature_refund")
+    premature_refund = payment_ipn.record_ipn_event(
+        make_ipn("pool_premature_refund", "refunded", "pay-premature-refund"),
+        now=3050,
+    )
+    check("refunded پیش از paid پذیرفته نمی‌شود",
+          premature_refund["outcome"] == "terminal_unchanged"
+          and payment_status("prize_pool", premature_refund_id)[0] == "pending",
+          str((premature_refund, payment_status("prize_pool", premature_refund_id))))
+
     refund_id = pool_payment("pool_refund")
     paid = payment_ipn.record_ipn_event(make_ipn("pool_refund", "finished", "pay-refund"), now=3100)
     refunded = payment_ipn.record_ipn_event(make_ipn("pool_refund", "refunded", "pay-refund"), now=3101)
