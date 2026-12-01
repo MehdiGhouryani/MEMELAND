@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import re
+import sqlite3
+from pathlib import Path
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -1508,10 +1510,47 @@ async def handle_csp_report(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
+def _sqlite_read_check(database_path: str) -> bool:
+    """Read-only readiness probe; never creates a missing database or exposes its path."""
+    try:
+        path = Path(database_path).expanduser().resolve()
+        uri = path.as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
+            row = conn.execute("SELECT 1").fetchone()
+        return row == (1,)
+    except (OSError, ValueError, sqlite3.Error, TypeError):
+        return False
+
+
+async def handle_healthz(_request: web.Request) -> web.Response:
+    """Unauthenticated, minimal readiness endpoint for reverse proxies and monitoring."""
+    from signal_bot.config import settings
+
+    paths = {
+        "bot_db": settings.DB_FILE,
+        "site_db": settings.SITE_DB_FILE,
+        "notify_db": settings.NOTIFY_DB_FILE,
+    }
+    results = await asyncio.gather(
+        *(asyncio.to_thread(_sqlite_read_check, path) for path in paths.values())
+    )
+    checks = {
+        name: ("ok" if healthy else "error")
+        for name, healthy in zip(paths, results)
+    }
+    ready = all(results)
+    return web.json_response(
+        {"status": "ok" if ready else "unavailable", "checks": checks},
+        status=200 if ready else 503,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def register(app: web.Application):
     app.middlewares.append(_error_backstop_mw)
     app.middlewares.append(_security_headers_mw)
     app.router.add_post("/site/csp-report", handle_csp_report)
+    app.router.add_get("/healthz", handle_healthz)
     app.router.add_get("/", handle_index)
     # پیش از StaticResource عمومی ثبت می‌شود: Storage جدید و مسیر legacy هر دو سرو می‌شوند.
     app.router.add_get(
