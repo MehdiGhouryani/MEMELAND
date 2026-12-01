@@ -68,8 +68,10 @@ async def main():
           reverse == bot_id, f"expected={bot_id} got={reverse}")
 
     print("\n=== ۲) اثر عملی: حذف سیگنال بومیِ ربات از طریق سینک سایت ===")
+    source_deleted = site_signals.delete_signal(site_id)
     ok_del = site_sync.delete_from_site(site_id)
-    check("delete_from_site موفق بود", ok_del is True)
+    check("ثبت حذف مبدأ همراه Tombstone موفق بود", source_deleted is True)
+    check("تحویل Tombstone به دیتابیس ربات موفق بود", ok_del is True)
     check("ردیف ربات واقعاً حذف شد (قبل از فیکس اینجا orphan می‌موند)",
           signals_repo.get_signal_for_result(bot_id) is None)
 
