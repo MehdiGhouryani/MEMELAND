@@ -305,6 +305,7 @@ async def handle_index(request: web.Request) -> web.Response:
 
 _CLIENT_LOG_MAX_LEN = 300
 _CLIENT_LOG_MAX_EVENTS = 25
+_CLIENT_LOG_MAX_BODY = 16 * 1024
 _CLIENT_LOG_WINDOW = 10.0          # ثانیه
 _CLIENT_LOG_MAX_PER_WINDOW = 60    # رویداد روتین در هر پنجره، به ازای هر IP
 _CLIENT_LOG_ERROR_CAP = 200        # سقف سخت، حتی برای batch هایی که خطا دارن
@@ -428,9 +429,21 @@ def _sanitize_log(msg: str) -> str:
 
 
 async def handle_client_log(request: web.Request) -> web.Response:
+    if request.content_length is not None and request.content_length > _CLIENT_LOG_MAX_BODY:
+        return web.json_response({"ok": False}, status=413)
+
+    body = bytearray()
+    while len(body) <= _CLIENT_LOG_MAX_BODY:
+        chunk = await request.content.read(_CLIENT_LOG_MAX_BODY + 1 - len(body))
+        if not chunk:
+            break
+        body.extend(chunk)
+    if len(body) > _CLIENT_LOG_MAX_BODY:
+        return web.json_response({"ok": False}, status=413)
+
     try:
-        data = await request.json()
-    except Exception:
+        data = json.loads(bytes(body))
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return web.json_response({"ok": False}, status=400)
 
     if not isinstance(data, dict):
