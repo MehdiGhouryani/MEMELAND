@@ -134,7 +134,7 @@ sudo /opt/memeland/current/deploy/scripts/activate_release.sh \
 
 ## 5. Backup و Restore
 
-برای Full Backup باید بات متوقف باشد؛ SQLite Online Backup API سازگاری دیتابیس را حفظ می‌کند و فایل Persistence و پوشه‌های Upload نیز کپی و Hash می‌شوند. نمونهٔ دستی (در حالی که سرویس متوقف است):
+برای Full Backup باید بات متوقف باشد؛ SQLite Online Backup API سازگاری دیتابیس را حفظ می‌کند و فایل Persistence و پوشه‌های Upload محلی و در صورت پیکربندی تمام اشیای باکت Supabase Storage (signal-images) نیز Export و Hash می‌شوند. نمونهٔ دستی (در حالی که سرویس متوقف است):
 
 ~~~bash
 sudo systemctl stop memeland.service
@@ -156,7 +156,7 @@ sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
   verify --backup-dir /var/backups/memeland/<backup-folder>
 ~~~
 
-نسخهٔ جدید Manifest با format_version=2 می‌سازد. نسخهٔ قدیمی دیتابیس‌محور (v1) همچنان قابل Verify است، اما طبیعتاً Persistence و Upload را ندارد.
+نسخهٔ جدید Manifest با format_version=2 می‌سازد. نسخهٔ قدیمی v1 (دیتابیس‌محور) و v2 (دیتابیس + Persistence و Upload محلی) همچنان قابل Verify هستند؛ v1 و v2 شامل Export باکت Supabase نیستند.
 
 **Restore عملیاتی خودکار نیست.** قبل از Restore، سرویس را متوقف کنید، از وضعیت فعلی یک کپی جدا بگیرید، محتویات Backup را Verify کنید، سپس هر ۳ دیتابیس، bot_state.pkl و پوشه‌های Upload را به مسیرهای دقیق .env برگردانید. پس از Restore مجوزها را به کاربر memeland بدهید و /healthz، /diag، Bot Polling و بازشدن عکس‌های قدیمی را بررسی کنید. هیچ‌گاه یک دیتابیس قدیمی را روی نسخهٔ جدید بدون تطبیق Schema/Compatibility بازگردانی نکنید.
 
