@@ -107,6 +107,62 @@ async def main():
           json.dumps(st))
     check("بعد از backfill همه‌چیز همگام است", site_sync.sync_health().get("in_sync") is True,
           json.dumps(site_sync.sync_health()))
+    print("\n=== ۵.۱) ممیزی لینک‌ها و همسانی داده‌ها ===")
+    audit_bot_id = signals_repo.get_by_site_id(orphan)
+    conn = site_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET coin=? WHERE id=?", ("$DRIFTED", orphan))
+        conn.commit()
+    finally:
+        conn.close()
+    drift = site_sync.sync_health()
+    check("واگرایی فیلد مشترک دیگر in_sync مثبت نمی‌دهد",
+          drift.get("in_sync") is False and drift.get("field_drift", {}).get("coin", 0) >= 1,
+          json.dumps(drift))
+    conn = site_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET coin=? WHERE id=?", ("$ORPHAN", orphan))
+        conn.execute("UPDATE signals SET bot_signal_id=NULL WHERE id=?", (orphan,))
+        conn.commit()
+    finally:
+        conn.close()
+    broken_reverse = site_sync.sync_health()
+    check("لینک یک‌طرفه/ناقص شناسایی می‌شود",
+          broken_reverse.get("in_sync") is False and broken_reverse.get("link_mismatches", 0) >= 1,
+          json.dumps(broken_reverse))
+    site_signals.set_bot_signal_id(orphan, audit_bot_id)
+
+    conn = site_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET bot_signal_id=? WHERE id=?", (987654321, orphan))
+        conn.commit()
+    finally:
+        conn.close()
+    dangling_site = site_sync.sync_health()
+    check("ارجاع سایت به شناسه‌ی رباتِ ناموجود شناسایی می‌شود",
+          dangling_site.get("dangling_site_links", 0) >= 1,
+          json.dumps(dangling_site))
+    site_signals.set_bot_signal_id(orphan, audit_bot_id)
+
+    conn = bot_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET site_signal_id=? WHERE id=?", (987654321, audit_bot_id))
+        conn.commit()
+    finally:
+        conn.close()
+    dangling_bot = site_sync.sync_health()
+    check("ارجاع ربات به شناسه‌ی سایتِ ناموجود شناسایی می‌شود",
+          dangling_bot.get("dangling_bot_links", 0) >= 1,
+          json.dumps(dangling_bot))
+    conn = bot_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET site_signal_id=? WHERE id=?", (orphan, audit_bot_id))
+        conn.commit()
+    finally:
+        conn.close()
+    check("پس از برگرداندن داده‌ی آزمایشی، ممیزی دوباره پاک است",
+          site_sync.sync_health().get("in_sync") is True, json.dumps(site_sync.sync_health()))
+
     st2 = await site_sync.reconcile()
     check("اجرای دوباره چیزی تکراری نمی‌سازد (idempotent)",
           st2["bot_to_site"] == 0 and st2["site_to_bot"] == 0, json.dumps(st2))
