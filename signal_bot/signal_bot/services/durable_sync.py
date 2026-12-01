@@ -727,15 +727,18 @@ def process_pending_events(limit: int = 20) -> dict:
         "bot_pending": 0, "site_pending": 0,
     }
     sources = ("bot", "site")
+    idle_sources = 0
     turns = 0
     while stats["processed"] < max(1, int(limit)):
         source = sources[turns % len(sources)]
         turns += 1
         event = _claim_next(source)
         if event is None:
-            if turns >= len(sources) * 2:
+            idle_sources += 1
+            if idle_sources >= len(sources):
                 break
             continue
+        idle_sources = 0
         stats["processed"] += 1
         try:
             _apply_event(source, event)
