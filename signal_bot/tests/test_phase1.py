@@ -398,7 +398,7 @@ async def http_and_concurrency_checks():
             time.sleep(0.20)
             with lock:
                 cancel_state["cur"] -= 1
-            return b"\\xff\\xd8fake"
+            return b"\xff\xd8fake"
 
         image_upload.apply_watermark = cancellation_slow_fake
         try:
