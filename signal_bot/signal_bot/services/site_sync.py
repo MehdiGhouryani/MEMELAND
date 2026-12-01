@@ -71,7 +71,7 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
             **extra,
         }
         event_id = durable_sync.update_pending_payload(
-            conn, bot_signal_id, "signal.created", extra
+            conn, bot_signal_id, "signal.created", payload
         )
         if event_id is None:
             event_id = durable_sync.ensure_event(
