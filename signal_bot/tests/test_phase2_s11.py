@@ -88,6 +88,7 @@ def unit_checks():
     lim3 = UploadLimiter(max_inflight=99, window_s=10, clock=lambda: now[0])
     check("اولین آپلود ثبت می‌شود", lim3.try_acquire(77, 1)[0])
     lim3.release()
+    now[0] = 10.0
     check("در مرز دقیق ۱۰ ثانیه سهمیه آزاد می‌شود",
           lim3.try_acquire(77, 1)[0], str(list(lim3._by_user.get(77, []))))
     lim3.release()
