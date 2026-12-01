@@ -335,13 +335,17 @@ def review_and_http_off_checks():
     print("\n=== ۸) سفارش ناموجود، وضعیت ناشناخته و IPN خاموش ===")
     reset()
     unmatched = payment_ipn.record_ipn_event(make_ipn("pool_missing", "finished"), now=6000)
+    unknown_id = pool_payment("pool_missing_2")
     unknown = payment_ipn.record_ipn_event(make_ipn("pool_missing_2", "future_state"), now=6001)
+    unknown_status = payment_status("prize_pool", unknown_id)
     wrong_prefix = payment_ipn.record_ipn_event(make_ipn("other_1", "finished"), now=6002)
     review = payment_ipn.stats(now=6002)
     check("سفارش موجودنبودن در دفتر برای بررسی ثبت می‌شود",
           unmatched["outcome"] == "unmatched" and review["review"] == 2)
     check("وضعیت ناشناخته در دفتر ثبت می‌شود اما اعمال نمی‌شود",
-          unknown["outcome"] == "unknown_status" and review["review"] == 2)
+          unknown["outcome"] == "unknown_status" and review["review"] == 2
+          and unknown_status[0] == "pending",
+          str((unknown, unknown_status, review)))
     check("پیشوند ناشناخته نادیده گرفته می‌شود",
           wrong_prefix["outcome"] == "unknown_order_prefix")
     check("Feature flag محصول همچنان خاموش است",
