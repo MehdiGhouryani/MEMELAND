@@ -121,7 +121,7 @@ image_retry = durable_sync.process_pending_events(10)
 check(
     "retry تصویر را روی همان رکورد موجود تحویل می‌دهد",
     image_retry["delivered"] >= 1
-    and site_signals.get_by_id_full(SITE_ID)["before_img"] == "/static/uploads/durable.jpg"
+    and scalar("site", "SELECT before_img FROM signals WHERE id=?", (SITE_ID,)) == "/static/uploads/durable.jpg"
     and scalar("site", "SELECT COUNT(*) FROM signals WHERE bot_signal_id=?", (BOT_ID,)) == 1,
     str(image_retry),
 )
