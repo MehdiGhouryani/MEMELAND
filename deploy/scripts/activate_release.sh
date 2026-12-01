@@ -90,8 +90,17 @@ install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/log/memeland
 install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$BACKUP_ROOT"
 chown -R "$SERVICE_USER:$SERVICE_USER" /var/log/memeland
 
-# Stop, make a complete offline backup from the OLD active release, then switch.
+# Stop, migrate legacy uploads without deleting source files, then make the full backup.
 systemctl stop "$SERVICE"
+if ! "$NEW_RELEASE/.venv/bin/python" \
+    "$NEW_RELEASE/signal_bot/tools/migrate_upload_storage.py" \
+      --source "$OLD_RELEASE/memeland_site/static/uploads" \
+      --destination "${APP_SETTINGS[6]}" --apply; then
+  echo "Legacy upload migration failed; keeping the old release active." >&2
+  systemctl start "$SERVICE" || echo "CRITICAL: could not restart old service." >&2
+  exit 1
+fi
+
 if ! MEMELAND_ENV_FILE="$ENV_FILE" \
      MEMELAND_LEGACY_UPLOAD_DIR="$OLD_RELEASE/memeland_site/static/uploads" \
      MEMELAND_LOG_DIR="/var/log/memeland" \
