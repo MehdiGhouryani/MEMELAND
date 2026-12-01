@@ -19,7 +19,7 @@ from signal_bot.config import settings
 settings.setup_logging()
 from signal_bot.db import connection as bot_db, signals_repo, users_repo, staff_repo
 from signal_bot.site import db as site_db, routes as site_routes, signals as site_signals, auth as site_auth
-from signal_bot.services import site_sync
+from signal_bot.services import site_sync, durable_sync
 from aiohttp import web
 from aiohttp.test_utils import TestServer, TestClient
 
@@ -199,22 +199,46 @@ async def main():
     tmp_id = (await r.json())["id"]
     tmp_bot = signals_repo.get_by_site_id(tmp_id)
     check("ساخته و سینک شد", tmp_bot is not None)
-    original_delete = site_sync.delete_from_site
-    site_sync.delete_from_site = lambda _sid: False
+    original_apply_delete = durable_sync._apply_site_delete_to_bot
+    durable_sync._apply_site_delete_to_bot = lambda _event, _payload: (_ for _ in ()).throw(
+        RuntimeError("injected destination delete failure")
+    )
     try:
         failed_delete = await cli.delete(f"/site/signals/{tmp_id}", headers=H)
-        check("شکست حذف در ربات ⇒ پاسخ ۵۰۳", failed_delete.status == 503, str(failed_delete.status))
-        check("با شکست سینک، سیگنال در سایت نگه داشته شد",
-              site_signals.get_by_id_full(tmp_id) is not None)
-        check("با شکست سینک، سیگنال ربات هم باقی ماند",
+        check("شکست موقت مقصد ⇒ حذف محلی با پاسخ ۲۰۲ پذیرفته می‌شود",
+              failed_delete.status == 202, str(failed_delete.status))
+        check("Tombstone و رویداد حذف در سایت باقی می‌ماند",
+              site_signals.get_by_id_full(tmp_id) is None
+              and site_db.get_db().execute(
+                  "SELECT 1 FROM signal_tombstones WHERE origin='site' AND signal_id=?",
+                  (tmp_id,),
+              ).fetchone() is not None)
+        check("تا قبل از retry، رکورد ربات حذف نشده است",
               signals_repo.get_signal_for_result(tmp_bot) is not None)
     finally:
-        site_sync.delete_from_site = original_delete
-    successful_delete = await cli.delete(f"/site/signals/{tmp_id}", headers=H)
-    check("پس از بازیابی، حذف دوطرفه موفق است",
-          successful_delete.status == 200 and signals_repo.get_signal_for_result(tmp_bot) is None,
-          str(successful_delete.status))
-    check("پس از حذف، رکورد سایت هم حذف شد", site_signals.get_by_id_full(tmp_id) is None)
+        durable_sync._apply_site_delete_to_bot = original_apply_delete
+    conn = site_db.get_db()
+    try:
+        conn.execute(
+            """UPDATE sync_outbox SET status='pending', next_attempt_at=0, locked_until=NULL
+               WHERE signal_id=? AND event_type='signal.deleted'""",
+            (tmp_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    retry_stats = durable_sync.process_pending_events(20)
+    check("worker پس از رفع خطا Tombstone را تحویل می‌دهد",
+          retry_stats["delivered"] >= 1
+          and signals_repo.get_signal_for_result(tmp_bot) is None,
+          json.dumps(retry_stats))
+    check("رسید و Tombstone در دیتابیس ربات ثبت شده‌اند",
+          bot_db.get_db().execute(
+              "SELECT 1 FROM signal_tombstones WHERE origin='bot' AND signal_id=?",
+              (tmp_bot,),
+          ).fetchone() is not None)
+    check("پس از حذف، رکورد سایت همچنان حذف‌شده می‌ماند",
+          site_signals.get_by_id_full(tmp_id) is None)
 
     print("\n=== ۷) فهرست کادر ===")
     r = await cli.get("/site/staff", headers=H)
