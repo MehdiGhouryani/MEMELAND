@@ -2,6 +2,7 @@
 """Crash/retry integration tests for the durable signal synchronization outbox."""
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -59,6 +60,10 @@ USER_ID = 982001
 users_repo.register_user(USER_ID, "durable", "Durable User")
 BOT_ID = signals_repo.insert_signal(USER_ID, "$DURABLE", description="created from bot")
 signals_repo.set_signal_status(BOT_ID, "approved")
+check(
+    "تأیید تکراری یک رویداد Create دوم ایجاد نمی‌کند",
+    scalar("bot", "SELECT COUNT(*) FROM sync_outbox WHERE signal_id=? AND event_type='signal.created'", (BOT_ID,)) == 1,
+)
 
 # Failure after source commit but before the destination insert.
 original_bot_create = durable_sync._apply_bot_create_to_site
@@ -90,6 +95,35 @@ durable_sync.process_pending_events(10)
 check(
     "اجرای دوباره رویداد ایجاد، ردیف تکراری نمی‌سازد",
     scalar("site", "SELECT COUNT(*) FROM signals WHERE bot_signal_id=?", (BOT_ID,)) == 1,
+)
+
+# The Telegram image upload may finish after the create event was delivered.
+# Its independent event must update the existing row and remain retryable.
+original_image = durable_sync._apply_bot_image_to_site
+durable_sync._apply_bot_image_to_site = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected image destination failure")
+)
+try:
+    image_first = asyncio.run(site_sync.push_signal_created(
+        BOT_ID, USER_ID, "$DURABLE", None, "full",
+        note="created from bot", photo_url="/static/uploads/durable.jpg",
+        channel="alt", caller_name="Durable User",
+    ))
+finally:
+    durable_sync._apply_bot_image_to_site = original_image
+check(
+    "شکست تحویل تصویر، رسید Create را خراب نمی‌کند و تصویر در صف می‌ماند",
+    not image_first
+    and scalar("bot", "SELECT status FROM sync_outbox WHERE signal_id=? AND event_type='signal.image'", (BOT_ID,)) == "pending",
+)
+retry_now("bot", BOT_ID, "signal.image")
+image_retry = durable_sync.process_pending_events(10)
+check(
+    "retry تصویر را روی همان رکورد موجود تحویل می‌دهد",
+    image_retry["delivered"] >= 1
+    and site_signals.get_by_id_full(SITE_ID)["before_img"] == "/static/uploads/durable.jpg"
+    and scalar("site", "SELECT COUNT(*) FROM signals WHERE bot_signal_id=?", (BOT_ID,)) == 1,
+    str(image_retry),
 )
 
 # A bot result is stored with its points and outbox event in one transaction.
