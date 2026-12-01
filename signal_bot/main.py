@@ -24,7 +24,7 @@ from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import prize_repo
 from signal_bot.db import notify_db
-from signal_bot.services import outbox, announce, vip_group
+from signal_bot.services import outbox, announce, vip_group, entry_price_queue
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
@@ -175,6 +175,7 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     sync_pending = sync.get("sync_outbox_pending", {}) or {}
     field_drift = sync.get("field_drift", {}) or {}
     ob = outbox.stats()
+    ep = entry_price_queue.stats()
     staff = site_auth.get_staff_list()
     n_admin = sum(1 for r in staff if r["role"] == "admin")
     n_helper = sum(1 for r in staff if r["role"] == "vip_helper")
@@ -215,7 +216,12 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• ارسال: {'✅ روشن' if ob['enabled'] else '⛔️ خاموش'} | آزمایشی: {'بله' if ob['dry_run'] else 'خیر'}",
         f"• در صف: {ob['pending']} | ارسال‌شده ۲۴ساعت: {ob['sent_24h']} | شکست: {ob['dead']} | بلاک‌کرده: {ob['blocked_users']}",
         f"• بازیابی با نتیجه نامعلوم: {ob['recovered_24h']} در ۲۴ساعت (کل: {ob['recovered_total']})",
-        (f"• آخرین خطا: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
+        "",
+        "<b>قیمت ورود (صف پایدار)</b>",
+        f"• منتظر: {ep['pending']} | در حال پردازش: {ep['processing']} | تکمیل: {ep['done']} | شکست نهایی: {ep['dead']}",
+        f"• بازیابی Worker: {ep['recovered_24h']} در ۲۴ساعت | قدیمی‌ترین کار فعال: {ep['oldest_active_age_sec']} ثانیه",
+        (f"• آخرین خطا: {esc(ep['last_error'])[:100]}" if ep['last_error'] else ""),
+        (f"• آخرین خطای اعلان: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
         "",
         "<b>کادر و نقش‌ها</b>",
         f"• مدیر: {n_admin} | دستیار: {n_helper} | تریدر ویژه: {n_trader}",
@@ -429,6 +435,7 @@ def main():
         jq.run_repeating(outbox.outbox_job, interval=1, first=5)   # صف اعلان‌ها (max_instances پیش‌فرض=۱)
         from signal_bot.services import durable_sync
         jq.run_repeating(durable_sync.sync_outbox_job, interval=2, first=8)  # بازیابی Outbox سیگنال‌ها
+        jq.run_repeating(entry_price_queue.entry_price_job, interval=15, first=20)  # صف پایدار قیمت ورود
         jq.run_repeating(announce.announce_sweep, interval=10, first=15)   # اعلام سیگنال‌های تازه (فاز B)
         jq.run_repeating(update_signal_prices, interval=45, first=30)  # آلارم ورود + ردیابی قیمت نمایشی
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
