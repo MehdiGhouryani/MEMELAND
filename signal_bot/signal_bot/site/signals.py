@@ -310,7 +310,10 @@ def create_signal(
     risk_level: فیچر جدید (خواسته‌ی شریک) — 'low' یا 'high'، پیش‌فرض کم‌ریسک."""
     conn = get_db()
     try:
+        from signal_bot.services import durable_sync
+
         c = conn.cursor()
+        created_value = created_at or datetime.utcnow().isoformat()
         c.execute(
             """INSERT INTO signals
            (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
@@ -320,11 +323,28 @@ def create_signal(
            VALUES (?,?,?,?,?,?,?,?,1,'approved','open',?,?,?,?,?,?,?,?,?,?,?,?)""",
             (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
              tier, note, hashtag, before_img, buy_link, contract_address, dex_type, chain, entry_price,
-             hold_period, thesis, risk_level, created_at or datetime.utcnow().isoformat()),
+             hold_period, thesis, risk_level, created_value),
         )
         signal_id = c.lastrowid
+        if owner_telegram_id is not None and source != "bot" and bot_signal_id is None:
+            durable_sync.enqueue_event(
+                conn, signal_id, "signal.created",
+                {
+                    "owner_telegram_id": int(owner_telegram_id),
+                    "caller_name": caller_name,
+                    "coin": coin or "",
+                    "direction": direction,
+                    "note": note or "",
+                    "channel": channel or "alt",
+                    "risk_level": risk_level or "low",
+                    "created_at": created_value,
+                },
+            )
         conn.commit()
         return signal_id
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -373,30 +393,61 @@ def edit_signal(signal_id: int, **fields):
     set_clause = ", ".join(f"{k}=?" for k in fields)
     values = list(fields.values()) + [signal_id]
     conn = get_db()
-    c = conn.cursor()
-    c.execute(f"UPDATE signals SET {set_clause} WHERE id=?", values)
-    updated = c.rowcount > 0
-    conn.commit()
-    conn.close()
-    return updated
+    try:
+        from signal_bot.services import durable_sync
+
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(f"UPDATE signals SET {set_clause} WHERE id=?", values)
+        updated = cursor.rowcount > 0
+        mirrored = {
+            key: fields[key]
+            for key in ("coin", "direction", "note", "channel", "risk_level")
+            if key in fields
+        }
+        if updated and mirrored:
+            durable_sync.enqueue_event(
+                conn, signal_id, "signal.edited", {"fields": mirrored}
+            )
+        conn.commit()
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def set_result(signal_id: int, result: str, outcome_status: str):
-    """نتیجه رو آپدیت می‌کنه + یه ردیف تاریخچه اضافه می‌کنه (signal_result_history)."""
+    """ثبت نتیجه، تاریخچه و رویداد سینک را در یک تراکنش ذخیره می‌کند."""
     if outcome_status not in ("open", "win", "loss"):
         raise ValueError(f"outcome_status نامعتبر: {outcome_status!r}")
     conn = get_db()
-    c = conn.cursor()
-    c.execute("UPDATE signals SET result=?, outcome_status=? WHERE id=?", (result, outcome_status, signal_id))
-    updated = c.rowcount > 0
-    if updated:
-        c.execute(
-            "INSERT INTO signal_result_history (signal_id, result, outcome_status, changed_at) VALUES (?,?,?,?)",
-            (signal_id, result, outcome_status, datetime.utcnow().isoformat()),
+    try:
+        from signal_bot.services import durable_sync
+
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "UPDATE signals SET result=?, outcome_status=? WHERE id=?",
+            (result, outcome_status, signal_id),
         )
-    conn.commit()
-    conn.close()
-    return updated
+        updated = cursor.rowcount > 0
+        if updated:
+            conn.execute(
+                """INSERT INTO signal_result_history
+                   (signal_id, result, outcome_status, changed_at) VALUES (?,?,?,?)""",
+                (signal_id, result, outcome_status, datetime.utcnow().isoformat()),
+            )
+            durable_sync.enqueue_event(
+                conn, signal_id, "signal.result",
+                {"result_text": result, "outcome_status": outcome_status},
+            )
+        conn.commit()
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def toggle_entry_open(signal_id: int):
@@ -416,13 +467,32 @@ def toggle_entry_open(signal_id: int):
 
 
 def delete_signal(signal_id: int) -> bool:
+    """ثبت Tombstone و رویداد حذف را اتمیک با حذف ردیف محلی انجام می‌دهد."""
     conn = get_db()
     try:
-        c = conn.cursor()
-        c.execute("DELETE FROM signals WHERE id=?", (signal_id,))
-        deleted = c.rowcount > 0
+        from signal_bot.services import durable_sync
+
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT bot_signal_id FROM signals WHERE id=?", (signal_id,)
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        bot_id = row[0]
+        payload = {"bot_signal_id": bot_id}
+        event_id = durable_sync.enqueue_event(
+            conn, signal_id, "signal.deleted", payload
+        )
+        durable_sync._store_tombstone(conn, "site", signal_id, event_id)
+        if bot_id is not None:
+            durable_sync._store_tombstone(conn, "bot", bot_id, event_id)
+        conn.execute("DELETE FROM signals WHERE id=?", (signal_id,))
         conn.commit()
-        return deleted
+        return True
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
