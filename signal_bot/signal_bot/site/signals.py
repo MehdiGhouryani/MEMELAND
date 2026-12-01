@@ -16,7 +16,7 @@ _EDITABLE_FIELDS = [
     "channel", "coin", "direction", "tier", "entry_open", "note", "hashtag", "hold_period",
     "thesis", "rating", "before_img", "after_img", "buy_link",
     "contract_address", "dex_type", "caller_name", "created_at",
-    "chain", "entry_price",
+    "chain", "entry_price", "risk_level",
 ]
 
 
