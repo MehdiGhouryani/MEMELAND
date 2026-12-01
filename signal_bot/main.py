@@ -214,6 +214,7 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         "<b>اعلان‌ها (صف ارسال)</b>",
         f"• ارسال: {'✅ روشن' if ob['enabled'] else '⛔️ خاموش'} | آزمایشی: {'بله' if ob['dry_run'] else 'خیر'}",
         f"• در صف: {ob['pending']} | ارسال‌شده ۲۴ساعت: {ob['sent_24h']} | شکست: {ob['dead']} | بلاک‌کرده: {ob['blocked_users']}",
+        f"• بازیابی با نتیجه نامعلوم: {ob['recovered_24h']} در ۲۴ساعت (کل: {ob['recovered_total']})",
         (f"• آخرین خطا: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
         "",
         "<b>کادر و نقش‌ها</b>",
