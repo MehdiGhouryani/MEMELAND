@@ -52,6 +52,36 @@ async def main():
         print("=== پرونده‌ی کالرهایی که روی لیدربورد عمومی‌اند (قبلاً ۴۰۴)")
         ok, _ = ratings.submit_rating(rater_telegram_id=601, rating=5, caller_telegram_id=600, caller_name="Rated", comment="x")
         check("رتبه ثبت شد و کالر روی لیدربورد است", ok and any(c.get("caller_telegram_id") == 600 for c in ratings.get_top_callers(10)))
+        print("=== سهمیه‌ی امتیازدهی: اتمیک و سخت‌گیرانه")
+        rating_actor = 6601
+        rating_results = [
+            ratings.submit_rating(
+                rater_telegram_id=rating_actor, rating=(i % 5) + 1,
+                caller_telegram_id=7000 + i, caller_name=f"Caller{i}",
+            )[0]
+            for i in range(ratings.RATING_MAX_PER_HOUR + 3)
+        ]
+        rating_conn = site_db.get_db()
+        try:
+            attempt_count = rating_conn.execute(
+                "SELECT COUNT(*) FROM attempt_log WHERE kind='rating' AND actor_telegram_id=?",
+                (rating_actor,),
+            ).fetchone()[0]
+            rating_count = rating_conn.execute(
+                "SELECT COUNT(*) FROM caller_ratings WHERE rater_telegram_id=?",
+                (rating_actor,),
+            ).fetchone()[0]
+        finally:
+            rating_conn.close()
+        check("فقط ۲۰ تلاش نخست پذیرفته می‌شود",
+              sum(rating_results) == ratings.RATING_MAX_PER_HOUR, str(rating_results))
+        check("هر امتیاز پذیرفته‌شده دقیقاً یک attempt دارد",
+              attempt_count == ratings.RATING_MAX_PER_HOUR == rating_count,
+              f"attempts={attempt_count} ratings={rating_count}")
+        invalid_rating = ratings.submit_rating(
+            rater_telegram_id=7701, rating=True, caller_telegram_id=7702
+        )
+        check("بولین به‌عنوان امتیاز ۱ پذیرفته نمی‌شود", invalid_rating[0] is False, str(invalid_rating))
         r = await cli.get("/site/traders/600"); check("کالر فقط-رتبه‌دار ⇒ ۲۰۰", r.status == 200, str(r.status))
         signals_repo.insert_from_site(site_signal_id=9001, user_id=602, coin="$BOT")
         r = await cli.get("/site/traders/602"); check("سیگنال‌دهنده‌ی فقط-بات (تأییدشده، امتیاز ۰) ⇒ ۲۰۰", r.status == 200, str(r.status))
