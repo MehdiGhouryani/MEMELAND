@@ -1036,7 +1036,7 @@ async def handle_signals_create(request: web.Request) -> web.Response:
     allowed_fields = (
         "owner_telegram_id", "caller_name", "channel", "coin", "direction", "tier",
         "note", "hashtag", "before_img", "buy_link", "contract_address", "dex_type",
-        "created_at", "chain", "entry_price", "hold_period", "thesis"
+        "created_at", "chain", "entry_price", "hold_period", "thesis", "risk_level"
     )
     payload = {k: v for k, v in body.items() if k in allowed_fields}
 
