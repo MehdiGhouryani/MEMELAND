@@ -269,7 +269,7 @@ def record_ipn_event(payload: dict, *, now: float | None = None) -> dict:
                 # Never let an old failure callback revoke a completed payment.
                 # A refund is the only supported transition away from paid.
                 allowed = (
-                    current == "pending"
+                    (current == "pending" and target in ("paid", "failed"))
                     or (current == "paid" and target == "refunded")
                 )
                 if not allowed or current == target:
