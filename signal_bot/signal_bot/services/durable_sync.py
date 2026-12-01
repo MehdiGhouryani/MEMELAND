@@ -1,0 +1,650 @@
+"""Durable, idempotent cross-database signal synchronization.
+
+Each source database stores its own outbox event in the same SQLite transaction
+as the source mutation. The destination commits the business mutation and an
+inbox receipt together. A retry therefore either applies the event once or
+repairs the source-side reverse link after a previously committed delivery.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
+
+LEASE_SECONDS = 60
+MAX_BACKOFF_SECONDS = 300
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def ensure_tables(conn) -> None:
+    """Create durable queue, receipt and tombstone tables on either SQLite DB."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sync_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            signal_id INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at REAL NOT NULL DEFAULT 0,
+            locked_until REAL,
+            last_error TEXT,
+            created_at TEXT NOT NULL,
+            delivered_at TEXT
+        )"""
+    )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_sync_outbox_ready
+           ON sync_outbox(status, next_attempt_at, id)"""
+    )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_sync_outbox_signal
+           ON sync_outbox(signal_id, event_type, id)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sync_inbox (
+            event_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            signal_id INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            target_id INTEGER,
+            processed_at TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS signal_tombstones (
+            origin TEXT NOT NULL,
+            signal_id INTEGER NOT NULL,
+            event_id TEXT NOT NULL,
+            deleted_at TEXT NOT NULL,
+            PRIMARY KEY(origin, signal_id)
+        )"""
+    )
+
+
+def enqueue_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
+    """Append an event inside the caller's existing transaction."""
+    ensure_tables(conn)
+    event_id = uuid.uuid4().hex
+    conn.execute(
+        """INSERT INTO sync_outbox
+           (event_id, signal_id, event_type, payload_json, status, created_at)
+           VALUES (?, ?, ?, ?, 'pending', ?)""",
+        (
+            event_id,
+            int(signal_id),
+            str(event_type),
+            json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":")),
+            _utc_now(),
+        ),
+    )
+    return event_id
+
+
+def ensure_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
+    """Return a matching existing event or enqueue one for legacy records."""
+    ensure_tables(conn)
+    encoded = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
+    row = conn.execute(
+        """SELECT event_id, payload_json, status FROM sync_outbox
+           WHERE signal_id=? AND event_type=? ORDER BY id DESC LIMIT 1""",
+        (int(signal_id), str(event_type)),
+    ).fetchone()
+    if row and row[1] == encoded:
+        if row[2] == "delivered":
+            # A delivered receipt may still need to repair a lost reverse link.
+            conn.execute(
+                """UPDATE sync_outbox SET status='pending', next_attempt_at=0,
+                   locked_until=NULL, last_error=NULL
+                   WHERE event_id=?""",
+                (row[0],),
+            )
+        return row[0]
+    return enqueue_event(conn, signal_id, event_type, payload)
+
+
+def update_pending_payload(conn, signal_id: int, event_type: str, extra: dict) -> str | None:
+    """Enrich a not-yet-delivered create event (e.g. attach uploaded photo URL)."""
+    ensure_tables(conn)
+    row = conn.execute(
+        """SELECT event_id, payload_json FROM sync_outbox
+           WHERE signal_id=? AND event_type=? AND status IN ('pending','processing')
+           ORDER BY id DESC LIMIT 1""",
+        (int(signal_id), str(event_type)),
+    ).fetchone()
+    if not row:
+        return None
+    payload = json.loads(row[1] or "{}")
+    payload.update(extra or {})
+    conn.execute(
+        "UPDATE sync_outbox SET payload_json=? WHERE event_id=?",
+        (json.dumps(payload, ensure_ascii=False, separators=(",", ":")), row[0]),
+    )
+    return row[0]
+
+
+def event_status(source: str, signal_id: int, event_type: str) -> str | None:
+    conn = _get_db(source)
+    try:
+        row = conn.execute(
+            """SELECT status FROM sync_outbox
+               WHERE signal_id=? AND event_type=? ORDER BY id DESC LIMIT 1""",
+            (int(signal_id), str(event_type)),
+        ).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def _get_db(source: str):
+    if source == "bot":
+        from signal_bot.db.connection import get_db
+    elif source == "site":
+        from signal_bot.site.db import get_db
+    else:
+        raise ValueError(f"Unknown sync source: {source}")
+    return get_db()
+
+
+def _inbox_row(conn, event_id: str):
+    return conn.execute(
+        "SELECT target_id FROM sync_inbox WHERE event_id=?",
+        (event_id,),
+    ).fetchone()
+
+
+def _record_inbox(conn, event: dict, source: str, target_id=None) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO sync_inbox
+           (event_id, source, signal_id, event_type, target_id, processed_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            event["event_id"], source, int(event["signal_id"]),
+            event["event_type"], target_id, _utc_now(),
+        ),
+    )
+
+
+def _store_tombstone(conn, origin: str, signal_id, event_id: str) -> None:
+    if signal_id is None:
+        return
+    conn.execute(
+        """INSERT OR IGNORE INTO signal_tombstones(origin, signal_id, event_id, deleted_at)
+           VALUES (?, ?, ?, ?)""",
+        (origin, int(signal_id), event_id, _utc_now()),
+    )
+
+
+def _has_tombstone(conn, origin: str, signal_id) -> bool:
+    if signal_id is None:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM signal_tombstones WHERE origin=? AND signal_id=?",
+        (origin, int(signal_id)),
+    ).fetchone() is not None
+
+
+def _apply_bot_create_to_site(event: dict, payload: dict) -> None:
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.db import signals_repo
+
+    bot_id = int(event["signal_id"])
+    conn = get_site_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        inbox = _inbox_row(conn, event["event_id"])
+        if inbox is not None:
+            site_id = inbox[0]
+        elif _has_tombstone(conn, "bot", bot_id):
+            site_id = None
+            _record_inbox(conn, event, "bot", None)
+        else:
+            existing = conn.execute(
+                "SELECT id FROM signals WHERE bot_signal_id=?", (bot_id,)
+            ).fetchone()
+            if existing:
+                site_id = existing[0]
+            else:
+                cursor = conn.execute(
+                    """INSERT INTO signals
+                       (source, bot_signal_id, owner_telegram_id, caller_name, channel,
+                        coin, direction, tier, entry_open, review_status, outcome_status,
+                        note, before_img, risk_level, created_at)
+                       VALUES ('bot', ?, ?, ?, ?, ?, ?, ?, 1, 'approved', 'open',
+                               ?, ?, ?, ?)""",
+                    (
+                        bot_id, payload.get("owner_telegram_id"), payload.get("caller_name"),
+                        payload.get("channel") or "alt", payload.get("coin") or "",
+                        payload.get("direction"), payload.get("tier") or "free",
+                        payload.get("note") or "", payload.get("photo_url"),
+                        payload.get("risk_level") or "low",
+                        payload.get("created_at") or _utc_now(),
+                    ),
+                )
+                site_id = cursor.lastrowid
+            # Replayed/enriched create can add an image without duplicating a row.
+            if site_id is not None and payload.get("photo_url"):
+                conn.execute(
+                    """UPDATE signals SET before_img=?
+                       WHERE id=? AND (before_img IS NULL OR before_img='')""",
+                    (payload["photo_url"], site_id),
+                )
+            _record_inbox(conn, event, "bot", site_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if site_id is not None:
+        # A concurrent delete may have committed after the destination receipt.
+        check = get_site_db()
+        try:
+            deleted = _has_tombstone(check, "bot", bot_id)
+            still_exists = check.execute("SELECT 1 FROM signals WHERE id=?", (site_id,)).fetchone()
+        finally:
+            check.close()
+        if deleted or not still_exists:
+            return
+        if not signals_repo.repair_site_signal_link(bot_id, site_id):
+            raise RuntimeError(f"Could not repair bot#{bot_id} -> site#{site_id} link")
+
+
+def _apply_site_create_to_bot(event: dict, payload: dict) -> None:
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site import signals as site_signals
+
+    site_id = int(event["signal_id"])
+    conn = get_bot_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        inbox = _inbox_row(conn, event["event_id"])
+        if inbox is not None:
+            bot_id = inbox[0]
+        elif _has_tombstone(conn, "site", site_id):
+            bot_id = None
+            _record_inbox(conn, event, "site", None)
+        else:
+            existing = conn.execute(
+                "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+            ).fetchone()
+            if existing:
+                bot_id = existing[0]
+            else:
+                owner_id = payload.get("owner_telegram_id")
+                if owner_id is None:
+                    raise ValueError("Site-created signal has no owner_telegram_id")
+                conn.execute(
+                    """INSERT OR IGNORE INTO users(user_id, username, full_name, joined_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (
+                        int(owner_id), payload.get("username") or "",
+                        payload.get("caller_name") or f"User_{owner_id}", _utc_now(),
+                    ),
+                )
+                cursor = conn.execute(
+                    """INSERT INTO signals
+                       (user_id, coin, direction, description, signal_type, channel,
+                        risk_level, status, result, points, site_signal_id, created_at)
+                       VALUES (?, ?, ?, ?, 'full', ?, ?, 'approved', 'open', 0, ?, ?)""",
+                    (
+                        int(owner_id), payload.get("coin") or "", payload.get("direction"),
+                        payload.get("note") or "", payload.get("channel") or "alt",
+                        payload.get("risk_level") or "low", site_id,
+                        payload.get("created_at") or _utc_now(),
+                    ),
+                )
+                bot_id = cursor.lastrowid
+            _record_inbox(conn, event, "site", bot_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if bot_id is not None:
+        check = get_bot_db()
+        try:
+            deleted = _has_tombstone(check, "site", site_id)
+            still_exists = check.execute("SELECT 1 FROM signals WHERE id=?", (bot_id,)).fetchone()
+        finally:
+            check.close()
+        if deleted or not still_exists:
+            return
+        if not site_signals.repair_bot_signal_link(site_id, bot_id):
+            raise RuntimeError(f"Could not repair site#{site_id} -> bot#{bot_id} link")
+
+
+def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
+    from signal_bot.db.connection import get_db as get_bot_db
+
+    site_id = int(event["signal_id"])
+    field_map = {
+        "coin": "coin", "direction": "direction", "note": "description",
+        "channel": "channel", "risk_level": "risk_level",
+    }
+    updates = [(field_map[key], value) for key, value in payload.get("fields", {}).items()
+               if key in field_map]
+    conn = get_bot_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        row = conn.execute(
+            "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+        ).fetchone()
+        bot_id = row[0] if row else None
+        if bot_id is None and not _has_tombstone(conn, "site", site_id):
+            raise RuntimeError(f"Bot counterpart for site#{site_id} does not exist yet")
+        if bot_id is not None and updates:
+            sql = ", ".join(f"{column}=?" for column, _ in updates)
+            conn.execute(
+                f"UPDATE signals SET {sql} WHERE id=?",
+                (*[value for _, value in updates], bot_id),
+            )
+        _record_inbox(conn, event, "site", bot_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.services import results
+    from signal_bot.services.site_sync import site_result_to_bot_key
+
+    site_id = int(event["signal_id"])
+    key = site_result_to_bot_key(
+        payload.get("result_text") or "", payload.get("outcome_status") or "open"
+    )
+    conn = get_bot_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        row = conn.execute(
+            "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+        ).fetchone()
+        bot_id = row[0] if row else None
+        deleted = _has_tombstone(conn, "site", site_id)
+    finally:
+        conn.close()
+
+    if bot_id is None:
+        if deleted:
+            conn = get_bot_db()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _record_inbox(conn, event, "site", None)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+            return
+        raise RuntimeError(f"Bot counterpart for site#{site_id} does not exist yet")
+
+    if key == "open":
+        conn = get_bot_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _record_inbox(conn, event, "site", bot_id)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
+    outcome = results.apply_result(bot_id, key, set_by_user_id=0, sync_event_id=event["event_id"])
+    if not outcome.get("ok"):
+        if outcome.get("duplicate"):
+            return
+        raise RuntimeError(f"Applying site result event failed: {outcome.get('error')}")
+
+
+def _apply_site_delete_to_bot(event: dict, payload: dict) -> None:
+    from signal_bot.db.connection import get_db as get_bot_db
+
+    site_id = int(event["signal_id"])
+    bot_id = payload.get("bot_signal_id")
+    conn = get_bot_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        _store_tombstone(conn, "site", site_id, event["event_id"])
+        if bot_id is not None:
+            _store_tombstone(conn, "bot", bot_id, event["event_id"])
+        if bot_id is not None:
+            conn.execute("DELETE FROM signals WHERE id=?", (int(bot_id),))
+        else:
+            conn.execute("DELETE FROM signals WHERE site_signal_id=?", (site_id,))
+        _record_inbox(conn, event, "site", int(bot_id) if bot_id is not None else None)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.services.site_sync import RESULT_TO_SITE
+
+    bot_id = int(event["signal_id"])
+    result_key = payload.get("result_key")
+    display, status = RESULT_TO_SITE.get(result_key, (result_key, "open"))
+    conn = get_site_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        if _has_tombstone(conn, "bot", bot_id):
+            _record_inbox(conn, event, "bot", None)
+            conn.commit()
+            return
+        row = conn.execute(
+            "SELECT id FROM signals WHERE bot_signal_id=?", (bot_id,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Site counterpart for bot#{bot_id} does not exist yet")
+        site_id = row[0]
+        conn.execute(
+            "UPDATE signals SET result=?, outcome_status=? WHERE id=?",
+            (display, status, site_id),
+        )
+        conn.execute(
+            """INSERT INTO signal_result_history
+               (signal_id, result, outcome_status, changed_at) VALUES (?, ?, ?, ?)""",
+            (site_id, display, status, _utc_now().replace("+00:00", "")),
+        )
+        _record_inbox(conn, event, "bot", site_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _apply_event(source: str, event: dict) -> None:
+    payload = json.loads(event["payload_json"] or "{}")
+    event_type = event["event_type"]
+    if source == "bot":
+        if event_type == "signal.created":
+            _apply_bot_create_to_site(event, payload)
+        elif event_type == "signal.result":
+            _apply_bot_result_to_site(event, payload)
+        else:
+            raise ValueError(f"Unsupported bot sync event: {event_type}")
+    elif source == "site":
+        if event_type == "signal.created":
+            _apply_site_create_to_bot(event, payload)
+        elif event_type == "signal.edited":
+            _apply_site_edit_to_bot(event, payload)
+        elif event_type == "signal.result":
+            _apply_site_result_to_bot(event, payload)
+        elif event_type == "signal.deleted":
+            _apply_site_delete_to_bot(event, payload)
+        else:
+            raise ValueError(f"Unsupported site sync event: {event_type}")
+    else:
+        raise ValueError(f"Unknown sync source: {source}")
+
+
+def _claim_next(source: str):
+    conn = _get_db(source)
+    now = time.time()
+    try:
+        ensure_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT id, event_id, signal_id, event_type, payload_json, attempts
+               FROM sync_outbox AS item
+               WHERE (
+                    (item.status='pending' AND item.next_attempt_at<=?)
+                    OR (item.status='processing' AND COALESCE(item.locked_until, 0)<=?)
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM sync_outbox AS older
+                    WHERE older.signal_id=item.signal_id AND older.id<item.id
+                      AND older.status!='delivered'
+               )
+               ORDER BY item.id LIMIT 1""",
+            (now, now),
+        ).fetchone()
+        if row is None:
+            conn.commit()
+            return None
+        conn.execute(
+            """UPDATE sync_outbox SET status='processing', attempts=attempts+1,
+               locked_until=?, last_error=NULL WHERE id=?""",
+            (now + LEASE_SECONDS, row[0]),
+        )
+        conn.commit()
+        return {
+            "id": row[0], "event_id": row[1], "signal_id": row[2],
+            "event_type": row[3], "payload_json": row[4], "attempts": row[5] + 1,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _mark_delivered(source: str, event_id: str) -> None:
+    conn = _get_db(source)
+    try:
+        conn.execute(
+            """UPDATE sync_outbox SET status='delivered', delivered_at=?,
+               locked_until=NULL, last_error=NULL WHERE event_id=?""",
+            (_utc_now(), event_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _mark_failed(source: str, event: dict, error: Exception) -> None:
+    conn = _get_db(source)
+    delay = min(MAX_BACKOFF_SECONDS, 2 ** min(int(event.get("attempts", 1)), 8))
+    try:
+        conn.execute(
+            """UPDATE sync_outbox SET status='pending', next_attempt_at=?,
+               locked_until=NULL, last_error=? WHERE event_id=?""",
+            (time.time() + delay, str(error)[:1000], event["event_id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def process_pending_events(limit: int = 20) -> dict:
+    """Drain both source outboxes. Safe to run from a job or immediately after a write."""
+    stats = {
+        "processed": 0, "delivered": 0, "failed": 0,
+        "bot_pending": 0, "site_pending": 0,
+    }
+    sources = ("bot", "site")
+    turns = 0
+    while stats["processed"] < max(1, int(limit)):
+        source = sources[turns % len(sources)]
+        turns += 1
+        event = _claim_next(source)
+        if event is None:
+            if turns >= len(sources) * 2:
+                break
+            continue
+        stats["processed"] += 1
+        try:
+            _apply_event(source, event)
+            _mark_delivered(source, event["event_id"])
+            stats["delivered"] += 1
+        except Exception as error:
+            logger.exception(
+                "DurableSyncFailed source=%s event=%s type=%s signal=%s",
+                source, event["event_id"], event["event_type"], event["signal_id"],
+            )
+            try:
+                _mark_failed(source, event, error)
+            except Exception:
+                logger.exception("DurableSyncFailurePersistFailed event=%s", event["event_id"])
+            stats["failed"] += 1
+
+    for source in sources:
+        conn = _get_db(source)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM sync_outbox WHERE status IN ('pending','processing')"
+            ).fetchone()
+            stats[f"{source}_pending"] = int(row[0] or 0)
+        finally:
+            conn.close()
+    return stats
+
+
+async def sync_outbox_job(_context) -> None:
+    """Periodic retry worker; a process restart recovers expired processing leases."""
+    import asyncio
+    try:
+        stats = await asyncio.to_thread(process_pending_events, 30)
+        if stats["processed"] or stats["failed"]:
+            logger.info("DurableSyncSweep %s", stats)
+    except Exception:
+        logger.exception("DurableSyncSweepFailed")
+
+
+def pending_counts() -> dict:
+    result = {}
+    for source in ("bot", "site"):
+        conn = _get_db(source)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM sync_outbox WHERE status IN ('pending','processing')"
+            ).fetchone()
+            result[source] = int(row[0] or 0)
+        finally:
+            conn.close()
+    return result
