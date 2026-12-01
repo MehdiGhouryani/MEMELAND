@@ -333,6 +333,8 @@ finally:
     lease_conn.close()
 
 old_owner = durable_sync._claim_next("site")
+if old_owner is None:
+    raise AssertionError("lease test expected one claimable event")
 lease_conn = durable_sync._get_db("site")
 try:
     lease_conn.execute(
@@ -344,6 +346,8 @@ finally:
     lease_conn.close()
 
 new_owner = durable_sync._claim_next("site")
+if new_owner is None:
+    raise AssertionError("expired lease should be reclaimable")
 stale_failure = durable_sync._mark_failed(
     "site", old_owner, RuntimeError("late failure from stale worker")
 )
