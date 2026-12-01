@@ -1,0 +1,82 @@
+name: MEMELAND CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memeland-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Syntax and regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: signal_bot/requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: signal_bot/tests/package.json
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r signal_bot/requirements.txt
+
+      - name: Install JavaScript test dependencies
+        run: npm install --prefix signal_bot/tests --no-audit --no-fund
+
+      - name: Run repository preflight
+        run: bash PREDEPLOY_CHECK.sh --syntax-only
+
+      - name: Run all Python regression tests
+        working-directory: signal_bot
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -d '' test_files < <(find tests -maxdepth 1 -type f -name 'test_*.py' -print0 | sort -z)
+          if (( ${#test_files[@]} == 0 )); then
+            echo "No Python regression tests were found." >&2
+            exit 1
+          fi
+          for test_file in "${test_files[@]}"; do
+            echo "::group::${test_file}"
+            python "${test_file}"
+            echo "::endgroup::"
+          done
+          echo "Executed ${#test_files[@]} Python regression test files."
+
+      - name: Run all JavaScript regression tests
+        working-directory: signal_bot
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -d '' test_files < <(find tests -maxdepth 1 -type f -name 'test_*.js' -print0 | sort -z)
+          if (( ${#test_files[@]} == 0 )); then
+            echo "No JavaScript regression tests were found." >&2
+            exit 1
+          fi
+          for test_file in "${test_files[@]}"; do
+            echo "::group::${test_file}"
+            node "${test_file}"
+            echo "::endgroup::"
+          done
+          echo "Executed ${#test_files[@]} JavaScript regression test files."
