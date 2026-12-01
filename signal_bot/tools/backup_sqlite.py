@@ -14,6 +14,7 @@ import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = APP_ROOT.parent
@@ -26,6 +27,9 @@ DATABASES = {
     "notify": Path(settings.NOTIFY_DB_FILE),
 }
 PERSISTENCE_FILE = Path(settings.PERSISTENCE_FILE)
+SUPABASE_BUCKET = "signal-images"
+SUPABASE_URL = str(settings.SITE_SUPABASE_URL or "").rstrip("/")
+SUPABASE_SERVICE_KEY = str(settings.SITE_SUPABASE_SERVICE_KEY or "")
 UPLOAD_DIRECTORIES = {
     "current": Path(settings.UPLOAD_STORAGE_DIR),
     "legacy": Path(os.environ.get(
@@ -69,7 +73,7 @@ def ensure_external_destination(path: Path) -> Path:
     if _is_within(resolved, REPO_ROOT):
         raise ValueError(f"Backup destination must be outside source tree {REPO_ROOT}: {resolved}")
     for name, source in UPLOAD_DIRECTORIES.items():
-        if source.exists() and _is_within(resolved, source):
+        if _is_within(resolved, source):
             raise ValueError(f"Backup destination must not be inside {name} upload storage: {source}")
     for source in (*DATABASES.values(), PERSISTENCE_FILE):
         if resolved == source.expanduser().resolve():
@@ -150,7 +154,7 @@ def verify_backup(backup_dir: Path) -> dict:
     verified_db = []
     verified_artifacts = []
     seen_paths = set()
-    expected_upload_roots = {"uploads/current", "uploads/legacy"}
+    expected_upload_roots = {"uploads/current", "uploads/legacy", "uploads/supabase"}
     actual_upload_roots = set()
 
     with tempfile.TemporaryDirectory(prefix="memeland-full-restore-check-") as temp:
@@ -187,8 +191,14 @@ def verify_backup(backup_dir: Path) -> dict:
                 (restore_root / relative).mkdir(parents=True, exist_ok=True)
                 continue
 
-            if kind not in {"state_file", "upload_file"}:
+            if kind not in {"state_file", "upload_file", "supabase_object"}:
                 raise ValueError(f"Unknown artifact kind: {kind!r}")
+            if kind == "state_file" and relative != "state/bot_state.pkl":
+                raise ValueError("State artifact path is not the expected bot_state.pkl path")
+            if kind == "upload_file" and not relative.startswith(("uploads/current/", "uploads/legacy/")):
+                raise ValueError(f"Local upload artifact has an unexpected path: {relative}")
+            if kind == "supabase_object" and not relative.startswith("uploads/supabase/"):
+                raise ValueError(f"Supabase object has an unexpected path: {relative}")
             present = item.get("present")
             if kind == "state_file" and present is False:
                 if target.exists() or target.is_symlink():
@@ -285,6 +295,143 @@ def _copy_upload_tree(source: Path, target: Path, label: str, artifacts: list[di
             )
 
 
+def _safe_supabase_key(key: str) -> str:
+    if not isinstance(key, str) or not key:
+        raise ValueError("Supabase returned an empty object key")
+    candidate = PurePosixPath(key)
+    if candidate.is_absolute() or any(part in ("", ".", "..") for part in candidate.parts):
+        raise ValueError(f"Unsafe Supabase object key: {key!r}")
+    if "\\" in key or "\x00" in key:
+        raise ValueError("Supabase object key contains an invalid character")
+    return candidate.as_posix()
+
+
+def _copy_supabase_bucket(target: Path, artifacts: list[dict]) -> int:
+    """Export every object in the configured private Storage bucket; fail closed."""
+    configured = bool(SUPABASE_URL and SUPABASE_SERVICE_KEY)
+    if bool(SUPABASE_URL) != bool(SUPABASE_SERVICE_KEY):
+        raise ValueError("Supabase Storage is partially configured; URL and Service Key must both be set.")
+
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    artifacts.append({
+        "kind": "upload_directory",
+        "name": "supabase",
+        "relative_path": "uploads/supabase",
+        "present": configured,
+    })
+    if not configured:
+        return 0
+
+    try:
+        import requests
+    except ImportError as exc:
+        raise RuntimeError("requests is required to back up configured Supabase Storage") from exc
+
+    base = f"{SUPABASE_URL}/storage/v1"
+    headers = {
+        "apikey": SUPABASE_SERVICE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+        "Content-Type": "application/json",
+    }
+    pending_prefixes = [""]
+    visited_prefixes = set()
+    object_keys = set()
+    page_size = 100
+
+    while pending_prefixes:
+        prefix = pending_prefixes.pop()
+        if prefix in visited_prefixes:
+            continue
+        visited_prefixes.add(prefix)
+        offset = 0
+        while True:
+            try:
+                response = requests.post(
+                    f"{base}/object/list/{quote(SUPABASE_BUCKET, safe='')}",
+                    headers=headers,
+                    json={
+                        "prefix": prefix,
+                        "limit": page_size,
+                        "offset": offset,
+                        "sortBy": {"column": "name", "order": "asc"},
+                    },
+                    timeout=(10, 45),
+                )
+                response.raise_for_status()
+                entries = response.json()
+            except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                suffix = f" (HTTP {status})" if status else ""
+                raise RuntimeError(f"Could not list Supabase bucket {SUPABASE_BUCKET}{suffix}") from exc
+            if not isinstance(entries, list):
+                raise RuntimeError("Supabase Storage list API returned an unexpected response.")
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise RuntimeError("Supabase Storage list API returned a malformed object entry.")
+                name = _safe_supabase_key(entry.get("name"))
+                key = f"{prefix}/{name}" if prefix else name
+                key = _safe_supabase_key(key)
+                is_folder = entry.get("id") is None and entry.get("metadata") is None
+                if is_folder:
+                    pending_prefixes.append(key.rstrip("/") + "/")
+                else:
+                    object_keys.add(key)
+            if len(entries) < page_size:
+                break
+            offset += page_size
+
+    count = 0
+    for key in sorted(object_keys):
+        relative = f"uploads/supabase/{key}"
+        destination = target.joinpath(*PurePosixPath(key).parts)
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            response = requests.get(
+                f"{base}/object/{quote(SUPABASE_BUCKET, safe='')}/{quote(key, safe='/')}",
+                headers={
+                    "apikey": SUPABASE_SERVICE_KEY,
+                    "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                },
+                stream=True,
+                timeout=(10, 120),
+            )
+            response.raise_for_status()
+            digest = hashlib.sha256()
+            size = 0
+            with destination.open("xb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    output.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+            response.close()
+        except Exception as exc:
+            try:
+                destination.unlink()
+            except FileNotFoundError:
+                pass
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            suffix = f" (HTTP {status})" if status else ""
+            raise RuntimeError(f"Could not download Supabase object {key!r}{suffix}") from exc
+        try:
+            os.chmod(destination, 0o600)
+        except OSError:
+            pass
+        artifacts.append({
+            "kind": "supabase_object",
+            "name": key,
+            "relative_path": relative,
+            "sha256": digest.hexdigest(),
+            "size": size,
+            "present": True,
+        })
+        count += 1
+    return count
+
+
 def _assert_service_stopped(service_name: str) -> None:
     systemctl = shutil.which("systemctl")
     if not systemctl:
@@ -379,6 +526,9 @@ def create_backup(destination: Path, service_name: str = "memeland.service") -> 
                 label,
                 artifacts,
             )
+        supabase_count = _copy_supabase_bucket(upload_root / "supabase", artifacts)
+        manifest["supabase_bucket"] = SUPABASE_BUCKET if SUPABASE_URL and SUPABASE_SERVICE_KEY else None
+        manifest["supabase_objects"] = supabase_count
 
         manifest_path = temp_dir / "manifest.json"
         manifest_path.write_text(
