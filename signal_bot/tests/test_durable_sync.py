@@ -97,6 +97,29 @@ check(
     scalar("site", "SELECT COUNT(*) FROM signals WHERE bot_signal_id=?", (BOT_ID,)) == 1,
 )
 
+# A single source queue must drain several events even when the other queue is empty.
+conn = durable_sync._get_db("site")
+try:
+    conn.execute("BEGIN IMMEDIATE")
+    for number in range(3):
+        durable_sync.enqueue_event(
+            conn, SITE_ID, "signal.edited",
+            {"fields": {"coin": f"$SERIAL{number}"}},
+        )
+    conn.commit()
+except Exception:
+    conn.rollback()
+    raise
+finally:
+    conn.close()
+drained = durable_sync.process_pending_events(10)
+check(
+    "worker بیش از دو رویداد یک Outbox را در یک sweep تخلیه می‌کند",
+    drained["processed"] == 3 and drained["delivered"] == 3
+    and drained["site_pending"] == 0,
+    str(drained),
+)
+
 # The Telegram image upload may finish after the create event was delivered.
 # Its independent event must update the existing row and remain retryable.
 original_image = durable_sync._apply_bot_image_to_site
