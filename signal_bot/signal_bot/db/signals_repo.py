@@ -123,11 +123,44 @@ def get_signal_owner(signal_id):
 
 
 def set_signal_status(signal_id, status, reviewed_by=None):
+    """Update review state; approval and its durable site-sync event commit together."""
+    from signal_bot.services import durable_sync
+
     conn = get_db()
     try:
-        c = conn.cursor()
-        c.execute("UPDATE signals SET status=?, reviewed_by=? WHERE id=?", (status, reviewed_by, signal_id))
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "UPDATE signals SET status=?, reviewed_by=? WHERE id=?",
+            (status, reviewed_by, signal_id),
+        )
+        if cursor.rowcount and status == "approved":
+            row = conn.execute(
+                """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
+                          s.channel, s.risk_level, s.created_at, s.site_signal_id,
+                          u.full_name
+                   FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
+                   WHERE s.id=?""",
+                (signal_id,),
+            ).fetchone()
+            if row and row[8] is None:
+                durable_sync.enqueue_event(
+                    conn, signal_id, "signal.created",
+                    {
+                        "owner_telegram_id": row[0],
+                        "coin": row[1] or "",
+                        "direction": row[2],
+                        "signal_type": row[3] or "full",
+                        "note": row[4] or "",
+                        "channel": row[5] or "alt",
+                        "risk_level": row[6] or "low",
+                        "created_at": row[7],
+                        "caller_name": row[9],
+                    },
+                )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
