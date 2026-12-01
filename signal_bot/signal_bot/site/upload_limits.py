@@ -19,6 +19,7 @@ class UploadLimiter:
         self._clock = clock
         self._inflight = 0
         self._by_user = {}
+        self._next_cleanup_at = 0.0
         self._lock = threading.Lock()
 
     @property
@@ -33,8 +34,18 @@ class UploadLimiter:
             if self._inflight >= self._max:
                 return False, "تعداد آپلودهای هم‌زمان زیاد است؛ چند لحظه بعد دوباره تلاش کن"
             if daily_cap is not None:
+                # Buckets are only in memory; purge expired users periodically so
+                # one-off uploads do not leave an ever-growing user-id map.
+                if len(self._by_user) >= 1024 and now >= self._next_cleanup_at:
+                    for stale_uid, events in list(self._by_user.items()):
+                        while events and now - events[0] >= self._window:
+                            events.popleft()
+                        if not events:
+                            self._by_user.pop(stale_uid, None)
+                    self._next_cleanup_at = now + min(self._window, 300.0)
+
                 q = self._by_user.setdefault(uid, deque())
-                while q and now - q[0] > self._window:
+                while q and now - q[0] >= self._window:
                     q.popleft()
                 if len(q) >= daily_cap:
                     return False, f"سقف آپلود امروز ({daily_cap} تصویر) پر شده است"
