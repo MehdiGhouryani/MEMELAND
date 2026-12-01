@@ -73,6 +73,8 @@ def create_web_app(bot) -> web.Application:
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             logging.warning(f"IPN: بدنه‌ی نامعتبر JSON دریافت شد: {e}")
             return web.Response(status=400, text="invalid json")
+        if not isinstance(payload, dict):
+            return web.Response(status=400, text="JSON object required")
 
         try:
             variant = matched_variant(payload, signature, settings.NOWPAYMENTS_IPN_SECRET, raw_body)
