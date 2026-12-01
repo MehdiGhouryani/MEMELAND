@@ -235,3 +235,31 @@ Heartbeat تضمین تحویل پیام یا موفقیت قیمت‌گیری/�
 حداکثر هر ۱۵ دقیقه تکرار می‌شود و پس از رفع مشکل پیام بازیابی می‌آید؛ state
 در جدول flags پایدار است. این watchdog جایگزین uptime monitoring بیرونی نیست:
 در زمان خاموشی کامل ربات امکان ارسال هشدار از همان فرآیند وجود ندارد.
+
+
+## 5.2 Restore به پوشهٔ ایزوله (S3-A)
+
+برای تمرین استخراج واقعی، پس از Verify می‌توان نسخه را در یک پوشهٔ تازه و
+خارج از مسیر Release/داده‌های عملیاتی بازیابی کرد. این فرمان هرگز فایل‌های
+تنظیم‌شده در .env را جایگزین نمی‌کند و در صورت وجود مقصد، بدون Merge/Overwrite
+متوقف می‌شود:
+
+~~~bash
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  /opt/memeland/current/.venv/bin/python \
+  /opt/memeland/current/signal_bot/tools/backup_sqlite.py \
+  restore --backup-dir /var/backups/memeland/<backup-folder> \
+  --destination /var/tmp/memeland-restore-drill/<unique-run-id>
+~~~
+
+خروجی شامل سه دیتابیس در db/، فایل state در صورت وجود، آپلودهای current/legacy،
+اشیای Supabase و RESTORE_REPORT.json است. پس از استخراج، SHA-256 فایل‌ها و
+SQLite integrity دوباره بررسی می‌شود؛ مقصد باید از ابتدا وجود نداشته باشد و
+با مسیر Backup هم‌پوشانی نداشته باشد.
+
+این فرمان فقط مرحلهٔ استخراج و یکپارچگی فایل‌ها را تمرین می‌کند؛ به‌تنهایی
+معادل Boot کامل برنامه نیست. برای Boot rehearsal باید روی VM/Container جدا،
+یک فایل env آزمایشی با مسیرهای همین staging بسازید، secretها و endpointهای
+واقعی را حذف/جایگزین کنید، سپس Bot polling را غیرفعال نگه دارید و فقط startup،
+/healthz، /diag و بازشدن تصاویر را بررسی کنید. Restore به مسیر عملیاتی همچنان
+دستی، با توقف سرویس و پس از گرفتن Backup جداگانه از وضعیت فعلی است.

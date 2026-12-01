@@ -69,7 +69,10 @@ def _is_within(path: Path, directory: Path) -> bool:
 
 
 def ensure_external_destination(path: Path) -> Path:
-    resolved = path.expanduser().resolve()
+    raw_path = Path(path).expanduser()
+    if raw_path.is_symlink():
+        raise ValueError(f"Backup destination must not be a symlink: {raw_path}")
+    resolved = raw_path.resolve()
     if _is_within(resolved, REPO_ROOT):
         raise ValueError(f"Backup destination must be outside source tree {REPO_ROOT}: {resolved}")
     for name, source in UPLOAD_DIRECTORIES.items():
@@ -88,6 +91,11 @@ def _safe_manifest_path(root: Path, relative: str) -> Path:
     if posix.is_absolute() or any(part in ("", ".", "..") for part in posix.parts):
         raise ValueError(f"Unsafe artifact path in backup manifest: {relative!r}")
     target = root.joinpath(*posix.parts)
+    current = root
+    for part in posix.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"Symlink in backup artifact path: {relative!r}")
     try:
         target.resolve().relative_to(root.resolve())
     except ValueError as exc:
@@ -124,8 +132,11 @@ def _verify_v1(backup_dir: Path, manifest: dict) -> dict:
 
 
 def verify_backup(backup_dir: Path) -> dict:
-    backup_dir = backup_dir.expanduser().resolve()
-    if backup_dir.is_symlink() or not backup_dir.is_dir():
+    backup_input = Path(backup_dir).expanduser()
+    if backup_input.is_symlink():
+        raise ValueError("Backup directory must not be a symlink")
+    backup_dir = backup_input.resolve()
+    if not backup_dir.is_dir():
         raise ValueError("Backup directory must be a real directory, not a symlink")
     manifest_path = backup_dir / "manifest.json"
     if not manifest_path.is_file() or manifest_path.is_symlink():
@@ -567,6 +578,124 @@ def create_backup(destination: Path, service_name: str = "memeland.service") -> 
         raise
 
 
+
+def restore_to_staging(backup_dir: Path, destination: Path) -> Path:
+    """Extract a verified backup into a brand-new isolated directory; never touch live paths."""
+    backup_input = Path(backup_dir).expanduser()
+    if backup_input.is_symlink():
+        raise ValueError("Backup directory must not be a symlink")
+    backup_root = backup_input.resolve()
+    verification = verify_backup(backup_root)
+
+    destination_input = Path(destination).expanduser()
+    if destination_input.is_symlink() or destination_input.exists():
+        raise FileExistsError(f"Restore destination must not already exist: {destination_input}")
+    target = ensure_external_destination(destination_input)
+    if _is_within(target, backup_root) or _is_within(backup_root, target):
+        raise ValueError("Restore destination and source backup must be separate, non-overlapping paths")
+
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.restore-", dir=target.parent))
+    manifest = json.loads((backup_root / "manifest.json").read_text(encoding="utf-8"))
+    try:
+        db_root = staging / "db"
+        db_root.mkdir(mode=0o700)
+        restored_databases = []
+        for item in manifest["files"]:
+            name = item["name"]
+            source = _safe_manifest_path(backup_root, name)
+            restored = db_root / name
+            shutil.copy2(source, restored)
+            try:
+                os.chmod(restored, 0o600)
+            except OSError:
+                pass
+            digest = sha256_file(restored)
+            if digest != item.get("sha256"):
+                raise ValueError(f"Restored database checksum mismatch: {name}")
+            restored_databases.append({
+                "name": name,
+                "sha256": digest,
+                **integrity(restored),
+            })
+
+        restored_artifacts = []
+        for item in manifest.get("artifacts", []):
+            relative = item["relative_path"]
+            kind = item.get("kind")
+            destination_path = _safe_manifest_path(staging, relative)
+
+            if kind == "upload_directory":
+                destination_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+                continue
+            if item.get("present") is False:
+                restored_artifacts.append({
+                    "kind": kind, "relative_path": relative, "present": False,
+                })
+                continue
+
+            source = _safe_manifest_path(backup_root, relative)
+            destination_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copy2(source, destination_path)
+            try:
+                os.chmod(destination_path, 0o600)
+            except OSError:
+                pass
+            digest = sha256_file(destination_path)
+            size = destination_path.stat().st_size
+            if digest != item.get("sha256") or size != item.get("size"):
+                raise ValueError(f"Restored artifact checksum/size mismatch: {relative}")
+            restored_artifacts.append({
+                "kind": kind,
+                "relative_path": relative,
+                "sha256": digest,
+                "size": size,
+                "present": True,
+            })
+
+        shutil.copy2(backup_root / "manifest.json", staging / "manifest.json")
+        report = {
+            "restore_mode": "isolated-staging-only",
+            "operational_paths_modified": False,
+            "source_backup": str(backup_root),
+            "format_version": manifest.get("format_version"),
+            "restored_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "verified_databases": restored_databases,
+            "restored_artifacts": restored_artifacts,
+            "verification": {
+                "verified_databases": len(verification["verified_databases"]),
+                "verified_artifacts": len(verification["verified_artifacts"]),
+            },
+            "next_step": "Configure a separate test environment to point only to this staging directory before boot rehearsal.",
+        }
+        report_path = staging / "RESTORE_REPORT.json"
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + chr(10),
+            encoding="utf-8",
+        )
+        try:
+            os.chmod(report_path, 0o600)
+            for current, dirs, _files in os.walk(staging):
+                try:
+                    os.chmod(current, 0o700)
+                except OSError:
+                    pass
+                for directory in dirs:
+                    try:
+                        os.chmod(Path(current) / directory, 0o700)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"Restore destination appeared during extraction: {target}")
+        staging.rename(target)
+        return target
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="MEMELAND full offline backup and non-destructive restore verification"
@@ -586,6 +715,11 @@ def main() -> int:
     )
     verify_parser = sub.add_parser("verify", help="verify hashes and simulate restore in a temporary directory")
     verify_parser.add_argument("--backup-dir", required=True)
+    restore_parser = sub.add_parser(
+        "restore", help="extract a verified backup into a new isolated staging directory (never overwrites live files)"
+    )
+    restore_parser.add_argument("--backup-dir", required=True)
+    restore_parser.add_argument("--destination", required=True, help="new, empty directory outside the source tree")
     args = parser.parse_args()
     try:
         if args.command == "backup":
@@ -594,9 +728,13 @@ def main() -> int:
             print(f"Full backup created and restore-tested: {path}")
             print(f"Verified databases: {len(result['verified_databases'])}")
             print(f"Verified artifacts: {len(result['verified_artifacts'])}")
-        else:
+        elif args.command == "verify":
             result = verify_backup(Path(args.backup_dir))
             print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            path = restore_to_staging(Path(args.backup_dir), Path(args.destination))
+            print(f"Isolated restore staging created: {path}")
+            print(f"Report: {path / 'RESTORE_REPORT.json'}")
         return 0
     except Exception as exc:
         print(f"Backup error: {exc}", file=sys.stderr)

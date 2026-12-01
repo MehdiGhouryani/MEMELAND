@@ -99,6 +99,53 @@ def main() -> int:
             print("Expected full backup manifest format_version=3", file=sys.stderr)
             return 1
 
+        # Extract the archive into a new isolated directory; never write to configured live paths.
+        restore_stage = root / "restore-stage"
+        restored_result = run([
+            sys.executable, str(BACKUP_SCRIPT), "restore",
+            "--backup-dir", str(backup), "--destination", str(restore_stage),
+        ], env)
+        if restored_result.returncode != 0:
+            print(restored_result.stdout)
+            print(restored_result.stderr, file=sys.stderr)
+            return 1
+        report_path = restore_stage / "RESTORE_REPORT.json"
+        if not report_path.is_file():
+            print("Restore report was not created", file=sys.stderr)
+            return 1
+        restore_report = json.loads(report_path.read_text(encoding="utf-8"))
+        if restore_report.get("restore_mode") != "isolated-staging-only" or restore_report.get("operational_paths_modified") is not False:
+            print("Restore report does not prove isolated, non-destructive mode", file=sys.stderr)
+            return 1
+        for backup_name, table in [
+            ("signals.sqlite3", "db_file"),
+            ("site.sqlite3", "site_db_file"),
+            ("notify.sqlite3", "notify_db_file"),
+        ]:
+            with sqlite3.connect(restore_stage / "db" / backup_name) as conn:
+                value = conn.execute(f"SELECT value FROM {table}").fetchone()[0]
+            if value != f"{table}-preserved":
+                print(f"Staged restore data mismatch: {backup_name}", file=sys.stderr)
+                return 1
+        for relative, payload in {
+            "state/bot_state.pkl": state_payload,
+            "uploads/current/nested/current.jpg": b"current-user-upload-bytes",
+            "uploads/legacy/legacy.webp": b"legacy-user-upload-bytes",
+        }.items():
+            restored_file = restore_stage / relative
+            if not restored_file.is_file() or restored_file.read_bytes() != payload:
+                print(f"Staged restore artifact mismatch: {relative}", file=sys.stderr)
+                return 1
+
+        # Existing destination is never merged or overwritten by restore.
+        repeated_restore = run([
+            sys.executable, str(BACKUP_SCRIPT), "restore",
+            "--backup-dir", str(backup), "--destination", str(restore_stage),
+        ], env)
+        if repeated_restore.returncode == 0:
+            print("Restore unexpectedly accepted an existing destination", file=sys.stderr)
+            return 1
+
         for key, backup_name in [
             ("DB_FILE", "signals.sqlite3"),
             ("SITE_DB_FILE", "site.sqlite3"),
@@ -229,6 +276,22 @@ def main() -> int:
             if remote_file.read_bytes() != remote_payload or nested_remote_file.read_bytes() != b"nested-supabase-object":
                 print("Supabase object payload changed during backup", file=sys.stderr)
                 return 1
+
+            remote_restore = root / "remote-restore-stage"
+            remote_restore_result = run([
+                sys.executable, str(BACKUP_SCRIPT), "restore",
+                "--backup-dir", str(remote_backup), "--destination", str(remote_restore),
+            ], remote_env)
+            if remote_restore_result.returncode != 0:
+                print(remote_restore_result.stdout)
+                print(remote_restore_result.stderr, file=sys.stderr)
+                return 1
+            if (
+                (remote_restore / "uploads/supabase/remote.jpg").read_bytes() != remote_payload
+                or (remote_restore / "uploads/supabase/nested/inner.webp").read_bytes() != b"nested-supabase-object"
+            ):
+                print("Supabase objects were not included in staged restore", file=sys.stderr)
+                return 1
         finally:
             server.shutdown()
             server.server_close()
@@ -239,8 +302,8 @@ def main() -> int:
             print("Backup creation changed an original source file", file=sys.stderr)
             return 1
 
-        print("PASS: 3 SQLite DBs + bot_state.pkl + current/legacy uploads; hashes and restore simulation verified")
-        print("PASS: Supabase Storage bucket export + hash/restore verification against local fake API")
+        print("PASS: 3 SQLite DBs + bot_state.pkl + current/legacy uploads; hash verification and isolated staging restore")
+        print("PASS: Supabase Storage bucket export + isolated staging restore against local fake API")
         print("PASS: tampered upload rejected; original sources untouched")
         return 0
 
