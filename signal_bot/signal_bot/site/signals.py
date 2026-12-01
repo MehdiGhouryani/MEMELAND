@@ -8,7 +8,8 @@ signal_toggle_entry_open. مجوز (کی حق ویرایش/تأیید نتیجه
 create_signal هستن، چون خودمون داریم اسکیما رو از صفر می‌سازیم.
 """
 import re
-from datetime import datetime, timedelta
+import time
+from datetime import datetime, timedelta, timezone
 
 from signal_bot.site.db import get_db
 
@@ -18,6 +19,47 @@ _EDITABLE_FIELDS = [
     "contract_address", "dex_type", "caller_name", "created_at",
     "chain", "entry_price", "risk_level",
 ]
+
+_ENTRY_PRICE_ENQUEUE_MAX_AGE_SECONDS = 15 * 60
+
+
+def _is_recent_signal_timestamp(value) -> bool:
+    """Avoid assigning today's quote as the entry price of an imported old signal."""
+    if not value:
+        return False
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()
+        return -300 <= age <= _ENTRY_PRICE_ENQUEUE_MAX_AGE_SECONDS
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _enqueue_entry_price_job(conn, signal_id: int, contract_address: str) -> None:
+    address = str(contract_address or "").strip()
+    if not address:
+        conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
+        return
+    now = time.time()
+    conn.execute(
+        """INSERT INTO entry_price_jobs
+           (signal_id, contract_address, status, attempts, next_try_at,
+            created_at, updated_at, lease_until, last_attempt_at,
+            completed_at, last_error)
+           VALUES (?, ?, 'pending', 0, 0, ?, ?, NULL, NULL, NULL, NULL)
+           ON CONFLICT(signal_id) DO UPDATE SET
+             contract_address=excluded.contract_address,
+             status='pending', attempts=0, next_try_at=0,
+             created_at=excluded.created_at, updated_at=excluded.updated_at,
+             lease_until=NULL, last_attempt_at=NULL, completed_at=NULL, last_error=NULL""",
+        (signal_id, address, now, now),
+    )
+
+
+def _delete_entry_price_job(conn, signal_id: int) -> None:
+    conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
 
 
 def _iso_utc(value):
@@ -90,6 +132,8 @@ def set_entry_price(signal_id: int, chain: str, entry_price: float, current_pric
             (chain, entry_price, current_price if current_price is not None else entry_price, now, signal_id),
         )
         updated = c.rowcount > 0
+        if updated:
+            _delete_entry_price_job(conn, signal_id)
         conn.commit()
         return updated
     finally:
@@ -328,6 +372,13 @@ def create_signal(
              hold_period, thesis, risk_level, created_value),
         )
         signal_id = c.lastrowid
+        if (
+            contract_address
+            and entry_price is None
+            and _is_recent_signal_timestamp(created_value)
+        ):
+            # این Job در همان تراکنش INSERT سیگنال پایدار می‌شود.
+            _enqueue_entry_price_job(conn, signal_id, contract_address)
         if sync_to_bot and owner_telegram_id is not None and source != "bot" and bot_signal_id is None:
             durable_sync.enqueue_event(
                 conn, signal_id, "signal.created",
@@ -400,8 +451,53 @@ def edit_signal(signal_id: int, **fields):
         from signal_bot.services import durable_sync
 
         conn.execute("BEGIN IMMEDIATE")
+        previous = conn.execute(
+            "SELECT contract_address, entry_price FROM signals WHERE id=?",
+            (signal_id,),
+        ).fetchone()
+        if previous is None:
+            conn.commit()
+            return False
+
         cursor = conn.execute(f"UPDATE signals SET {set_clause} WHERE id=?", values)
         updated = cursor.rowcount > 0
+        if updated:
+            current = conn.execute(
+                "SELECT contract_address, entry_price FROM signals WHERE id=?",
+                (signal_id,),
+            ).fetchone()
+            old_address = str(previous[0] or "").strip().lower()
+            new_address = str(current[0] or "").strip()
+            address_changed = old_address != new_address.lower()
+
+            if address_changed:
+                # قیمت/شبکه‌ی قبلی متعلق به قرارداد قدیمی است و نباید روی قرارداد
+                # تازه نمایش داده شود. مقادیر صریح همین ویرایش حفظ می‌شوند.
+                resets = ["current_price=NULL", "price_updated_at=NULL"]
+                if "chain" not in fields:
+                    resets.append("chain=NULL")
+                if "entry_price" not in fields:
+                    resets.append("entry_price=NULL")
+                conn.execute(
+                    f"UPDATE signals SET {', '.join(resets)} WHERE id=?",
+                    (signal_id,),
+                )
+                current = conn.execute(
+                    "SELECT contract_address, entry_price FROM signals WHERE id=?",
+                    (signal_id,),
+                ).fetchone()
+
+            if "entry_price" in fields:
+                if current[1] is None and current[0]:
+                    _enqueue_entry_price_job(conn, signal_id, current[0])
+                else:
+                    _delete_entry_price_job(conn, signal_id)
+            elif "contract_address" in fields:
+                if current[0] and current[1] is None:
+                    _enqueue_entry_price_job(conn, signal_id, current[0])
+                else:
+                    _delete_entry_price_job(conn, signal_id)
+
         mirrored = {
             key: fields[key]
             for key in ("coin", "direction", "note", "channel", "risk_level")
@@ -490,6 +586,7 @@ def delete_signal(signal_id: int) -> bool:
         durable_sync._store_tombstone(conn, "site", signal_id, event_id)
         if bot_id is not None:
             durable_sync._store_tombstone(conn, "bot", bot_id, event_id)
+        conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
         conn.execute("DELETE FROM signals WHERE id=?", (signal_id,))
         conn.commit()
         return True
