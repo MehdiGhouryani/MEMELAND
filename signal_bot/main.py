@@ -24,7 +24,7 @@ from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import prize_repo
 from signal_bot.db import notify_db
-from signal_bot.services import outbox, announce, vip_group, entry_price_queue, payment_ipn
+from signal_bot.services import outbox, announce, vip_group, entry_price_queue, payment_ipn, worker_monitor
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
@@ -177,6 +177,17 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     ob = outbox.stats()
     ep = entry_price_queue.stats()
     pay = payment_ipn.stats()
+    worker_health = worker_monitor.health_snapshot()
+    worker_lines = []
+    for worker in worker_health["workers"]:
+        last_success = worker["last_success_age_sec"]
+        last_label = "هنوز اجرا نشده" if last_success is None else f"{last_success}ث"
+        line = f"• {worker['name']}: {worker['status']} | آخرین موفق: {last_label}"
+        if worker["consecutive_failures"]:
+            line += f" | خطاهای پیاپی: {worker['consecutive_failures']}"
+        if worker["last_error"]:
+            line += f" | {esc(worker['last_error'])[:100]}"
+        worker_lines.append(line)
     staff = site_auth.get_staff_list()
     n_admin = sum(1 for r in staff if r["role"] == "admin")
     n_helper = sum(1 for r in staff if r["role"] == "vip_helper")
@@ -229,6 +240,10 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• قدیمی‌ترین اعلان فعال: {pay['oldest_active_age_sec']} ثانیه",
         (f"• آخرین خطای پرداخت: {esc(pay['last_error'])[:100]}" if pay['last_error'] else ""),
         (f"• آخرین خطای اعلان: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
+        "",
+        "<b>Workerهای زمان‌بندی‌شده</b>",
+        f"• سلامت Scheduler: {worker_health['status']} | Worker حیاتی سالم: {worker_health['required_healthy']}/{worker_health['required_total']}",
+        *worker_lines,
         "",
         "<b>کادر و نقش‌ها</b>",
         f"• مدیر: {n_admin} | دستیار: {n_helper} | تریدر ویژه: {n_trader}",
@@ -329,6 +344,15 @@ async def _purge_sessions_job(context: ContextTypes.DEFAULT_TYPE):
     """پاک‌سازی دوره‌ی سشن‌های منقضی — قبلاً هیچ‌وقت چیزی حذف نمی‌شد."""
     site_auth.purge_expired_sessions()
 
+
+def _schedule_monitored_job(job_queue, name, callback, *, interval, first, required=False):
+    worker_monitor.register_worker(
+        name, interval_sec=interval, first_delay_sec=first, required=required
+    )
+    job_queue.run_repeating(
+        worker_monitor.wrap_job(name, callback),
+        interval=interval, first=first, name=name,
+    )
 
 def main():
     settings.setup_logging()
@@ -433,21 +457,43 @@ def main():
 
     # ── جاب‌های زمان‌بندی (Job Queue) ────────────────────
     jq = app.job_queue
-    if jq:
+    worker_monitor.set_scheduler_available(jq is not None)
+    if jq is not None:
         jq.run_daily(
             daily_leaderboard_post,
             time=datetime.strptime("22:00", "%H:%M").time(),
         )
         jq.run_repeating(notify_rank_changes, interval=21600, first=60)
-        jq.run_repeating(outbox.outbox_job, interval=1, first=5)   # صف اعلان‌ها (max_instances پیش‌فرض=۱)
+
+        _schedule_monitored_job(
+            jq, "notification_outbox", outbox.outbox_job,
+            interval=1, first=5, required=True,
+        )
         from signal_bot.services import durable_sync
-        jq.run_repeating(durable_sync.sync_outbox_job, interval=2, first=8)  # بازیابی Outbox سیگنال‌ها
-        jq.run_repeating(entry_price_queue.entry_price_job, interval=15, first=20)  # صف پایدار قیمت ورود
-        jq.run_repeating(payment_ipn.payment_notification_job, interval=5, first=25)  # صف اعلان پرداخت
-        jq.run_repeating(announce.announce_sweep, interval=10, first=15)   # اعلام سیگنال‌های تازه (فاز B)
-        jq.run_repeating(update_signal_prices, interval=45, first=30)  # آلارم ورود + ردیابی قیمت نمایشی
+        _schedule_monitored_job(
+            jq, "durable_sync", durable_sync.sync_outbox_job,
+            interval=2, first=8, required=True,
+        )
+        _schedule_monitored_job(
+            jq, "entry_price", entry_price_queue.entry_price_job,
+            interval=15, first=20, required=True,
+        )
+        _schedule_monitored_job(
+            jq, "payment_notifications", payment_ipn.payment_notification_job,
+            interval=5, first=25,
+        )
+        _schedule_monitored_job(
+            jq, "announce_sweep", announce.announce_sweep,
+            interval=10, first=15, required=True,
+        )
+        _schedule_monitored_job(
+            jq, "signal_price_refresh", update_signal_prices,
+            interval=45, first=30,
+        )
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
         jq.run_repeating(vip_expiry_job, interval=3600, first=60)
+    else:
+        logging.error("WorkerSchedulerUnavailable: python-telegram-bot JobQueue is missing")
 
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     print("  Signal Master Bot — فاز ۵ ✅")

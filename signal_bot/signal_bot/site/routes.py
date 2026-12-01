@@ -1384,6 +1384,7 @@ async def handle_diag(request: web.Request) -> web.Response:
 
     from signal_bot.config import settings
     from signal_bot.logger import log_stats
+    from signal_bot.services import worker_monitor
 
     uid = session.get("telegram_id")
     try:
@@ -1418,6 +1419,7 @@ async def handle_diag(request: web.Request) -> web.Response:
             "html_path": _resolve_html_path(),
             "static_dir_exists": os.path.exists(_STATIC_DIR),
             "log": log_stats(),
+            "worker_health": worker_monitor.health_snapshot(),
         },
     })
 
@@ -1557,7 +1559,10 @@ async def handle_healthz(_request: web.Request) -> web.Response:
         name: ("ok" if healthy else "error")
         for name, healthy in zip(paths, results)
     }
-    ready = all(results)
+    from signal_bot.services import worker_monitor
+    worker_health = worker_monitor.health_snapshot()
+    checks["workers"] = worker_health["status"]
+    ready = all(results) and worker_health["status"] == "ok"
     return web.json_response(
         {"status": "ok" if ready else "unavailable", "checks": checks},
         status=200 if ready else 503,

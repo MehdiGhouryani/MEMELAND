@@ -33,9 +33,17 @@ for path in DB_PATHS.values():
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from signal_bot.site import routes
+from signal_bot.services import worker_monitor
 
 
 async def main() -> int:
+    worker_monitor.reset_for_tests()
+    worker_monitor.set_scheduler_available(True)
+    for worker_name in worker_monitor.REQUIRED_WORKERS:
+        worker_monitor.register_worker(worker_name, interval_sec=1, first_delay_sec=0)
+        worker_monitor.record_started(worker_name)
+        worker_monitor.record_success(worker_name)
+
     app = web.Application()
     routes.register(app)
     server = TestServer(app)
@@ -55,11 +63,22 @@ async def main() -> int:
         check("healthy response reports only named status checks",
               body == {
                   "status": "ok",
-                  "checks": {"bot_db": "ok", "site_db": "ok", "notify_db": "ok"},
+                  "checks": {"bot_db": "ok", "site_db": "ok", "notify_db": "ok", "workers": "ok"},
               })
         check("health response is not cached",
               response.headers.get("Cache-Control") == "no-store")
 
+        for _ in range(3):
+            worker_monitor.record_failure("durable_sync", RuntimeError("injected worker failure"))
+        response = await client.get("/healthz")
+        body = await response.json()
+        check("repeated core-worker failures produce HTTP 503", response.status == 503)
+        check("health response reports degraded worker state", body["checks"]["workers"] == "degraded")
+
+        worker_monitor.record_started("durable_sync")
+        worker_monitor.record_success("durable_sync")
+        response = await client.get("/healthz")
+        check("successful worker heartbeat restores readiness", response.status == 200)
         DB_PATHS["NOTIFY_DB_FILE"].unlink()
         response = await client.get("/healthz")
         body = await response.json()
@@ -68,7 +87,7 @@ async def main() -> int:
         check("failure identifies only the failed logical check",
               body == {
                   "status": "unavailable",
-                  "checks": {"bot_db": "ok", "site_db": "ok", "notify_db": "error"},
+                  "checks": {"bot_db": "ok", "site_db": "ok", "notify_db": "error", "workers": "ok"},
               })
         check("failure response does not expose filesystem paths",
               str(DATA) not in serialized and "signals.db" not in serialized)
@@ -77,8 +96,9 @@ async def main() -> int:
     finally:
         await client.close()
         TEMP.cleanup()
+        worker_monitor.reset_for_tests()
 
-    print(f"Health endpoint tests: {7 - len(failures)}/7 passed")
+    print(f"Health endpoint tests: {10 - len(failures)}/10 passed")
     return 1 if failures else 0
 
 
