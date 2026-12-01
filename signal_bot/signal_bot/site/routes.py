@@ -1094,34 +1094,9 @@ async def handle_signals_create(request: web.Request) -> web.Response:
         f"by={payload['owner_telegram_id']} botSync={'ok' if synced else 'FAIL'}"
     )
 
-    # ⚠️ ردیابی قیمت: فقط اگه CA داده شده و entry_price دستی ست نشده، خودکار
-    # واکشی می‌کنیم — به‌صورت fire-and-forget (asyncio.create_task) تا دکمه‌ی
-    # «ثبت سیگنال» معطل یه فراخوانی شبکه‌ای (تا ۱۰ ثانیه) نمونه. جزئیات و
-    # تصمیم‌های طراحی در PRICE_TRACKING_DESIGN.md.
-    ca = payload.get("contract_address")
-    if ca and not payload.get("entry_price"):
-        asyncio.create_task(_fetch_and_store_entry_price(sid, ca))
-
+    # Job قیمت ورود به‌صورت اتمیک در signals.create_signal ثبت شده است؛
+    # worker مستقل آن را بدون مسدودکردن پاسخ HTTP و با Retry اجرا می‌کند.
     return web.json_response({"id": sid, "bot_synced": synced})
-
-
-async def _fetch_and_store_entry_price(signal_id: int, contract_address: str) -> None:
-    """
-    پس‌زمینه، بدون مسدودکردن پاسخ HTTP: قیمت لحظه‌ی ثبت سیگنال را از
-    detect_chain_and_price می‌گیرد و ذخیره می‌کند. خطا یا نبود قیمت فقط
-    لاگ می‌شود — سیگنال بدون قیمت ورود می‌ماند (مثل امروز، بدون کرش).
-    """
-    from signal_bot.services.price_feed import detect_chain_and_price
-    try:
-        chain, price = await detect_chain_and_price(contract_address)
-    except Exception as e:
-        logger.warning(f"EntryPriceFetchErr: sid={signal_id} ca={contract_address} err={e}")
-        return
-    if chain and price is not None:
-        signals.set_entry_price(signal_id, chain=chain, entry_price=price)
-        logger.info(f"EntryPriceSet: sid={signal_id} chain={chain} price={price}")
-    else:
-        logger.info(f"EntryPriceNotFound: sid={signal_id} ca={contract_address}")
 
 
 async def handle_signals_edit(request: web.Request) -> web.Response:
@@ -1166,12 +1141,7 @@ async def handle_signals_edit(request: web.Request) -> web.Response:
                 site_sync.push_signal_edits_from_site, signal_id, mirrored
             )
 
-    # همون منطق ثبت: اگه CA تازه یا عوض شده و entry_price دستی نیومده،
-    # قیمت ورود دوباره واکشی می‌شه (آدرس عوض شده یعنی قیمت قبلی بی‌ربطه).
-    ca = clean.get("contract_address")
-    if ok and ca and not clean.get("entry_price"):
-        asyncio.create_task(_fetch_and_store_entry_price(signal_id, ca))
-
+    # signals.edit_signal تغییر قرارداد را در همان تراکنش در صف پایدار ثبت می‌کند.
     return web.json_response({"ok": ok, "bot_synced": bot_synced}) if ok else _json_error(404, "signal not found")
 
 
