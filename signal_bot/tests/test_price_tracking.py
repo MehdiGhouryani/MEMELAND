@@ -236,7 +236,7 @@ async def main():
     stale_after = site_signals.get_by_id_full(stale_sid)
     check("قیمت فقط از قرارداد جدید گرفته می‌شود",
           stale_after["entry_price"] ==
-          _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"],
+          _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"],
           str(stale_after["entry_price"]))
 
     print("\n=== ۴.۴) قیمت ورود دستی بعد از صف، Job را لغو می‌کند ===")
