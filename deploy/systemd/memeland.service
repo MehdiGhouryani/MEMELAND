@@ -1,0 +1,50 @@
+[Unit]
+Description=MEMELAND Telegram Bot and Web Application
+Documentation=https://github.com/MehdiGhouryani/MEMELAND
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=memeland
+Group=memeland
+WorkingDirectory=/opt/memeland/current/signal_bot
+
+EnvironmentFile=/etc/memeland/memeland.env
+Environment=MEMELAND_ENV_FILE=/etc/memeland/memeland.env
+Environment=MEMELAND_LOG_DIR=/var/log/memeland
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStartPre=/opt/memeland/current/.venv/bin/python -c "from signal_bot.config import settings; settings.validate()"
+ExecStart=/opt/memeland/current/.venv/bin/python /opt/memeland/current/signal_bot/main.py
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=60s
+TimeoutStopSec=45s
+KillSignal=SIGINT
+UMask=0077
+
+StateDirectory=memeland
+StateDirectoryMode=0750
+LogsDirectory=memeland
+LogsDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/memeland /var/log/memeland
+
+[Install]
+WantedBy=multi-user.target
