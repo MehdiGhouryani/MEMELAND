@@ -29,7 +29,18 @@ _IMAGE_SLOT = asyncio.Semaphore(1)
 
 async def _process_image(image_bytes: bytes) -> bytes:
     async with _IMAGE_SLOT:
-        return await asyncio.to_thread(apply_watermark, image_bytes)
+        # Cancelling to_thread() does not stop its underlying worker thread.
+        # Shield the work and retain the semaphore until the real thread exits,
+        # otherwise repeated client disconnects can exceed the memory/CPU limit.
+        worker = asyncio.create_task(asyncio.to_thread(apply_watermark, image_bytes))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            try:
+                await worker
+            except Exception as error:  # preserve cancellation, but observe worker failure
+                logger.warning("ImageWorkerAfterCancel: %s", error)
+            raise
 
 
 def _enabled() -> bool:
