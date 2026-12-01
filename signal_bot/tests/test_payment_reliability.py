@@ -244,6 +244,15 @@ def amount_mismatch_checks():
           and mismatch_status[0] == "pending" and not outbox_rows(),
           str((mismatch, mismatch_status)))
 
+    no_payment_id_id = pool_payment("pool_no_payment_id", amount=10.0)
+    no_payment_id = payment_ipn.record_ipn_event(
+        make_ipn("pool_no_payment_id", "finished", payment_id=""), now=3500
+    )
+    check("Webhook نهایی بدون Payment ID تأیید نمی‌شود",
+          no_payment_id["outcome"] == "missing_payment_id"
+          and payment_status("prize_pool", no_payment_id_id)[0] == "pending",
+          str((no_payment_id, payment_status("prize_pool", no_payment_id_id))))
+
     missing_id = pool_payment("pool_amount_missing", amount=10.0)
     payload = make_ipn("pool_amount_missing", "finished", "pay-no-amount")
     payload.pop("price_amount")
