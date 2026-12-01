@@ -24,6 +24,7 @@ fail() {
 command -v systemctl >/dev/null 2>&1 || fail "systemctl is required."
 command -v realpath >/dev/null 2>&1 || fail "realpath is required."
 command -v curl >/dev/null 2>&1 || fail "curl is required."
+command -v runuser >/dev/null 2>&1 || fail "runuser is required to preserve service-user upload ownership."
 [[ -f "$ENV_FILE" ]] || fail "Environment file not found: $ENV_FILE"
 getent passwd "$SERVICE_USER" >/dev/null || fail "Service user not found: $SERVICE_USER"
 
@@ -95,7 +96,9 @@ systemctl stop "$SERVICE"
 for legacy_source in \
     "$OLD_RELEASE/signal_bot/uploads" \
     "$OLD_RELEASE/memeland_site/static/uploads"; do
-  if ! "$NEW_RELEASE/.venv/bin/python" \
+  if ! runuser -u "$SERVICE_USER" -- env \
+      MEMELAND_ENV_FILE="$ENV_FILE" \
+      "$NEW_RELEASE/.venv/bin/python" \
       "$NEW_RELEASE/signal_bot/tools/migrate_upload_storage.py" \
         --source "$legacy_source" \
         --destination "${APP_SETTINGS[6]}" --apply; then
