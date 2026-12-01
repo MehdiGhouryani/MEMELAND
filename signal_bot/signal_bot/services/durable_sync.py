@@ -231,22 +231,10 @@ def _apply_bot_create_to_site(event: dict, payload: dict) -> None:
                 )
                 site_id = cursor.lastrowid
             # Replayed/enriched create can add an image without duplicating a row.
-            if site_id is not None and payload.get("photo_url"):
-                conn.execute(
-                    """UPDATE signals SET before_img=?
-                       WHERE id=? AND (before_img IS NULL OR before_img='')""",
-                    (payload["photo_url"], site_id),
-                )
             _record_inbox(conn, event, "bot", site_id)
         # Image upload happens after approval in the Telegram handler. A create
         # event can therefore be replayed after its inbox receipt; enrich the
         # already-created site row without creating a duplicate signal.
-        if site_id is not None and payload.get("photo_url"):
-            conn.execute(
-                """UPDATE signals SET before_img=?
-                   WHERE id=? AND (before_img IS NULL OR before_img='')""",
-                (payload["photo_url"], site_id),
-            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -456,6 +444,41 @@ def _apply_site_delete_to_bot(event: dict, payload: dict) -> None:
         conn.close()
 
 
+def _apply_bot_image_to_site(event: dict, payload: dict) -> None:
+    """Deliver/refresh a Telegram image independently from the signal-create event."""
+    from signal_bot.site.db import get_db as get_site_db
+
+    bot_id = int(event["signal_id"])
+    photo_url = payload.get("photo_url")
+    if not photo_url:
+        raise ValueError("Image sync event has no photo_url")
+
+    conn = get_site_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        if _has_tombstone(conn, "bot", bot_id):
+            _record_inbox(conn, event, "bot", None)
+            conn.commit()
+            return
+        row = conn.execute(
+            "SELECT id FROM signals WHERE bot_signal_id=?", (bot_id,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Site counterpart for bot#{bot_id} does not exist yet")
+        site_id = row[0]
+        conn.execute("UPDATE signals SET before_img=? WHERE id=?", (photo_url, site_id))
+        _record_inbox(conn, event, "bot", site_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
     from signal_bot.site.db import get_db as get_site_db
     from signal_bot.services.site_sync import RESULT_TO_SITE
@@ -552,7 +575,7 @@ def _refresh_create_payload(source: str, signal_id: int, payload: dict):
 def _apply_event(source: str, event: dict) -> None:
     payload = json.loads(event["payload_json"] or "{}")
     event_type = event["event_type"]
-    if event_type == "signal.created":
+    if source == "bot" and event_type in ("signal.created", "signal.image"):
         payload = _refresh_create_payload(source, int(event["signal_id"]), payload)
         if payload is None:
             logger.info(
@@ -563,6 +586,8 @@ def _apply_event(source: str, event: dict) -> None:
     if source == "bot":
         if event_type == "signal.created":
             _apply_bot_create_to_site(event, payload)
+        elif event_type == "signal.image":
+            _apply_bot_image_to_site(event, payload)
         elif event_type == "signal.result":
             _apply_bot_result_to_site(event, payload)
         else:
