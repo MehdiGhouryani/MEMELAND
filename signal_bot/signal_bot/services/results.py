@@ -12,7 +12,13 @@ from signal_bot.db.connection import get_db
 from signal_bot.services import scoring
 
 
-def apply_result(signal_id: int, result_key: str, set_by_user_id: int, sync_event_id: str = None):
+def apply_result(
+    signal_id: int,
+    result_key: str,
+    set_by_user_id: int,
+    sync_event_id: str = None,
+    sync_version_at: str = None,
+):
     """
     ثبت یا به‌روزرسانی نتیجه‌ی سیگنال در یک تراکنش اتمیک.
 
@@ -44,6 +50,24 @@ def apply_result(signal_id: int, result_key: str, set_by_user_id: int, sync_even
         if status != "approved":
             conn.rollback()
             return {"ok": False, "error": "not_approved"}
+
+        if sync_event_id and sync_version_at:
+            accepted = durable_sync._store_field_version(
+                conn, signal_id, "result", sync_version_at, sync_event_id
+            )
+            if not accepted:
+                durable_sync._record_inbox(
+                    conn,
+                    {
+                        "event_id": sync_event_id,
+                        "signal_id": signal_id,
+                        "event_type": "signal.result",
+                    },
+                    "site",
+                    signal_id,
+                )
+                conn.commit()
+                return {"ok": True, "stale": True}
 
         new_points = scoring.get_result_points(result_key)
         is_first_time = old_result == "open"
