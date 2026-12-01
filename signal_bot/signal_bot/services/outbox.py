@@ -6,8 +6,9 @@
 حداکثر `BATCH_SIZE` ردیف برمی‌دارد و می‌فرستد. نتایج:
   • بات در طول ارسال برای بقیه‌ی کاربران پاسخ‌گو می‌ماند (هندلر معطل نمی‌شود)
   • نرخ ارسال ≈ BATCH_SIZE در ثانیه، نصفِ سقف نرم تلگرام (~۳۰)
-  • کلید یکتای (kind, ref_id, chat_id) ⇒ هرگز پیام تکراری
-  • ری‌استارت وسط ارسال ⇒ از همان‌جا ادامه، بدون گم‌شدن و بدون تکرار
+  • کلید یکتای (kind, ref_id, chat_id) ⇒ از ایجاد چند ردیف صف برای یک اعلان جلوگیری می‌کند
+  • تحویل Telegram و ثبت محلی یک تراکنش مشترک نیست: معنای تحویل «حداقل یک‌بار» است
+  • اگر Telegram پیام را پذیرفته باشد و فرایند پیش از ثبت sent متوقف شود، بازیابی می‌تواند پیام را تکرار کند؛ این مورد ثبت و محدود می‌شود
 """
 import asyncio
 import json
@@ -181,7 +182,7 @@ async def process_batch(bot, *, batch_size: int = BATCH_SIZE, now: float = None,
     """یک «تیک» کارگر. هرگز raise نمی‌کند؛ آمار برمی‌گرداند."""
     global _paused_until
     stats = {"picked": 0, "sent": 0, "dead": 0, "blocked": 0, "retry": 0, "reverted": 0,
-             "skipped": None}
+             "recovered_uncertain": 0, "skipped": None}
     if not notify_repo.broadcast_enabled():
         stats["skipped"] = "disabled"
         return stats
@@ -194,10 +195,43 @@ async def process_batch(bot, *, batch_size: int = BATCH_SIZE, now: float = None,
 
     conn = notify_db.get_db()
     try:
-        # بازیابی: «در حال ارسال»‌های مانده (کرش/ری‌استارت وسط ارسال) ⇒ برگرد به صف
-        cur = conn.execute("UPDATE notification_outbox SET status='pending' "
-                           "WHERE status='sending' AND updated_at < ?", (t - STUCK_AFTER_SEC,))
-        stats["reverted"] += cur.rowcount
+        # نتیجه‌ی ارسال ردیف stale نامعلوم است: Telegram ممکن است پیام را پذیرفته باشد.
+        # بازیابی را ثبت می‌کنیم؛ پس از سقف تلاش‌ها دیگر کورکورانه ارسال نمی‌کنیم.
+        stale_rows = conn.execute(
+            "SELECT id, send_attempts FROM notification_outbox "
+            "WHERE status='sending' AND updated_at < ?",
+            (t - STUCK_AFTER_SEC,),
+        ).fetchall()
+        for stale_id, send_attempts in stale_rows:
+            note = ("delivery outcome unknown after worker interruption; "
+                    "retry may duplicate a Telegram message")
+            if int(send_attempts or 0) >= max_attempts:
+                recovered = conn.execute(
+                    """UPDATE notification_outbox
+                       SET status='dead', updated_at=?, last_recovered_at=?,
+                           recovery_count=recovery_count+1, last_error=?
+                       WHERE id=? AND status='sending'""",
+                    (t, t, note, stale_id),
+                )
+                if recovered.rowcount:
+                    stats["dead"] += 1
+            else:
+                recovered = conn.execute(
+                    """UPDATE notification_outbox
+                       SET status='pending', updated_at=?, next_try_at=?,
+                           last_recovered_at=?, recovery_count=recovery_count+1,
+                           last_error=?
+                       WHERE id=? AND status='sending'""",
+                    (t, t, t, note, stale_id),
+                )
+                if recovered.rowcount:
+                    stats["reverted"] += 1
+                    stats["recovered_uncertain"] += 1
+        if stats["recovered_uncertain"]:
+            logger.warning(
+                f"OutboxDeliveryUncertain: recovered={stats['recovered_uncertain']} "
+                "retry may duplicate a message already accepted by Telegram"
+            )
         q = ("SELECT id, kind, chat_id, payload, attempts FROM notification_outbox "
              "WHERE status='pending' AND next_try_at<=?")
         params = [t]
@@ -207,8 +241,13 @@ async def process_batch(bot, *, batch_size: int = BATCH_SIZE, now: float = None,
         rows = conn.execute(q + " ORDER BY id LIMIT ?", (*params, batch_size)).fetchall()
         picked = []
         for r in rows:      # علامت‌گذاری اتمیک؛ اگر دیگری قبلاً برداشته، رد می‌شود
-            got = conn.execute("UPDATE notification_outbox SET status='sending', updated_at=? "
-                               "WHERE id=? AND status='pending'", (t, r[0]))
+            got = conn.execute(
+                """UPDATE notification_outbox
+                   SET status='sending', updated_at=?, send_attempts=send_attempts+1,
+                       last_attempt_at=?
+                   WHERE id=? AND status='pending'""",
+                (t, t, r[0]),
+            )
             if got.rowcount:
                 picked.append(r)
         conn.commit()
@@ -325,6 +364,12 @@ def stats(now: float = None) -> dict:
         sent24 = conn.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='sent' AND updated_at>=?",
                               (t - 86400,)).fetchone()[0]
         blocked_users = conn.execute("SELECT COUNT(*) FROM notify_prefs WHERE bot_blocked=1").fetchone()[0]
+        recovery = conn.execute(
+            """SELECT COALESCE(SUM(recovery_count), 0),
+                      SUM(CASE WHEN last_recovered_at>=? THEN 1 ELSE 0 END)
+               FROM notification_outbox""",
+            (t - 86400,),
+        ).fetchone()
         last_err = conn.execute("SELECT last_error FROM notification_outbox WHERE last_error IS NOT NULL "
                                 "AND last_error!='blocked' ORDER BY updated_at DESC LIMIT 1").fetchone()
     finally:
@@ -332,6 +377,8 @@ def stats(now: float = None) -> dict:
     return {"pending": by.get("pending", 0), "sending": by.get("sending", 0), "sent": by.get("sent", 0),
             "dead": by.get("dead", 0), "sent_24h": sent24, "blocked_users": blocked_users,
             "last_error": last_err[0] if last_err else None,
+            "recovered_total": int(recovery[0] or 0),
+            "recovered_24h": int(recovery[1] or 0),
             "enabled": notify_repo.broadcast_enabled(), "dry_run": notify_repo.dry_run()}
 
 
@@ -352,7 +399,12 @@ def error_rate(window_sec: int = 900, now: float = None) -> tuple:
 async def outbox_job(context):
     """جاب تکرارشونده (هر ۱ ثانیه). هرگز نمی‌میرد؛ خطای غیرمنتظره فقط لاگ می‌شود."""
     try:
-        await process_batch(context.bot)
+        batch_stats = await process_batch(context.bot)
+        if batch_stats.get("recovered_uncertain"):
+            logger.warning(
+                f"OutboxRecoveryNotice: {batch_stats['recovered_uncertain']} delivery outcome(s) "
+                "were unknown; inspect /diag because retry may have duplicated a Telegram message"
+            )
         await _maybe_alert_admins(context.bot)
     except Exception as e:    # noqa: BLE001
         logger.error(f"OutboxJobErr: {type(e).__name__}: {e}")
