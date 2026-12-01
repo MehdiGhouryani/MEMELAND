@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +98,61 @@ async def main() -> int:
           worker["run_count"] == 2
           and worker["consecutive_failures"] == 0
           and worker["last_success_age_sec"] is not None)
+
+    # Persisted, rate-limited alert/recovery transitions.
+    worker_monitor.reset_for_tests()
+    worker_monitor.set_scheduler_available(True)
+    for name in worker_monitor.REQUIRED_WORKERS:
+        worker_monitor.register_worker(name, interval_sec=5, first_delay_sec=0)
+        worker_monitor.record_started(name)
+        worker_monitor.record_success(name)
+
+    for _ in range(3):
+        worker_monitor.record_failure("durable_sync", RuntimeError("watchdog failure"))
+    stored = {"value": "{}"}
+    sent_messages = []
+
+    def fake_get_flag(_key, _default="0"):
+        return stored["value"]
+
+    def fake_set_flag(_key, value):
+        stored["value"] = value
+
+    async def fake_send(_bot, *, chat_id, text, **_kwargs):
+        sent_messages.append((chat_id, text))
+        return True
+
+    with patch("signal_bot.db.notify_repo.get_flag", side_effect=fake_get_flag), \
+         patch("signal_bot.db.notify_repo.set_flag", side_effect=fake_set_flag):
+        ctx = SimpleNamespace(bot=object())
+        first_alert = await worker_monitor.watchdog_job(
+            ctx, now=1000, admin_ids=(9001, 9002), send_message=fake_send
+        )
+        repeated = await worker_monitor.watchdog_job(
+            ctx, now=1001, admin_ids=(9001, 9002), send_message=fake_send
+        )
+        check("watchdog هنگام افت سلامت یک هشدار برای مدیران می‌فرستد",
+              first_alert["action"] == "alert" and first_alert["sent"]
+              and len(sent_messages) == 2
+              and all("/diag" in item[1] for item in sent_messages))
+        check("هشدار تکراری تا پایان cooldown ارسال نمی‌شود",
+              repeated["action"] == "throttled" and len(sent_messages) == 2)
+
+        worker_monitor.record_started("durable_sync")
+        worker_monitor.record_success("durable_sync")
+        recovered = await worker_monitor.watchdog_job(
+            ctx, now=1002, admin_ids=(9001, 9002), send_message=fake_send
+        )
+        healthy_again = await worker_monitor.watchdog_job(
+            ctx, now=1003, admin_ids=(9001, 9002), send_message=fake_send
+        )
+        check("watchdog پس از بازیابی یک پیام recovery می‌فرستد",
+              recovered["action"] == "recovery" and recovered["sent"]
+              and len(sent_messages) == 4
+              and "بازیابی شد" in sent_messages[-1][1])
+        check("پس از recovery هشدار یا recovery تکراری ساخته نمی‌شود",
+              healthy_again["action"] == "healthy" and len(sent_messages) == 4
+              and stored["value"] == "{}")
 
     worker_monitor.reset_for_tests()
     failures = [name for name, passed in RESULTS if not passed]

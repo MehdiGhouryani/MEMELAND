@@ -495,6 +495,10 @@ def main():
             jq, "signal_price_refresh", update_signal_prices,
             interval=45, first=30,
         )
+        _schedule_monitored_job(
+            jq, "worker_health_watchdog", worker_monitor.watchdog_job,
+            interval=30, first=65,
+        )
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
         jq.run_repeating(vip_expiry_job, interval=3600, first=60)
     else:

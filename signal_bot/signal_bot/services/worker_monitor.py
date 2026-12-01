@@ -217,3 +217,119 @@ def reset_for_tests() -> None:
     with _LOCK:
         _WORKERS.clear()
         _SCHEDULER_AVAILABLE = None
+
+
+_ALERT_STATE_KEY = "worker_monitor_alert_state"
+_ALERT_COOLDOWN_SECONDS = 900
+
+
+async def watchdog_job(
+    context,
+    *,
+    now: float | None = None,
+    admin_ids=None,
+    send_message=None,
+) -> dict:
+    """Send rate-limited admin alerts for degraded core workers and recovery."""
+    from signal_bot.db import notify_repo
+
+    current = time.time() if now is None else float(now)
+    snapshot = health_snapshot()
+    raw_state = notify_repo.get_flag(_ALERT_STATE_KEY, "{}")
+    try:
+        state = json.loads(raw_state or "{}")
+        if not isinstance(state, dict):
+            state = {}
+    except (TypeError, ValueError):
+        state = {}
+
+    if admin_ids is None:
+        from signal_bot.config import settings
+        admin_ids = settings.ADMIN_IDS
+    recipients = sorted({int(value) for value in (admin_ids or ()) if int(value) > 0})
+
+    if send_message is None:
+        from signal_bot.services.notify import safe_send_message
+        send_message = safe_send_message
+
+    bad_workers = [
+        worker for worker in snapshot["workers"]
+        if worker["required"] and worker["status"] in ("stale", "degraded")
+    ]
+    missing = list(snapshot["missing_workers"])
+    unhealthy = snapshot["status"] in ("degraded", "unconfigured")
+    signature = None
+    if unhealthy:
+        details = [
+            f"{worker['name']}:{worker['status']}:{worker['consecutive_failures']}"
+            for worker in bad_workers
+        ]
+        if missing:
+            details.append("missing:" + ",".join(sorted(missing)))
+        signature = snapshot["status"] + "|" + "|".join(sorted(details))
+
+    previous_signature = str(state.get("signature") or "")
+    if signature:
+        if signature != previous_signature:
+            state = {
+                "signature": signature,
+                "alerted": False,
+                "last_alert_attempt_at": 0.0,
+                "last_recovery_attempt_at": 0.0,
+            }
+        last_attempt = float(state.get("last_alert_attempt_at") or 0.0)
+        if current - last_attempt < _ALERT_COOLDOWN_SECONDS:
+            return {"action": "throttled", "signature": signature}
+
+        lines = [
+            "⚠️ MEMELAND: سلامت Workerهای حیاتی مختل شده است.",
+            f"وضعیت: {snapshot['status']}",
+        ]
+        if missing:
+            lines.append("Workerهای ثبت‌نشده: " + ", ".join(sorted(missing)))
+        for worker in bad_workers:
+            line = (
+                f"• {worker['name']}: {worker['status']}؛ "
+                f"خطاهای پیاپی: {worker['consecutive_failures']}؛ "
+                f"آخرین heartbeat: {worker['last_success_age_sec']}ث"
+            )
+            if worker["last_error"]:
+                line += "؛ " + worker["last_error"][:120]
+            lines.append(line)
+        lines.append("برای بررسی: /diag")
+        message = "\n".join(lines)
+
+        delivered = False
+        for recipient in recipients:
+            if await send_message(context.bot, chat_id=recipient, text=message):
+                delivered = True
+
+        state["signature"] = signature
+        state["alerted"] = bool(state.get("alerted") or delivered)
+        state["last_alert_attempt_at"] = current
+        notify_repo.set_flag(_ALERT_STATE_KEY, json.dumps(state, ensure_ascii=False))
+        return {"action": "alert", "sent": delivered, "signature": signature}
+
+    if previous_signature:
+        if not state.get("alerted"):
+            notify_repo.set_flag(_ALERT_STATE_KEY, "{}")
+            return {"action": "cleared_without_alert"}
+
+        last_recovery = float(state.get("last_recovery_attempt_at") or 0.0)
+        if current - last_recovery < _ALERT_COOLDOWN_SECONDS:
+            return {"action": "recovery_throttled"}
+
+        delivered = False
+        message = "✅ MEMELAND: سلامت Workerهای حیاتی بازیابی شد. وضعیت فعلی: OK"
+        for recipient in recipients:
+            if await send_message(context.bot, chat_id=recipient, text=message):
+                delivered = True
+
+        if delivered:
+            notify_repo.set_flag(_ALERT_STATE_KEY, "{}")
+        else:
+            state["last_recovery_attempt_at"] = current
+            notify_repo.set_flag(_ALERT_STATE_KEY, json.dumps(state, ensure_ascii=False))
+        return {"action": "recovery" if delivered else "recovery_retry", "sent": delivered}
+
+    return {"action": "healthy"}
