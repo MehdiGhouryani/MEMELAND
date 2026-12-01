@@ -103,7 +103,9 @@ def apply_result(signal_id: int, result_key: str, set_by_user_id: int, sync_even
                 "site",
                 signal_id,
             )
-        else:
+        elif old_result != result_key or int(old_points or 0) != new_points:
+            # Repeated identical submissions must not fan out duplicate site
+            # history events or create unnecessary work in the other database.
             durable_sync.enqueue_event(
                 conn, signal_id, "signal.result",
                 {"result_key": result_key, "points": new_points},
