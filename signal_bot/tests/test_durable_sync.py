@@ -6,6 +6,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(tempfile.mkdtemp(prefix="memeland-durable-sync-"))
@@ -222,6 +223,48 @@ check(
     delivered_site_result["delivered"] >= 1
     and signals_repo.get_signal_for_result(BOT_ID)[4] == "win_sl",
     str(delivered_site_result),
+)
+
+# Cross-database result conflicts use last-write-wins by UTC event version.
+# First, the bot's later result must defeat an older site result.
+site_signals.set_result(SITE_ID, "older site decision", "loss")
+time.sleep(0.003)
+newer_bot_result = results.apply_result(BOT_ID, "win_2x", set_by_user_id=1)
+points_after_newer_bot_result = users_repo.get_total_pts(USER_ID)
+conflict_one = durable_sync.process_pending_events(10)
+site_after_bot_wins = site_signals.get_by_id_full(SITE_ID)
+check(
+    "نتیجه جدیدتر ربات بر نتیجه قدیمی‌تر وب‌اپ غالب می‌شود",
+    newer_bot_result.get("ok")
+    and conflict_one["failed"] == 0
+    and signals_repo.get_signal_for_result(BOT_ID)[4] == "win_2x"
+    and site_after_bot_wins["outcome_status"] == "win"
+    and site_after_bot_wins["result"] == "✅ ۲ تا ۵ایکس"
+    and users_repo.get_total_pts(USER_ID) == points_after_newer_bot_result,
+    str(conflict_one),
+)
+
+# Then reverse the direction: a later site result must replace an older bot result.
+older_bot_result = results.apply_result(BOT_ID, "loss", set_by_user_id=1)
+time.sleep(0.003)
+site_signals.set_result(SITE_ID, "+240%", "win")
+conflict_two = durable_sync.process_pending_events(10)
+site_after_site_wins = site_signals.get_by_id_full(SITE_ID)
+bot_after_site_wins = signals_repo.get_signal_for_result(BOT_ID)
+points_after_site_wins = users_repo.get_total_pts(USER_ID)
+check(
+    "نتیجه جدیدتر وب‌اپ بر نتیجه قدیمی‌تر ربات غالب می‌شود",
+    older_bot_result.get("ok")
+    and conflict_two["failed"] == 0
+    and bot_after_site_wins[4] == "win_2x"
+    and site_after_site_wins["result"] == "+240%"
+    and site_after_site_wins["outcome_status"] == "win",
+    str(conflict_two),
+)
+durable_sync.process_pending_events(10)
+check(
+    "تکرار رویدادهای برنده امتیاز نهایی را دوباره تغییر نمی‌دهد",
+    users_repo.get_total_pts(USER_ID) == points_after_site_wins,
 )
 
 # Deletion commits locally with a tombstone, then destination delivery may retry.
