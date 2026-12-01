@@ -174,7 +174,7 @@ sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
   verify --backup-dir /var/backups/memeland/<backup-folder>
 ~~~
 
-نسخهٔ جدید Manifest با format_version=2 می‌سازد. نسخهٔ قدیمی v1 (دیتابیس‌محور) و v2 (دیتابیس + Persistence و Upload محلی) همچنان قابل Verify هستند؛ v1 و v2 شامل Export باکت Supabase نیستند.
+نسخهٔ فعلی Manifest با format_version=3 ساخته می‌شود و Export اشیای Supabase Storage را هم در صورت پیکربندی انجام می‌دهد. نسخه‌های قدیمی‌تر v1 (فقط دیتابیس) و v2 (دیتابیس + Persistence و Upload محلی) نیز برای Verify پشتیبانی می‌شوند؛ این دو نسخه شامل Export باکت Supabase نیستند.
 
 **Restore عملیاتی خودکار نیست.** قبل از Restore، سرویس را متوقف کنید، از وضعیت فعلی یک کپی جدا بگیرید، محتویات Backup را Verify کنید، سپس هر ۳ دیتابیس، bot_state.pkl و پوشه‌های Upload را به مسیرهای دقیق .env برگردانید. پس از Restore مجوزها را به کاربر memeland بدهید و /healthz، /diag، Bot Polling و بازشدن عکس‌های قدیمی را بررسی کنید. هیچ‌گاه یک دیتابیس قدیمی را روی نسخهٔ جدید بدون تطبیق Schema/Compatibility بازگردانی نکنید.
 
