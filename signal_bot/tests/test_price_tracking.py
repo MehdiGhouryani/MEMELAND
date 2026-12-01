@@ -23,6 +23,7 @@ from signal_bot.site import db as site_db, signals as site_signals, routes as si
 import signal_bot.services.price_feed as price_feed_module
 import signal_bot.site.routes as routes_module
 import signal_bot.jobs.scheduled as scheduled_module
+from signal_bot.services import entry_price_queue
 from aiohttp import web
 from aiohttp.test_utils import TestServer, TestClient
 
@@ -44,6 +45,18 @@ def check(name, cond, detail=""):
     print(("  PASS  " if cond else "  FAIL  ") + name + (f"   [{detail}]" if detail else ""))
 
 
+def entry_job(signal_id):
+    conn = site_db.get_db()
+    row = conn.execute(
+        """SELECT status, attempts, recovery_count, next_try_at, lease_until,
+                  contract_address, last_error
+           FROM entry_price_jobs WHERE signal_id=?""",
+        (signal_id,),
+    ).fetchone()
+    conn.close()
+    return row
+
+
 # ── جعل منابع قیمت (بدون تماس شبکه‌ی واقعی) ───────────────────────────────
 _FAKE_PRICE = {"0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE": 0.00004120, "0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF": 0.00005530}
 
@@ -62,7 +75,6 @@ async def fake_get_current_prices(signals_list):
     return out
 
 # نصب جعل‌ها روی همون namespace هایی که واقعاً صداشون می‌زنن
-routes_module.asyncio  # اطمینان از وجود ایمپورت (فقط برای خوانایی، اثر نداره)
 price_feed_module.detect_chain_and_price = fake_detect_chain_and_price
 scheduled_module.get_current_prices = fake_get_current_prices
 
@@ -83,7 +95,11 @@ async def main():
     body = await r.json()
     sid = body["id"]
     check("ساخت سیگنال = 200", r.status == 200, str(r.status))
-    await asyncio.sleep(0.15)  # فرصت به تسک پس‌زمینه برای اجرا
+    queued = entry_job(sid)
+    check("Job قیمت در همان مسیر ثبت سیگنال پایدار شد",
+          queued is not None and queued[0] == "pending" and queued[5] == "0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE",
+          str(queued))
+    await entry_price_queue.process_batch(now=time.time())
 
     row = site_signals.get_by_id_full(sid)
     check("entry_price خودکار پر شد", row["entry_price"] == _FAKE_PRICE["0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE"], str(row["entry_price"]))
@@ -101,26 +117,120 @@ async def main():
     r = await cli.post("/site/signals", json={"coin": "$MANUAL", "contract_address": "0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE",
                                               "entry_price": 99.0}, headers=H)
     sid_manual = (await r.json())["id"]
-    await asyncio.sleep(0.15)
     row_manual = site_signals.get_by_id_full(sid_manual)
     check("entry_price دستی دست‌نخورده ماند", row_manual["entry_price"] == 99.0, str(row_manual["entry_price"]))
+    check("برای entry_price دستی Job ساخته نشد", entry_job(sid_manual) is None)
 
     print("\n=== ۳) CA پیدا نشد (توکن ناشناخته) ===")
     r = await cli.post("/site/signals", json={"coin": "$UNKNOWN", "contract_address": "0xDEADDEADDEADDEADDEADDEADDEADDEADDEADDEAD"}, headers=H)
     sid_unknown = (await r.json())["id"]
-    await asyncio.sleep(0.15)
+    unknown_stats = await entry_price_queue.process_batch(now=time.time())
     row_unknown = site_signals.get_by_id_full(sid_unknown)
-    check("entry_price همچنان خالی، بدون کرش", row_unknown["entry_price"] is None)
+    unknown_job = entry_job(sid_unknown)
+    check("توکن ناشناخته با خطا تمام نمی‌شود و برای Retry صف می‌ماند",
+          row_unknown["entry_price"] is None and unknown_job is not None
+          and unknown_job[0] == "pending" and unknown_job[1] == 1
+          and unknown_stats["retry"] >= 1, str((unknown_job, unknown_stats)))
 
     print("\n=== ۴) اضافه‌کردن CA بعداً از طریق ویرایش ===")
     r = await cli.post("/site/signals", json={"coin": "$LATEREDIT"}, headers=H)
     sid_edit = (await r.json())["id"]
     r = await cli.patch(f"/site/signals/{sid_edit}", json={"contract_address": "0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"}, headers=H)
     check("ویرایش = 200", r.status == 200, str(r.status))
-    await asyncio.sleep(0.15)
+    check("تغییر CA، Job جدید را اتمیک ثبت کرد",
+          entry_job(sid_edit) is not None and entry_job(sid_edit)[0] == "pending")
+    await entry_price_queue.process_batch(now=time.time())
     row_edit = site_signals.get_by_id_full(sid_edit)
     check("entry_price بعد از ویرایش پر شد", row_edit["entry_price"] == _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"],
           str(row_edit["entry_price"]))
+
+    print("\n=== ۴.۱) Retry پایدار پس از خطای موقت Provider ===")
+    transient_calls = {"count": 0}
+    async def fail_once_then_recover(address):
+        transient_calls["count"] += 1
+        if transient_calls["count"] == 1:
+            raise RuntimeError("temporary provider outage")
+        return await fake_detect_chain_and_price(address)
+
+    retry_sid = site_signals.create_signal(
+        owner_telegram_id=ADMIN_ID, coin="$RETRY",
+        caller_name="Mehdi", channel="alt",
+        contract_address="0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE",
+    )
+    retry_time = time.time()
+    retry_first = await entry_price_queue.process_batch(
+        now=retry_time, detector=fail_once_then_recover
+    )
+    retry_job = entry_job(retry_sid)
+    retry_early = await entry_price_queue.process_batch(
+        now=retry_time + 1, detector=fail_once_then_recover
+    )
+    check("خطای موقت Provider به pending با backoff می‌رود",
+          retry_job is not None and retry_job[0] == "pending"
+          and retry_job[1] == 1 and retry_job[3] > retry_time
+          and retry_first["retry"] >= 1,
+          str((retry_job, retry_first)))
+    check("پیش از next_try_at دوباره فراخوانی نمی‌شود",
+          transient_calls["count"] == 1 and retry_early["picked"] == 0,
+          str((transient_calls, retry_early)))
+    retry_done = await entry_price_queue.process_batch(
+        now=retry_job[3], detector=fail_once_then_recover
+    )
+    retry_row = site_signals.get_by_id_full(retry_sid)
+    check("پس از backoff، تلاش بعدی قیمت را ثبت می‌کند",
+          retry_row["entry_price"] == _FAKE_PRICE["0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE"]
+          and entry_job(retry_sid)[0] == "done" and retry_done["completed"] >= 1,
+          str((retry_row["entry_price"], entry_job(retry_sid), retry_done)))
+
+    print("\n=== ۴.۲) بازیابی Lease منقضی‌شده پس از Restart ===")
+    crash_sid = site_signals.create_signal(
+        owner_telegram_id=ADMIN_ID, coin="$CRASHRECOVERY",
+        caller_name="Mehdi", channel="alt",
+        contract_address="0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF",
+    )
+    crash_time = time.time()
+    conn = site_db.get_db()
+    conn.execute(
+        """UPDATE entry_price_jobs
+           SET status='processing', attempts=1, lease_until=?, last_attempt_at=?
+           WHERE signal_id=?""",
+        (crash_time - 1, crash_time - 150, crash_sid),
+    )
+    conn.commit(); conn.close()
+    crash_stats = await entry_price_queue.process_batch(now=crash_time)
+    crash_row = site_signals.get_by_id_full(crash_sid)
+    crash_job = entry_job(crash_sid)
+    check("Lease منقضی‌شده بازیابی و کار تکمیل می‌شود",
+          crash_stats["recovered"] == 1 and crash_row["entry_price"] ==
+          _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"]
+          and crash_job[0] == "done" and crash_job[1] == 2 and crash_job[2] == 1,
+          str((crash_stats, crash_job)))
+
+    print("\n=== ۴.۳) تغییر آدرس قرارداد و جلوگیری از ثبت قیمت کهنه ===")
+    stale_sid = site_signals.create_signal(
+        owner_telegram_id=ADMIN_ID, coin="$CHANGEDCA",
+        caller_name="Mehdi", channel="alt",
+        contract_address="0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE",
+        chain="eth", entry_price=0.01,
+    )
+    site_signals.edit_signal(
+        stale_sid,
+        contract_address="0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF",
+    )
+    stale_before = site_signals.get_by_id_full(stale_sid)
+    stale_job = entry_job(stale_sid)
+    check("تغییر CA قیمت/شبکه/قیمت نمایشی قبلی را پاک و Job جدید ایجاد می‌کند",
+          stale_before["entry_price"] is None and stale_before["chain"] is None
+          and stale_before["current_price"] is None and stale_job is not None
+          and stale_job[0] == "pending"
+          and stale_job[5] == "0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF",
+          str((stale_before, stale_job)))
+    await entry_price_queue.process_batch(now=time.time())
+    stale_after = site_signals.get_by_id_full(stale_sid)
+    check("قیمت فقط از قرارداد جدید گرفته می‌شود",
+          stale_after["entry_price"] ==
+          _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"],
+          str(stale_after["entry_price"]))
 
     print("\n=== ۵) جاب مشترک: آپدیت قیمت + آلارم ورود بدون دوبار زدن API ===")
     call_count = {"n": 0}
