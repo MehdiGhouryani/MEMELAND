@@ -488,9 +488,69 @@ def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
         conn.close()
 
 
+def _refresh_create_payload(source: str, signal_id: int, payload: dict):
+    """Read the latest source row before delivering create; skip rows already deleted."""
+    conn = _get_db(source)
+    try:
+        if source == "bot":
+            row = conn.execute(
+                """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
+                          s.channel, s.risk_level, s.created_at, u.full_name
+                   FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
+                   WHERE s.id=?""",
+                (signal_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            refreshed = dict(payload)
+            refreshed.update({
+                "owner_telegram_id": row[0],
+                "coin": row[1] or "",
+                "direction": row[2],
+                "signal_type": row[3] or "full",
+                "note": row[4] or "",
+                "channel": row[5] or "alt",
+                "risk_level": row[6] or "low",
+                "created_at": row[7],
+                "caller_name": row[8],
+            })
+            return refreshed
+
+        row = conn.execute(
+            """SELECT owner_telegram_id, caller_name, coin, direction, note,
+                      channel, risk_level, created_at
+               FROM signals WHERE id=?""",
+            (signal_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        refreshed = dict(payload)
+        refreshed.update({
+            "owner_telegram_id": row[0],
+            "caller_name": row[1],
+            "coin": row[2] or "",
+            "direction": row[3],
+            "note": row[4] or "",
+            "channel": row[5] or "alt",
+            "risk_level": row[6] or "low",
+            "created_at": row[7],
+        })
+        return refreshed
+    finally:
+        conn.close()
+
+
 def _apply_event(source: str, event: dict) -> None:
     payload = json.loads(event["payload_json"] or "{}")
     event_type = event["event_type"]
+    if event_type == "signal.created":
+        payload = _refresh_create_payload(source, int(event["signal_id"]), payload)
+        if payload is None:
+            logger.info(
+                "DurableSyncSkipDeletedCreate source=%s signal=%s event=%s",
+                source, event["signal_id"], event["event_id"],
+            )
+            return
     if source == "bot":
         if event_type == "signal.created":
             _apply_bot_create_to_site(event, payload)
