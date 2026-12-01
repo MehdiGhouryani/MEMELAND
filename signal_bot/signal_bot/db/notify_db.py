@@ -63,8 +63,26 @@ def init_db() -> None:
             created_ts  REAL    NOT NULL DEFAULT 0,
             last_error  TEXT,
             sent_at     TEXT,
-            UNIQUE (kind, ref_id, chat_id)     -- تضمین: هرگز پیام تکراری
+            send_attempts INTEGER NOT NULL DEFAULT 0,
+            recovery_count INTEGER NOT NULL DEFAULT 0,
+            last_attempt_at REAL,
+            last_recovered_at REAL,
+            UNIQUE (kind, ref_id, chat_id)     -- یکتایی ردیف صف، نه تضمین exactly-once در Telegram
         )""")
+        # افزوده‌شدن ستون‌ها بدون حذف یا بازنویسی داده‌های دیتابیس‌های موجود.
+        existing_columns = {
+            row[1] for row in c.execute("PRAGMA table_info(notification_outbox)").fetchall()
+        }
+        migrations = (
+            ("send_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("recovery_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_attempt_at", "REAL"),
+            ("last_recovered_at", "REAL"),
+        )
+        for column, definition in migrations:
+            if column not in existing_columns:
+                c.execute(f"ALTER TABLE notification_outbox ADD COLUMN {column} {definition}")
+
         c.execute("CREATE INDEX IF NOT EXISTS idx_outbox_due ON notification_outbox(status, next_try_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_outbox_chat ON notification_outbox(chat_id, status)")
         c.execute("""CREATE TABLE IF NOT EXISTS flags (
