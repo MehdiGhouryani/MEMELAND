@@ -1,77 +1,106 @@
 """
-منطق مشترکِ ثبت/به‌روزرسانیِ نتیجه‌ی یک سیگنال.
+منطق مشترکِ ثبت/به‌روزرسانیِ نتیجه‌ی سیگنال.
 
-چرا این فایل جدا شد: دو مسیر متفاوت باید بتونن نتیجه‌ی یه سیگنال رو تنظیم کنن —
-(۱) خودِ ثبت‌کننده‌ی سیگنال (خودگزارش‌دهی)، (۲) ادمین (تأیید اولیه یا اصلاح
-بعدی). اگه این منطق تو هر دو جا (handlers/admin.py و handlers/signals.py)
-جدا نوشته می‌شد، ریسک ناهماهنگی امتیاز/استریک بین این دو مسیر وجود داشت. حالا
-دقیقاً یک‌جا نوشته شده و هر دو هندلر همینو صدا می‌زنن.
-
-قانون کسب‌وکار (طبق خواسته‌ی کارفرما): نتیجه‌ی هر سیگنال قابل آپدیته — اگه یک
-سیگنال قبلاً با یک نتیجه (مثلاً +۱۰۰٪ / win_2x) ثبت شده باشه و بعداً بیشتر بره
-(مثلاً +۲۰۰٪ / win_5x)، نتیجه‌ی جدید جایگزین قبلی می‌شه و امتیاز نهایی بر اساس
-*آخرین* نتیجه محاسبه می‌شه (نه جمع هر دو نتیجه).
-
-⚠️ محدودیت شناخته‌شده (آگاهانه، برای اینکه بدونی، نه چیزی که یواشکی جا انداختیم):
-استریک (🔥) فقط موقع *اولین‌بار* که نتیجه‌ی یک سیگنال ثبت می‌شه محاسبه می‌شه.
-اگه یک نتیجه بعداً آپدیت بشه (چه ارتقای سطح برد، چه تغییر برد↔باخت)، فقط
-تفاوتِ امتیاز اعمال می‌شه — استریک دوباره محاسبه نمی‌شه. چون بازسازیِ صحیحِ
-استریک نیاز به نگه‌داشتنِ تاریخچه‌ی کامل هر تغییر داره (نه فقط آخرین نتیجه)،
-این خارج از دامنه‌ی همین تغییر بود. اگه تغییرِ برد↔باخت (نه فقط ارتقای سطحِ
-برد) پیش بیاد، ادمین می‌تونه با «⭐ تنظیم امتیاز» دستی استریک/امتیاز رو چک و
-تصحیح کنه.
-
-⚠️ فرض اعتماد: خودگزارش‌دهی به‌خودیِ خود جلوی گزارش نادرست/اغراق‌آمیز رو
-نمی‌گیره — این عمداً طبق خواسته‌ی کارفرماست («نتیجه‌ی نهایی جایگزین و ملاک
-باشه»). صمام اطمینان، امکانِ «اصلاح نتیجه با شماره‌ی سیگنال» برای ادمینه که تو
-همین فایل و handlers/admin.py اضافه شده.
+ثبت نتیجه، تغییر امتیاز/سطح و به‌روزرسانی استریک همگی در یک تراکنش SQLite
+انجام می‌شوند. BEGIN IMMEDIATE هم دو درخواست هم‌زمان برای اولین نتیجه را
+سریالی می‌کند؛ در نتیجه نتیجه‌ی یکسان فقط یک‌بار امتیاز اولیه و استریک می‌گیرد.
 """
-from signal_bot.db import signals_repo, users_repo
+from datetime import datetime
+
+from signal_bot.config import settings
+from signal_bot.db.connection import get_db
 from signal_bot.services import scoring
 
 
 def apply_result(signal_id: int, result_key: str, set_by_user_id: int):
     """
-    ثبت یا به‌روزرسانیِ نتیجه‌ی یک سیگنال (سیگنال باید status='approved' باشه).
+    ثبت یا به‌روزرسانی نتیجه‌ی سیگنال در یک تراکنش اتمیک.
 
-    خروجی: dict.
-      - در صورت موفقیت: {"ok": True, "owner_id", "coin", "direction",
-        "is_first_time", "old_result", "delta_points", "new_points",
-        "new_total_points", "bonus", "milestone"}
-      - در صورت خطا: {"ok": False, "error": "not_found" | "not_approved"}
+    خروجی موفق: {"ok": True, "owner_id", "coin", "direction", "is_first_time",
+    "old_result", "delta_points", "new_points", "new_total_points", "bonus",
+    "milestone"}. خطاهای business: not_found / not_approved.
     """
-    row = signals_repo.get_signal_for_result(signal_id)
-    if not row:
-        return {"ok": False, "error": "not_found"}
-    owner_id, coin, direction, status, old_result, old_points = row
-    if status != "approved":
-        return {"ok": False, "error": "not_approved"}
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT user_id, coin, direction, status, result, points
+               FROM signals WHERE id=?""",
+            (signal_id,),
+        ).fetchone()
+        if not row:
+            conn.rollback()
+            return {"ok": False, "error": "not_found"}
 
-    new_points    = scoring.get_result_points(result_key)
-    is_first_time = (old_result == "open")
+        owner_id, coin, direction, status, old_result, old_points = row
+        if status != "approved":
+            conn.rollback()
+            return {"ok": False, "error": "not_approved"}
 
-    if is_first_time:
-        signals_repo.set_signal_result(signal_id, result_key, new_points, result_set_by=set_by_user_id)
-        scoring.add_points_and_sync(owner_id, new_points)
-        won = result_key != "loss"
-        bonus, milestone = scoring.update_streak(owner_id, won)
-        delta = new_points
-    else:
-        delta = new_points - old_points
-        signals_repo.set_signal_result(signal_id, result_key, new_points, result_set_by=set_by_user_id)
-        scoring.add_points_and_sync(owner_id, delta)
-        bonus, milestone = 0, False
+        new_points = scoring.get_result_points(result_key)
+        is_first_time = old_result == "open"
+        delta = new_points if is_first_time else new_points - int(old_points or 0)
+        bonus = 0
+        milestone = False
+        new_total_points = 0
 
-    return {
-        "ok": True,
-        "owner_id": owner_id,
-        "coin": coin,
-        "direction": direction,
-        "is_first_time": is_first_time,
-        "old_result": old_result,
-        "delta_points": delta,
-        "new_points": new_points,
-        "new_total_points": users_repo.get_total_pts(owner_id),
-        "bonus": bonus,
-        "milestone": milestone,
-    }
+        user_row = conn.execute(
+            "SELECT total_pts, streak, max_streak FROM users WHERE user_id=?",
+            (owner_id,),
+        ).fetchone()
+
+        if user_row:
+            current_total = int(user_row[0] or 0)
+            streak = int(user_row[1] or 0)
+            max_streak = int(user_row[2] or 0)
+
+            if is_first_time:
+                if result_key != "loss":
+                    streak += 1
+                    max_streak = max(max_streak, streak)
+                    bonus = int(settings.STREAK_BONUS.get(streak, 0))
+                    milestone = bonus > 0
+                else:
+                    streak = 0
+
+            new_total_points = current_total + delta + bonus
+            level = scoring.get_level(new_total_points)
+            if is_first_time:
+                conn.execute(
+                    """UPDATE users
+                       SET total_pts=?, level=?, streak=?, max_streak=?
+                       WHERE user_id=?""",
+                    (new_total_points, level, streak, max_streak, owner_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE users SET total_pts=?, level=? WHERE user_id=?",
+                    (new_total_points, level, owner_id),
+                )
+
+        conn.execute(
+            """UPDATE signals
+               SET result=?, points=?, closed_at=?, result_set_by=?
+               WHERE id=?""",
+            (result_key, new_points, datetime.now().isoformat(), set_by_user_id, signal_id),
+        )
+        conn.commit()
+
+        return {
+            "ok": True,
+            "owner_id": owner_id,
+            "coin": coin,
+            "direction": direction,
+            "is_first_time": is_first_time,
+            "old_result": old_result,
+            "delta_points": delta,
+            "new_points": new_points,
+            "new_total_points": new_total_points,
+            "bonus": bonus,
+            "milestone": milestone,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
