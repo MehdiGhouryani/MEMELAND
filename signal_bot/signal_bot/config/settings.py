@@ -16,6 +16,7 @@ except ImportError:
 
 # مسیر مبنای برنامه مستقل از WorkingDirectory است.
 APP_ROOT = Path(__file__).resolve().parents[2]
+RELEASE_ROOT = APP_ROOT.parent.resolve()
 MEMELAND_ENV = os.environ.get("MEMELAND_ENV", "development").strip().lower()
 WEBAPP_AUTH_MAX_AGE_SECONDS = int(os.environ.get("WEBAPP_AUTH_MAX_AGE_SECONDS", "86400"))
 
@@ -221,6 +222,50 @@ def setup_logging():
     _setup()
 
 
+def _is_within_directory(path: Path, directory: Path) -> bool:
+    """True when a resolved path is equal to or nested under directory."""
+    try:
+        Path(path).expanduser().resolve().relative_to(Path(directory).expanduser().resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_production_storage_paths() -> None:
+    """Production state must survive a code Release replacement."""
+    state_files = {
+        "DB_FILE": DB_FILE,
+        "SITE_DB_FILE": SITE_DB_FILE,
+        "NOTIFY_DB_FILE": NOTIFY_DB_FILE,
+        "PERSISTENCE_FILE": PERSISTENCE_FILE,
+    }
+    resolved_files = []
+    for name, raw_path in state_files.items():
+        raw = str(raw_path or "").strip()
+        if not raw or raw == ":memory:" or raw.startswith("file:"):
+            sys.exit(f"❌ {name} باید در Production یک مسیر فایل پایدار باشد.")
+        resolved = Path(raw).expanduser().resolve()
+        if _is_within_directory(resolved, RELEASE_ROOT):
+            sys.exit(
+                f"❌ {name} داخل پوشه Release قرار دارد: {resolved}؛ "
+                "مسیر مطلقی خارج از سورس/Release در .env تعیین کنید."
+            )
+        resolved_files.append(str(resolved))
+
+    if len(resolved_files) != len(set(resolved_files)):
+        sys.exit("❌ مسیر فایل‌های دیتابیس و Persistence باید از یکدیگر جدا باشند.")
+
+    upload_dir = Path(UPLOAD_STORAGE_DIR).expanduser().resolve()
+    if _is_within_directory(upload_dir, RELEASE_ROOT):
+        sys.exit(
+            f"❌ UPLOAD_STORAGE_DIR داخل پوشه Release قرار دارد: {upload_dir}؛ "
+            "از مسیر دائمی خارج از سورس/Release استفاده کنید."
+        )
+    for name, raw_path in state_files.items():
+        if _is_within_directory(Path(raw_path), upload_dir):
+            sys.exit(f"❌ {name} نباید داخل UPLOAD_STORAGE_DIR قرار بگیرد.")
+
+
 def validate():
     """اعتبارسنجی تنظیمات پیش از اتصال به دیتابیس و بازکردن پورت شبکه."""
     if not TOKEN:
@@ -282,10 +327,20 @@ def validate():
                 + ", ".join(invalid_proxies)
             )
 
-        if IPN_WEBHOOK_HOST in {"0.0.0.0", "::"}:
-            logging.warning(
-                "⚠️ وب‌سرور روی تمام Interfaceها گوش می‌دهد؛ "
-                "در Production پورت را با Firewall فقط به Reverse Proxy محدود کنید."
+        bind_host = IPN_WEBHOOK_HOST.strip()
+        if not bind_host:
+            sys.exit("❌ IPN_WEBHOOK_HOST در Production نباید خالی باشد.")
+        try:
+            bind_ip = ipaddress.ip_address(bind_host)
+        except ValueError:
+            bind_ip = None  # نام میزبان صریح مجاز است؛ wildcardهای IP رد می‌شوند.
+        if bind_ip is not None and bind_ip.is_unspecified:
+            sys.exit(
+                "❌ IPN_WEBHOOK_HOST در Production نمی‌تواند 0.0.0.0 یا :: باشد؛ "
+                "آن را به IP صریح سرویس (ترجیحاً 127.0.0.1) متصل کنید."
             )
+
+        _validate_production_storage_paths()
+
         if NOWPAYMENTS_IPN_ENABLED and not NOWPAYMENTS_IPN_SECRET:
             sys.exit("❌ IPN فعال است اما NOWPAYMENTS_IPN_SECRET تنظیم نشده است.")
