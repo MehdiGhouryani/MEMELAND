@@ -82,6 +82,9 @@ async def main():
     for text, status, expected in cases:
         got = site_sync.site_result_to_bot_key(text, status)
         check(f"'{text or '—'}' + {status} → {expected}", got == expected, got)
+    for result_key, (display, status) in site_sync.RESULT_TO_SITE.items():
+        check(f"برچسب نمایشی {result_key} به کلید اصلی برمی‌گردد",
+              site_sync.site_result_to_bot_key(display, status) == result_key, display)
 
     print("\n=== ۴) سیگنال قدیمیِ ربات → backfill به سایت ===")
     users_repo.register_user(BOTUSER_ID, "olduser", "کاربر قدیمی")
