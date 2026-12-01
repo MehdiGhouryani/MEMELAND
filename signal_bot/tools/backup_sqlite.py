@@ -134,7 +134,7 @@ def verify_backup(backup_dir: Path) -> dict:
     version = manifest.get("format_version")
     if version == 1:
         return {"backup_dir": str(backup_dir), **_verify_v1(backup_dir, manifest)}
-    if version != 2:
+    if version not in {2, 3}:
         raise ValueError(f"Unsupported backup format version: {version!r}")
 
     files = manifest.get("files")
@@ -154,7 +154,9 @@ def verify_backup(backup_dir: Path) -> dict:
     verified_db = []
     verified_artifacts = []
     seen_paths = set()
-    expected_upload_roots = {"uploads/current", "uploads/legacy", "uploads/supabase"}
+    expected_upload_roots = {"uploads/current", "uploads/legacy"}
+    if version >= 3:
+        expected_upload_roots.add("uploads/supabase")
     actual_upload_roots = set()
 
     with tempfile.TemporaryDirectory(prefix="memeland-full-restore-check-") as temp:
@@ -191,7 +193,8 @@ def verify_backup(backup_dir: Path) -> dict:
                 (restore_root / relative).mkdir(parents=True, exist_ok=True)
                 continue
 
-            if kind not in {"state_file", "upload_file", "supabase_object"}:
+            allowed_kinds = {"state_file", "upload_file"} | ({"supabase_object"} if version >= 3 else set())
+            if kind not in allowed_kinds:
                 raise ValueError(f"Unknown artifact kind: {kind!r}")
             if kind == "state_file" and relative != "state/bot_state.pkl":
                 raise ValueError("State artifact path is not the expected bot_state.pkl path")
@@ -225,11 +228,17 @@ def verify_backup(backup_dir: Path) -> dict:
             })
 
         if actual_upload_roots != expected_upload_roots:
-            raise ValueError("Full backup must include current and legacy upload directory records")
+            raise ValueError("Full backup is missing an expected upload directory record")
+        if version >= 3:
+            actual_supabase_objects = sum(
+                1 for item in artifacts if item.get("kind") == "supabase_object"
+            )
+            if manifest.get("supabase_objects") != actual_supabase_objects:
+                raise ValueError("Supabase object count does not match the artifact manifest")
 
     return {
         "backup_dir": str(backup_dir),
-        "format_version": 2,
+        "format_version": version,
         "verified_databases": verified_db,
         "verified_artifacts": verified_artifacts,
     }
@@ -473,7 +482,7 @@ def create_backup(destination: Path, service_name: str = "memeland.service") -> 
     temp_dir = Path(tempfile.mkdtemp(prefix=".memeland-backup-", dir=destination))
     artifacts: list[dict] = []
     manifest = {
-        "format_version": 2,
+        "format_version": 3,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "consistency": "offline; operator attested service stopped and systemd checked when available",
         "method": "sqlite3.Connection.backup + verified file copies",
