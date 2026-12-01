@@ -232,6 +232,20 @@ async def main():
           _FAKE_PRICE["0xBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEFBEEF"],
           str(stale_after["entry_price"]))
 
+    print("\n=== ۴.۴) قیمت ورود دستی بعد از صف، Job را لغو می‌کند ===")
+    manual_override_sid = site_signals.create_signal(
+        owner_telegram_id=ADMIN_ID, coin="$MANUALOVERRIDE",
+        caller_name="Mehdi", channel="alt",
+        contract_address="0xCAFECAFECAFECAFECAFECAFECAFECAFECAFECAFE",
+    )
+    check("Job اولیه برای قیمت خودکار وجود دارد", entry_job(manual_override_sid) is not None)
+    site_signals.edit_signal(manual_override_sid, entry_price=77.0)
+    manual_override_row = site_signals.get_by_id_full(manual_override_sid)
+    check("قیمت دستی ذخیره و Job معلق حذف شد",
+          manual_override_row["entry_price"] == 77.0
+          and entry_job(manual_override_sid) is None,
+          str((manual_override_row["entry_price"], entry_job(manual_override_sid))))
+
     print("\n=== ۵) جاب مشترک: آپدیت قیمت + آلارم ورود بدون دوبار زدن API ===")
     call_count = {"n": 0}
     orig_fake = scheduled_module.get_current_prices
@@ -301,7 +315,6 @@ async def main():
     print("\n=== ۹) بدون آدرس کانترکت — رفتار قبلی دست‌نخورده ===")
     r = await cli.post("/site/signals", json={"coin": "$NOCADEFAULT"}, headers=H)
     plain_sid = (await r.json())["id"]
-    await asyncio.sleep(0.05)
     r = await cli.get("/site/signals?limit=200", headers=H)
     feed = await r.json()
     plain_item = next(x for x in feed if x["id"] == plain_sid)
