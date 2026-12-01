@@ -21,7 +21,6 @@ settings.setup_logging()
 from signal_bot.db import connection as bot_db, users_repo
 from signal_bot.site import db as site_db, signals as site_signals, routes as site_routes
 import signal_bot.services.price_feed as price_feed_module
-import signal_bot.site.routes as routes_module
 import signal_bot.jobs.scheduled as scheduled_module
 from signal_bot.services import entry_price_queue
 from aiohttp import web
@@ -131,6 +130,14 @@ async def main():
           row_unknown["entry_price"] is None and unknown_job is not None
           and unknown_job[0] == "pending" and unknown_job[1] == 1
           and unknown_stats["retry"] >= 1, str((unknown_job, unknown_stats)))
+    # این کار ناموفق را تا انتهای سناریوهای تست به تعویق می‌اندازیم تا
+    # تست‌های مستقل Retry با آن تداخل زمانی پیدا نکنند.
+    conn = site_db.get_db()
+    conn.execute(
+        "UPDATE entry_price_jobs SET next_try_at=? WHERE signal_id=?",
+        (time.time() + 3600, sid_unknown),
+    )
+    conn.commit(); conn.close()
 
     print("\n=== ۴) اضافه‌کردن CA بعداً از طریق ویرایش ===")
     r = await cli.post("/site/signals", json={"coin": "$LATEREDIT"}, headers=H)
