@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Crash/retry integration tests for the durable signal synchronization outbox."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(tempfile.mkdtemp(prefix="memeland-durable-sync-"))
+os.environ.update({
+    "BOT_TOKEN": "123456:LOCAL-DURABLE-SYNC-TEST",
+    "ADMIN_IDS": "1",
+    "DB_FILE": str(ROOT / "signals.db"),
+    "SITE_DB_FILE": str(ROOT / "site.db"),
+    "NOTIFY_DB_FILE": str(ROOT / "notify.db"),
+})
+sys.path.insert(0, ".")
+from signal_bot.config import settings
+from signal_bot.db import connection as bot_db, signals_repo, users_repo
+from signal_bot.site import db as site_db, signals as site_signals
+from signal_bot.services import durable_sync, results, site_sync
+
+settings.setup_logging()
+bot_db.init_db()
+site_db.init_db()
+
+checks = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    checks.append((name, bool(ok)))
+    print(("PASS " if ok else "FAIL ") + name + (f" [{detail}]" if detail else ""))
+
+
+def retry_now(source: str, signal_id: int, event_type: str) -> None:
+    conn = durable_sync._get_db(source)
+    try:
+        conn.execute(
+            """UPDATE sync_outbox SET status='pending', next_attempt_at=0,
+               locked_until=NULL WHERE signal_id=? AND event_type=?""",
+            (signal_id, event_type),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def scalar(source: str, query: str, params=()):
+    conn = durable_sync._get_db(source)
+    try:
+        row = conn.execute(query, params).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+USER_ID = 982001
+users_repo.register_user(USER_ID, "durable", "Durable User")
+BOT_ID = signals_repo.insert_signal(USER_ID, "$DURABLE", description="created from bot")
+signals_repo.set_signal_status(BOT_ID, "approved")
+
+# Failure after source commit but before the destination insert.
+original_bot_create = durable_sync._apply_bot_create_to_site
+durable_sync._apply_bot_create_to_site = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected crash before site insert")
+)
+try:
+    first = durable_sync.process_pending_events(10)
+finally:
+    durable_sync._apply_bot_create_to_site = original_bot_create
+check(
+    "خطای ایجاد مقصد، رویداد منبع را از بین نمی‌برد",
+    first["failed"] == 1
+    and scalar("bot", "SELECT status FROM sync_outbox WHERE signal_id=? AND event_type='signal.created'", (BOT_ID,)) == "pending"
+    and site_signals.get_id_by_bot_signal_id(BOT_ID) is None,
+    str(first),
+)
+
+retry_now("bot", BOT_ID, "signal.created")
+second = durable_sync.process_pending_events(10)
+SITE_ID = site_signals.get_id_by_bot_signal_id(BOT_ID)
+check(
+    "retry ایجاد را انجام می‌دهد و لینک دوطرفه می‌سازد",
+    second["delivered"] >= 1 and SITE_ID is not None
+    and signals_repo.get_by_site_id(SITE_ID) == BOT_ID,
+    str(second),
+)
+durable_sync.process_pending_events(10)
+check(
+    "اجرای دوباره رویداد ایجاد، ردیف تکراری نمی‌سازد",
+    scalar("site", "SELECT COUNT(*) FROM signals WHERE bot_signal_id=?", (BOT_ID,)) == 1,
+)
+
+# A bot result is stored with its points and outbox event in one transaction.
+original_bot_result = durable_sync._apply_bot_result_to_site
+result = results.apply_result(BOT_ID, "win_2x", set_by_user_id=1)
+durable_sync._apply_bot_result_to_site = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected failure before site result")
+)
+try:
+    failed_result = durable_sync.process_pending_events(10)
+finally:
+    durable_sync._apply_bot_result_to_site = original_bot_result
+check(
+    "نتیجه و امتیاز در مبدأ commit شده، ولی رویداد مقصد منتظر retry است",
+    result.get("ok") and failed_result["failed"] == 1
+    and signals_repo.get_signal_for_result(BOT_ID)[4] == "win_2x"
+    and site_signals.get_by_id_full(SITE_ID)["outcome_status"] == "open",
+    str(failed_result),
+)
+points_after_first_result = users_repo.get_total_pts(USER_ID)
+retry_now("bot", BOT_ID, "signal.result")
+delivered_result = durable_sync.process_pending_events(10)
+check(
+    "retry نتیجه را به سایت می‌رساند",
+    delivered_result["delivered"] >= 1
+    and site_signals.get_by_id_full(SITE_ID)["outcome_status"] == "win"
+    and site_sync.site_result_to_bot_key(
+        site_signals.get_by_id_full(SITE_ID)["result"], "win"
+    ) == "win_2x",
+    str(delivered_result),
+)
+durable_sync.process_pending_events(10)
+check(
+    "تکرار رسید نتیجه امتیاز ربات را دوباره افزایش نمی‌دهد",
+    users_repo.get_total_pts(USER_ID) == points_after_first_result,
+)
+
+# Site edits are durable and do not echo back as a new bot event.
+site_signals.edit_signal(SITE_ID, coin="$EDITED", risk_level="high")
+original_site_edit = durable_sync._apply_site_edit_to_bot
+durable_sync._apply_site_edit_to_bot = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected site edit delivery failure")
+)
+try:
+    failed_edit = durable_sync.process_pending_events(10)
+finally:
+    durable_sync._apply_site_edit_to_bot = original_site_edit
+check("ویرایش سایت در Outbox باقی می‌ماند", failed_edit["failed"] == 1)
+retry_now("site", SITE_ID, "signal.edited")
+delivered_edit = durable_sync.process_pending_events(10)
+bot_fields = signals_repo.get_signal_owner(BOT_ID)
+check(
+    "retry ویرایش فقط یک‌بار به سیگنال ربات اعمال می‌شود",
+    delivered_edit["delivered"] >= 1 and bot_fields[1] == "$EDITED" and bot_fields[7] == "high",
+    str(bot_fields),
+)
+
+# A site-side result uses the same atomic result/score transaction in bot.db.
+site_signals.set_result(SITE_ID, "+50%", "win")
+original_site_result = durable_sync._apply_site_result_to_bot
+durable_sync._apply_site_result_to_bot = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected site result delivery failure")
+)
+try:
+    failed_site_result = durable_sync.process_pending_events(10)
+finally:
+    durable_sync._apply_site_result_to_bot = original_site_result
+check("نتیجه‌ی وب‌اپ در صف پایدار باقی می‌ماند", failed_site_result["failed"] == 1)
+retry_now("site", SITE_ID, "signal.result")
+delivered_site_result = durable_sync.process_pending_events(10)
+check(
+    "retry نتیجه‌ی وب‌اپ را به ربات منتقل می‌کند",
+    delivered_site_result["delivered"] >= 1
+    and signals_repo.get_signal_for_result(BOT_ID)[4] == "win_sl",
+    str(delivered_site_result),
+)
+
+# Deletion commits locally with a tombstone, then destination delivery may retry.
+before_delete_outbox = scalar(
+    "site",
+    "SELECT COUNT(*) FROM sync_outbox WHERE signal_id=? AND event_type='signal.deleted'",
+    (SITE_ID,),
+)
+deleted = site_signals.delete_signal(SITE_ID)
+original_site_delete = durable_sync._apply_site_delete_to_bot
+durable_sync._apply_site_delete_to_bot = lambda *_args: (_ for _ in ()).throw(
+    RuntimeError("injected tombstone delivery failure")
+)
+try:
+    failed_delete = durable_sync.process_pending_events(10)
+finally:
+    durable_sync._apply_site_delete_to_bot = original_site_delete
+check(
+    "حذف محلی به Tombstone و رویداد پایدار تبدیل می‌شود",
+    deleted and before_delete_outbox == 0
+    and site_signals.get_by_id_full(SITE_ID) is None
+    and scalar("site", "SELECT COUNT(*) FROM signal_tombstones WHERE origin='site' AND signal_id=?", (SITE_ID,)) == 1
+    and failed_delete["failed"] == 1
+    and signals_repo.get_signal_for_result(BOT_ID) is not None,
+    str(failed_delete),
+)
+retry_now("site", SITE_ID, "signal.deleted")
+delivered_delete = durable_sync.process_pending_events(10)
+check(
+    "retry حذف را به ربات می‌رساند و Tombstone مقصد را ثبت می‌کند",
+    delivered_delete["delivered"] >= 1
+    and signals_repo.get_signal_for_result(BOT_ID) is None
+    and scalar("bot", "SELECT COUNT(*) FROM signal_tombstones WHERE origin='site' AND signal_id=?", (SITE_ID,)) == 1
+    and scalar("bot", "SELECT COUNT(*) FROM signal_tombstones WHERE origin='bot' AND signal_id=?", (BOT_ID,)) == 1,
+    str(delivered_delete),
+)
+
+# Even a replayed old create event cannot resurrect a tombstoned signal.
+retry_now("site", SITE_ID, "signal.created")
+durable_sync.process_pending_events(10)
+check(
+    "رویداد ایجاد قدیمی پس از Tombstone قادر به زنده‌کردن سیگنال نیست",
+    signals_repo.get_signal_for_result(BOT_ID) is None
+    and scalar("bot", "SELECT COUNT(*) FROM signals WHERE site_signal_id=?", (SITE_ID,)) == 0,
+)
+
+pending = durable_sync.pending_counts()
+check("پس از بازیابی، هر دو Outbox خالی‌اند", pending == {"bot": 0, "site": 0}, str(pending))
+
+failed = [name for name, passed in checks if not passed]
+print(f"\nTotal: {len(checks)} | Passed: {len(checks)-len(failed)} | Failed: {len(failed)}")
+for name in failed:
+    print(" -", name)
+sys.exit(1 if failed else 0)
