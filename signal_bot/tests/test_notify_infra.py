@@ -1,6 +1,6 @@
 """فاز A — زیرساخت ایمنی اعلان‌ها: زمان ایران، قالب‌ها (ورودی بدخواهانه)، ترجیحات و مخاطب،
 صف ارسال (تزریق خطا، قطع و ادامه، یکتایی، بار، قفل دیتابیس)، ذخیره‌ی مقاله‌ها."""
-import os, sys, re, json, time, hmac, hashlib, asyncio, tempfile, shutil, threading
+import os, sys, re, json, time, hmac, hashlib, asyncio, tempfile, shutil, threading, sqlite3
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 
@@ -48,6 +48,17 @@ def rows(**where):
         q += " WHERE " + " AND ".join(f"{k}=?" for k in where)
     r = conn.execute(q, tuple(where.values())).fetchall(); conn.close(); return r
 
+
+def delivery_state(chat_id):
+    conn = notify_db.get_db()
+    row = conn.execute(
+        """SELECT status, send_attempts, recovery_count, last_attempt_at, last_recovered_at
+           FROM notification_outbox WHERE chat_id=?""",
+        (chat_id,),
+    ).fetchone()
+    conn.close()
+    return row
+
 class FakeBot:
     def __init__(self):
         self.sent = []                 # (chat_id, kind, text)
@@ -89,6 +100,46 @@ SIG = lambda **kw: {"id": 5, "coin": "$PEPE", "channel": "dex", "risk_level": "l
 
 
 async def main():
+    # ═══ ۰) مهاجرت ایمن Schema صف اعلان ═══
+    print("\n=== ۰) مهاجرت Schema صف اعلان ===")
+    legacy_path = os.path.join(TMP, "notify-legacy.db")
+    legacy = sqlite3.connect(legacy_path)
+    legacy.execute("""CREATE TABLE notification_outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL, ref_id TEXT NOT NULL, chat_id INTEGER NOT NULL,
+        payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL NOT NULL DEFAULT 0,
+        updated_at REAL NOT NULL DEFAULT 0, created_ts REAL NOT NULL DEFAULT 0,
+        last_error TEXT, sent_at TEXT, UNIQUE(kind,ref_id,chat_id)
+    )""")
+    legacy.execute(
+        "INSERT INTO notification_outbox (kind,ref_id,chat_id,payload,status) "
+        "VALUES ('signal','legacy',9901,'{}','pending')"
+    )
+    legacy.commit()
+    legacy.close()
+    previous_notify_path = os.environ.get("NOTIFY_DB_FILE")
+    try:
+        os.environ["NOTIFY_DB_FILE"] = legacy_path
+        notify_db.init_db()
+        legacy = sqlite3.connect(legacy_path)
+        columns = {r[1] for r in legacy.execute("PRAGMA table_info(notification_outbox)")}
+        migrated = legacy.execute(
+            "SELECT send_attempts,recovery_count,last_attempt_at,last_recovered_at "
+            "FROM notification_outbox WHERE chat_id=9901"
+        ).fetchone()
+        legacy.close()
+        check("مهاجرت ستون‌های Delivery بدون حذف داده‌ی قدیمی",
+              {"send_attempts","recovery_count","last_attempt_at","last_recovered_at"} <= columns
+              and migrated == (0,0,None,None), str(migrated))
+        notify_db.init_db()
+        check("مهاجرت دوباره idempotent است", True)
+    finally:
+        if previous_notify_path is None:
+            os.environ.pop("NOTIFY_DB_FILE", None)
+        else:
+            os.environ["NOTIFY_DB_FILE"] = previous_notify_path
+
     # ═══ ۱) زمان ایران ═══
     print("\n=== ۱) زمان ایران و ساعت سکوت ===")
     d = datetime(2026, 9, 30, 20, 30)
@@ -338,6 +389,67 @@ async def main():
     outbox.enqueue("signal", "cr", [60, 61, 62], pay)
     await outbox.process_batch(bot, now=11_000.0, sleep=noop_sleep, quiet=False)
     check("اعلان مجدد پس از ارسال: صفر پیام تکراری", len(bot.sent) == 3)
+
+    # ═══ ۷.۱) نتیجه‌ی مبهم ارسال خارجی ═══
+    print("\n=== ۷.۱) نتیجه‌ی مبهم ارسال خارجی ===")
+    class AcceptedThenInterruptedBot(FakeBot):
+        def __init__(self):
+            super().__init__()
+            self.interrupt_next = True
+        async def send_message(self, chat_id, text, parse_mode=None, reply_markup=None, **kw):
+            self.sent.append((chat_id, "msg", text))  # شبیه‌سازی پذیرش پیام توسط Telegram
+            if self.interrupt_next:
+                self.interrupt_next = False
+                raise KeyboardInterrupt("simulated process death after remote acceptance")
+            return True
+
+    reset(); enable(); uncertain_bot = AcceptedThenInterruptedBot()
+    outbox.enqueue("signal", "ambiguous-ack", [73], pay)
+    interrupted = False
+    try:
+        await outbox.process_batch(uncertain_bot, now=20_000.0, sleep=noop_sleep, quiet=False)
+    except KeyboardInterrupt:
+        interrupted = True
+    state_before = delivery_state(73)
+    check("قطع پس از پذیرش Telegram، وضعیت sending و تلاش ثبت‌شده باقی می‌ماند",
+          interrupted and state_before[0] == "sending" and state_before[1] == 1
+          and state_before[2] == 0, str(state_before))
+    recovered_stats = await outbox.process_batch(
+        uncertain_bot, now=20_000.0 + outbox.STUCK_AFTER_SEC + 1,
+        sleep=noop_sleep, quiet=False
+    )
+    state_after = delivery_state(73)
+    audit_stats = outbox.stats(now=20_000.0 + outbox.STUCK_AFTER_SEC + 1)
+    check("بازیابی نتیجه‌ی مبهم را ثبت می‌کند و امکان تکرار را آشکار می‌سازد",
+          recovered_stats["recovered_uncertain"] == 1 and len(uncertain_bot.sent) == 2
+          and state_after[0] == "sent" and state_after[1] == 2 and state_after[2] == 1
+          and audit_stats["recovered_total"] == 1 and audit_stats["recovered_24h"] == 1,
+          str((recovered_stats, state_after, audit_stats)))
+
+    # ═══ ۷.۲) سقف بازیابی پس از توقف‌های مبهم ═══
+    print("\n=== ۷.۲) سقف بازیابی پس از توقف‌های مبهم ===")
+    class AlwaysInterruptedAfterAcceptBot(FakeBot):
+        async def send_message(self, chat_id, text, parse_mode=None, reply_markup=None, **kw):
+            self.sent.append((chat_id, "msg", text))
+            raise KeyboardInterrupt("simulated process death after remote acceptance")
+    reset(); enable(); crash_bot = AlwaysInterruptedAfterAcceptBot()
+    outbox.enqueue("signal", "ambiguous-exhausted", [74], pay)
+    crash_time = 30_000.0
+    for attempt in range(outbox.MAX_ATTEMPTS):
+        try:
+            await outbox.process_batch(crash_bot, now=crash_time, sleep=noop_sleep, quiet=False)
+        except KeyboardInterrupt:
+            pass
+        crash_time += outbox.STUCK_AFTER_SEC + 1
+    exhausted_stats = await outbox.process_batch(
+        crash_bot, now=crash_time, sleep=noop_sleep, quiet=False
+    )
+    exhausted_state = delivery_state(74)
+    check("توقف‌های مبهم نامحدود نمی‌شوند؛ پس از سقف تلاش dead می‌شوند",
+          exhausted_state[0] == "dead" and exhausted_state[1] == outbox.MAX_ATTEMPTS
+          and exhausted_state[2] == outbox.MAX_ATTEMPTS
+          and len(crash_bot.sent) == outbox.MAX_ATTEMPTS and exhausted_stats["dead"] == 1,
+          str((exhausted_state, len(crash_bot.sent), exhausted_stats)))
 
     # ═══ ۸) ساعت سکوت و کلید ایمنی ═══
     print("\n=== ۸) ساعت سکوت و کلید ایمنی ===")
