@@ -101,26 +101,38 @@ python3 tools/check_uploads.py --dir uploads
 `/var/lib/memeland/uploads`، تنظیم کنید. پس از بررسی انتقال و بکاپ، پوشه‌ی
 قدیمی را فقط طی عملیات نگهداری جداگانه حذف کنید؛ برنامه آن را خودکار پاک نمی‌کند.
 
-## بکاپ SQLite
+## بکاپ کامل داده‌های Production
 
-برای snapshot سازگار با WAL از SQLite Online Backup API استفاده کنید؛ کپی
-مستقیم فایل `.db` در زمان اجرای سرویس قابل اتکا نیست:
+نسخهٔ جدید ابزار، بکاپ آفلاین و قابل Verify از هر سه دیتابیس، فایل Persistence
+و پوشه‌های Upload جدید و Legacy می‌گیرد. برای Snapshot یکپارچه، سرویس باید
+متوقف باشد؛ اسکریپت به گزینهٔ --service-stopped نیاز دارد و اگر systemctl
+در دسترس باشد، فعال‌بودن Unit را رد می‌کند. در غیر این صورت این گزینه صرفاً
+تأیید اپراتور است و توقف سرویس باید دستی انجام شده باشد.
 
-```bash
-cd signal_bot
-python3 tools/backup_sqlite.py backup --destination /var/backups/memeland
-python3 tools/backup_sqlite.py verify --backup-dir /var/backups/memeland/<backup-folder>
-```
+~~~bash
+sudo systemctl stop memeland.service
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env MEMELAND_LEGACY_UPLOAD_DIR=/opt/memeland/current/memeland_site/static/uploads /opt/memeland/current/.venv/bin/python /opt/memeland/current/signal_bot/tools/backup_sqlite.py backup --destination /var/backups/memeland --service-stopped
+sudo systemctl start memeland.service
+~~~
 
-اسکریپت هر سه دیتابیس `signals`، `site` و `notify` را snapshot می‌گیرد،
-checksum و `integrity_check` را ثبت می‌کند و بازیابی آزمایشی را در مسیر موقت
-انجام می‌دهد. مقصد بکاپ باید خارج از پوشه‌ی سورس باشد. فایل `bot_state.pkl`
-عمداً در این snapshot نیست؛ برای نسخه‌ی سازگار از آن، بات را متوقف و فایل
-را جداگانه کپی کنید. پیش از Restore عملیاتی، سرویس باید متوقف و نسخه‌ی فعلی
-نیز جداگانه بکاپ گرفته شود.
+برای بررسی Hashها و شبیه‌سازی Restore در مسیر موقت:
 
-اگر Supabase تنظیم نشده باشد، آپلود تصویر به Storage محلی انجام می‌شود؛
-سایر بخش‌های بات و وب‌اپ مستقل از Supabase هستند.
+~~~bash
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env /opt/memeland/current/.venv/bin/python /opt/memeland/current/signal_bot/tools/backup_sqlite.py verify --backup-dir /var/backups/memeland/<backup-folder>
+~~~
+
+Manifest نسخهٔ ۲ سه Snapshot با SQLite integrity_check، فایل
+bot_state.pkl (در صورت وجود)، و تمام فایل‌های پوشهٔ Upload جاری و
+Legacy را با SHA-256 و اندازه ثبت می‌کند. محتوای pickle Deserialize نمی‌شود؛
+فقط byte-for-byte کپی و Verify می‌شود. بکاپ‌های قدیمی نسخهٔ ۱ نیز همچنان
+قابل Verify هستند، اما شامل Persistence و Upload نیستند.
+
+Restore عملیاتی عمداً خودکار نیست: ابتدا سرویس را متوقف کنید، از وضعیت فعلی
+کپی جداگانه بگیرید، Backup را Verify کنید، سپس همهٔ فایل‌ها را به مسیرهای
+دقیق .env برگردانید، مالکیت را به کاربر سرویس بدهید و /healthz، /diag،
+Bot Polling و دسترسی به عکس‌های قدیمی را بررسی کنید. Backup محلی به‌صورت پیش‌فرض
+رمزگذاری نمی‌شود؛ مقصد باید روی دیسک رمزگذاری‌شده باشد و یک نسخهٔ خارج از همان
+سرور با دسترسی محدود نگهداری شود.
 
 
 ## سخت‌سازی محیط Production
