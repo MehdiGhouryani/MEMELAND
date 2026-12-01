@@ -317,6 +317,66 @@ check(
 pending = durable_sync.pending_counts()
 check("پس از بازیابی، هر دو Outbox خالی‌اند", pending == {"bot": 0, "site": 0}, str(pending))
 
+# A worker whose lease has been reclaimed must not overwrite the newer owner's state.
+lease_source_id = 987654321
+lease_conn = durable_sync._get_db("site")
+try:
+    lease_conn.execute("BEGIN IMMEDIATE")
+    durable_sync.enqueue_event(
+        lease_conn, lease_source_id, "test.lease", {"probe": True}
+    )
+    lease_conn.commit()
+except Exception:
+    lease_conn.rollback()
+    raise
+finally:
+    lease_conn.close()
+
+old_owner = durable_sync._claim_next("site")
+lease_conn = durable_sync._get_db("site")
+try:
+    lease_conn.execute(
+        "UPDATE sync_outbox SET locked_until=0 WHERE event_id=?",
+        (old_owner["event_id"],),
+    )
+    lease_conn.commit()
+finally:
+    lease_conn.close()
+
+new_owner = durable_sync._claim_next("site")
+stale_failure = durable_sync._mark_failed(
+    "site", old_owner, RuntimeError("late failure from stale worker")
+)
+stale_success = durable_sync._mark_delivered(
+    "site", old_owner["event_id"], old_owner["lease_token"]
+)
+lease_status = scalar(
+    "site", "SELECT status FROM sync_outbox WHERE event_id=?",
+    (old_owner["event_id"],),
+)
+lease_token_now = scalar(
+    "site", "SELECT lease_token FROM sync_outbox WHERE event_id=?",
+    (old_owner["event_id"],),
+)
+check(
+    "worker قدیمی پس از واگذاری lease نمی‌تواند وضعیت worker جدید را بازنویسی کند",
+    old_owner is not None and new_owner is not None
+    and old_owner["lease_token"] != new_owner["lease_token"]
+    and not stale_failure and not stale_success
+    and lease_status == "processing"
+    and lease_token_now == new_owner["lease_token"],
+)
+check(
+    "مالک جدید lease می‌تواند رویداد را نهایی کند",
+    durable_sync._mark_delivered(
+        "site", new_owner["event_id"], new_owner["lease_token"]
+    )
+    and scalar(
+        "site", "SELECT status FROM sync_outbox WHERE event_id=?",
+        (new_owner["event_id"],),
+    ) == "delivered",
+)
+
 failed = [name for name, passed in checks if not passed]
 print(f"\nTotal: {len(checks)} | Passed: {len(checks)-len(failed)} | Failed: {len(failed)}")
 for name in failed:
