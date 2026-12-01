@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -423,6 +424,88 @@ check(
         (new_owner["event_id"],),
     ) == "delivered",
 )
+
+# Upgrade a pre-lease Outbox database and backfill existing result/edit versions once.
+legacy_path = ROOT / "legacy-outbox.sqlite3"
+legacy_conn = sqlite3.connect(legacy_path)
+legacy_conn.execute(
+    """CREATE TABLE sync_outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        signal_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at REAL NOT NULL DEFAULT 0,
+        locked_until REAL,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+    )"""
+)
+legacy_conn.executemany(
+    """INSERT INTO sync_outbox
+       (event_id, signal_id, event_type, payload_json, status, created_at)
+       VALUES (?, ?, ?, ?, 'delivered', ?)""",
+    [
+        (
+            "legacy-edit-old", 990001, "signal.edited",
+            '{"fields":{"coin":"$OLD","risk_level":"low"}}',
+            "2026-01-01T10:00:00+00:00",
+        ),
+        (
+            "legacy-edit-new", 990001, "signal.edited",
+            '{"fields":{"coin":"$NEW"}}',
+            "2026-01-01T10:00:01+00:00",
+        ),
+        (
+            "legacy-result-old", 990002, "signal.result",
+            '{"result_key":"loss"}',
+            "2026-01-01T10:00:00+00:00",
+        ),
+        (
+            "legacy-result-new", 990002, "signal.result",
+            '{"result_key":"win_2x"}',
+            "2026-01-01T10:00:02+00:00",
+        ),
+    ],
+)
+legacy_conn.commit()
+durable_sync.ensure_tables(legacy_conn)
+legacy_conn.commit()
+legacy_columns = {
+    row[1] for row in legacy_conn.execute("PRAGMA table_info(sync_outbox)").fetchall()
+}
+legacy_versions = {
+    (row[0], row[1]): (row[2], row[3])
+    for row in legacy_conn.execute(
+        "SELECT signal_id, field_name, version_at, event_id FROM sync_field_versions"
+    ).fetchall()
+}
+check(
+    "مهاجرت Outbox قدیمی ستون lease و آخرین نسخه فیلدها را می‌سازد",
+    "lease_token" in legacy_columns
+    and legacy_versions.get((990001, "coin"))
+        == ("2026-01-01T10:00:01+00:00", "legacy-edit-new")
+    and legacy_versions.get((990001, "risk_level"))
+        == ("2026-01-01T10:00:00+00:00", "legacy-edit-old")
+    and legacy_versions.get((990002, "result"))
+        == ("2026-01-01T10:00:02+00:00", "legacy-result-new"),
+)
+durable_sync.ensure_tables(legacy_conn)
+legacy_conn.commit()
+legacy_version_count = legacy_conn.execute(
+    "SELECT COUNT(*) FROM sync_field_versions"
+).fetchone()[0]
+check(
+    "اجرای دوباره مهاجرت نسخه‌ها داده‌ی تکراری یا بازنویسی ایجاد نمی‌کند",
+    legacy_version_count == 3
+    and legacy_conn.execute(
+        "SELECT value FROM sync_schema_meta WHERE key='field_versions_backfilled_v1'"
+    ).fetchone()[0] == "done",
+)
+legacy_conn.close()
 
 failed = [name for name, passed in checks if not passed]
 print(f"\nTotal: {len(checks)} | Passed: {len(checks)-len(failed)} | Failed: {len(failed)}")
