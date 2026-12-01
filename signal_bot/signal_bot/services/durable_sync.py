@@ -361,6 +361,8 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
 
 def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
     from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.site import signals as site_signals
     from signal_bot.services import results
     from signal_bot.services.site_sync import site_result_to_bot_key
 
@@ -368,6 +370,16 @@ def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
     key = site_result_to_bot_key(
         payload.get("result_text") or "", payload.get("outcome_status") or "open"
     )
+
+    # A legacy/site-origin signal may predate the durable create event. Do not
+    # recreate it when a source-side tombstone already records its deletion.
+    source_conn = get_site_db()
+    try:
+        source_deleted = _has_tombstone(source_conn, "site", site_id)
+        source_row = site_signals.get_by_id_full(site_id)
+    finally:
+        source_conn.close()
+
     conn = get_bot_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -382,20 +394,53 @@ def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
     finally:
         conn.close()
 
+    if source_deleted or deleted:
+        conn = get_bot_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _record_inbox(conn, event, "site", bot_id)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
     if bot_id is None:
-        if deleted:
-            conn = get_bot_db()
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                _record_inbox(conn, event, "site", None)
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
-            return
-        raise RuntimeError(f"Bot counterpart for site#{site_id} does not exist yet")
+        if source_row is None or source_row.get("owner_telegram_id") is None:
+            raise RuntimeError(f"Site source row for site#{site_id} is missing or has no owner")
+
+        # Legacy self-heal: atomically create the bot counterpart + inbox receipt
+        # before applying the result. The deterministic derived event id makes
+        # concurrent retries idempotent and avoids an extra public create event.
+        synthetic_create = {
+            "event_id": f"{event['event_id']}:legacy-create",
+            "signal_id": site_id,
+            "event_type": "signal.created",
+        }
+        create_payload = {
+            "owner_telegram_id": source_row["owner_telegram_id"],
+            "caller_name": source_row.get("caller_name"),
+            "coin": source_row.get("coin") or "",
+            "direction": source_row.get("direction"),
+            "note": source_row.get("note") or "",
+            "channel": source_row.get("channel") or "alt",
+            "risk_level": source_row.get("risk_level") or "low",
+            "created_at": source_row.get("created_at"),
+        }
+        _apply_site_create_to_bot(synthetic_create, create_payload)
+
+        conn = get_bot_db()
+        try:
+            row = conn.execute(
+                "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+            ).fetchone()
+            bot_id = row[0] if row else None
+        finally:
+            conn.close()
+        if bot_id is None:
+            raise RuntimeError(f"Could not self-heal bot counterpart for site#{site_id}")
 
     if key == "open":
         conn = get_bot_db()
