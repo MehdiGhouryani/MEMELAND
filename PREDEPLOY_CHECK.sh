@@ -73,6 +73,11 @@ echo "✅ Syntax جاوااسکریپت: $JS_COUNT فایل"
 bash -n "$ROOT_DIR/APPLY.sh"
 echo "✅ اسکریپت قدیمی APPLY از نظر Syntax معتبر است"
 
+if [[ -f "$ROOT_DIR/deploy/scripts/activate_release.sh" ]]; then
+  bash -n "$ROOT_DIR/deploy/scripts/activate_release.sh"
+  echo "✅ اسکریپت فعال‌سازی Release از نظر Syntax معتبر است"
+fi
+
 if [[ "$MODE" == "--integration" ]]; then
   echo "🧪 اجرای تست یکپارچه روی دیتابیس موقت..."
   (
