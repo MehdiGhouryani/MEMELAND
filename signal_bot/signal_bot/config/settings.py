@@ -244,6 +244,8 @@ def _validate_production_storage_paths() -> None:
         raw = str(raw_path or "").strip()
         if not raw or raw == ":memory:" or raw.startswith("file:"):
             sys.exit(f"❌ {name} باید در Production یک مسیر فایل پایدار باشد.")
+        if not Path(raw).expanduser().is_absolute():
+            sys.exit(f"❌ {name} در Production باید مسیر مطلق باشد.")
         resolved = Path(raw).expanduser().resolve()
         if _is_within_directory(resolved, RELEASE_ROOT):
             sys.exit(
@@ -255,7 +257,10 @@ def _validate_production_storage_paths() -> None:
     if len(resolved_files) != len(set(resolved_files)):
         sys.exit("❌ مسیر فایل‌های دیتابیس و Persistence باید از یکدیگر جدا باشند.")
 
-    upload_dir = Path(UPLOAD_STORAGE_DIR).expanduser().resolve()
+    upload_raw = str(UPLOAD_STORAGE_DIR or "").strip()
+    if not upload_raw or not Path(upload_raw).expanduser().is_absolute():
+        sys.exit("❌ UPLOAD_STORAGE_DIR در Production باید یک مسیر مطلق و پایدار باشد.")
+    upload_dir = Path(upload_raw).expanduser().resolve()
     if _is_within_directory(upload_dir, RELEASE_ROOT):
         sys.exit(
             f"❌ UPLOAD_STORAGE_DIR داخل پوشه Release قرار دارد: {upload_dir}؛ "
