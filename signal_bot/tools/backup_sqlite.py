@@ -477,6 +477,10 @@ def create_backup(destination: Path, service_name: str = "memeland.service") -> 
     _assert_service_stopped(service_name)
 
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(destination, 0o700)
+    except OSError:
+        pass
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     final_dir = destination / f"memeland-{stamp}"
     temp_dir = Path(tempfile.mkdtemp(prefix=".memeland-backup-", dir=destination))
