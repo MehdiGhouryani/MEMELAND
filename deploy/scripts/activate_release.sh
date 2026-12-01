@@ -121,7 +121,7 @@ if ! runuser -u "$SERVICE_USER" -- env \
 fi
 
 # Atomic symlink replacement: readers see either the old or the new release.
-NEXT_LINK="$ROOT/.current.next.$"
+NEXT_LINK="$ROOT/.current.next.$BASHPID"
 cleanup() { rm -f "$NEXT_LINK"; }
 trap cleanup EXIT
 if ! ln -s "$NEW_RELEASE" "$NEXT_LINK"; then
@@ -149,7 +149,7 @@ fi
 
 echo "New release failed health check; rolling code pointer back." >&2
 systemctl stop "$SERVICE" || true
-ROLLBACK_LINK="$ROOT/.current.rollback.$$"
+ROLLBACK_LINK="$ROOT/.current.rollback.$BASHPID"
 ln -s "$OLD_RELEASE" "$ROLLBACK_LINK"
 mv -Tf "$ROLLBACK_LINK" "$CURRENT_LINK"
 if systemctl start "$SERVICE"; then
