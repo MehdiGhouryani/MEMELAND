@@ -16,7 +16,7 @@ from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.config import settings
 from signal_bot.db import connection as bot_db, users_repo, signals_repo, notify_db
 from signal_bot.site import db as site_db, routes as site_routes, ratings, signals, validation as V
-from signal_bot.services import price_feed
+from signal_bot.services import price_feed, worker_monitor
 bot_db.init_db(); site_db.init_db(); notify_db.init_db()
 for uid, n in [(600, "rated"), (601, "rater"), (602, "botonly"), (603, "idle"), (556, "guard")]:
     users_repo.register_user(uid, n, n.title())
@@ -42,6 +42,12 @@ def init_data(uid, first):
 
 
 async def main():
+    worker_monitor.reset_for_tests()
+    worker_monitor.set_scheduler_available(True)
+    for worker_name in worker_monitor.REQUIRED_WORKERS:
+        worker_monitor.register_worker(worker_name, interval_sec=1, first_delay_sec=0)
+        worker_monitor.record_started(worker_name)
+        worker_monitor.record_success(worker_name)
     app = web.Application(client_max_size=10 * 1024 * 1024); site_routes.register(app)
     srv = TestServer(app); await srv.start_server(); cli = TestClient(srv); await cli.start_server()
     try:
@@ -209,6 +215,7 @@ async def main():
             await bc.close(); await bsrv.close()
     finally:
         await cli.close(); await srv.close()
+        worker_monitor.reset_for_tests()
 
 
 if __name__ == "__main__":
