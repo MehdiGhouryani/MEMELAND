@@ -11,6 +11,7 @@ import re
 import sqlite3
 from pathlib import Path
 import time
+from contextlib import closing
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -1515,10 +1516,10 @@ def _sqlite_read_check(database_path: str) -> bool:
     try:
         path = Path(database_path).expanduser().resolve()
         uri = path.as_uri() + "?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as conn:
             row = conn.execute("SELECT 1").fetchone()
         return row == (1,)
-    except (OSError, ValueError, sqlite3.Error, TypeError):
+    except (OSError, ValueError, sqlite3.Error, TypeError, RuntimeError):
         return False
 
 
