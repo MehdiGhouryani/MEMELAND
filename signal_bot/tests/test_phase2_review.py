@@ -1,6 +1,6 @@
 """
 بازبینی فاز ۲ — رگرسیون برای: helper که ادمین نیست، هویت تأییدنشده بدون حق ثبت، جعل caller_name،
-IPN (لاگ تشخیصی، بدنه‌ی خصمانه، سقف بدنه)، و تشخیص نام بات.
+غیرفعال‌بودن صریح IPN در محصول فعلی، و تشخیص نام بات.
 اجرا (از پوشه‌ی signal_bot):  python3 tests/test_phase2_review.py
 """
 import os, sys, json, hmac, hashlib, time, asyncio, tempfile
@@ -18,9 +18,8 @@ from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.config import settings
 from signal_bot.db import connection as bot_db, users_repo
 from signal_bot.site import db as site_db, routes as site_routes, auth as site_auth, signals
-from signal_bot.services import ipn_signature as S, bot_identity
+from signal_bot.services import bot_identity
 from signal_bot.web import ipn_server
-from signal_bot.logger import LOG_FILE
 bot_db.init_db(); site_db.init_db()
 settings.setup_logging()
 PASS = FAIL = 0
@@ -41,10 +40,6 @@ def init_data(uid, first):
     sec = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
     f["hash"] = hmac.new(sec, chk.encode(), hashlib.sha256).hexdigest()
     return urlencode(f)
-
-
-def sign_js(payload):
-    return hmac.new(SECRET.encode(), S._canon(payload, False).encode(), hashlib.sha512).hexdigest()
 
 
 class _Me:
@@ -110,33 +105,19 @@ async def main():
         row = next((x for x in feed if x.get("coin") == "$NAMEA"), {})
         check("ادمین می‌تواند نام ثبت‌کننده بدهد (رگرسیون)", row.get("caller_name") == "Team Alpha", repr(row.get("caller_name")))
 
-        print("=== IPN: لاگ تشخیصی واقعاً نوشته می‌شود")
+        print("=== IPN: غیرفعال‌بودن قابلیت پرداخت در نسخه فعلی")
+        check("پرداخت خودکار در تنظیمات محصول خاموش است",
+              settings.NOWPAYMENTS_IPN_ENABLED is False)
         ipn_app = ipn_server.create_web_app(bot=None)
-        isrv = TestServer(ipn_app); await isrv.start_server(); icli = TestClient(isrv); await icli.start_server()
+        isrv = TestServer(ipn_app); await isrv.start_server()
+        icli = TestClient(isrv); await icli.start_server()
         try:
-            body = {"payment_id": 1, "payment_status": "waiting", "order_id": "other_1", "price_amount": 1e-7}
-            raw = json.dumps(body).encode()  # غیرکانونیکال (کلیدها مرتب نیستند) ⇒ باید کانونیکال js-sorted تطبیق بدهد
-            before = os.path.getsize(LOG_FILE) if os.path.exists(LOG_FILE) else 0
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=raw, headers={"x-nowpayments-sig": sign_js(body)})
-            check("امضای JS ⇒ ۲۰۰", r.status == 200, str(r.status))
-            with open(LOG_FILE, "rb") as fh:
-                fh.seek(before); fresh = fh.read().decode("utf-8", "replace")
-            check("خط «IPN sig ok: variant=js-sorted» در bot.log", "IPN sig ok: variant=js-sorted" in fresh)
-
-            print("=== IPN: بدنه‌ی خصمانه ⇒ ۴۰۱ (نه ۵۰۰)")
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=b'{"order_id":"x","d":"\\ud800"}', headers={"x-nowpayments-sig": "0" * 128})
-            check("surrogate ⇒ ۴۰۱", r.status == 401, str(r.status))
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=b"[" * 5000 + b"]" * 5000, headers={"x-nowpayments-sig": "0" * 128})
-            check("تودرتوی عمیق ⇒ ۴۰۱", r.status == 401, str(r.status))
-            print("=== IPN: سقف بدنه ۶۴KB")
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=b'{"a":"' + b"x" * (200 * 1024) + b'"}', headers={"x-nowpayments-sig": "0" * 128})
-            check("بدنه‌ی ۲۰۰KB ⇒ ۴۱۳ قبل از امضا", r.status == 413, str(r.status))
-            async def _chunks():
-                yield b"x" * (70 * 1024)
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=_chunks(), headers={"x-nowpayments-sig": "0" * 128})
-            check("بدنه‌ی بزرگ بدون Content-Length ⇒ ۴۱۳", r.status == 413, str(r.status))
-            r = await icli.post(settings.IPN_WEBHOOK_PATH, data=raw, headers={"x-nowpayments-sig": sign_js(body)})
-            check("بدنه‌ی کوچک معتبر همچنان ⇒ ۲۰۰", r.status == 200, str(r.status))
+            r = await icli.post(
+                settings.IPN_WEBHOOK_PATH,
+                json={"payment_id": "must-not-be-processed"},
+                headers={"x-nowpayments-sig": "0" * 128},
+            )
+            check("با وجود Secret، مسیر IPN ثبت نشده و 404 می‌دهد", r.status == 404, str(r.status))
         finally:
             await icli.close(); await isrv.close()
 
