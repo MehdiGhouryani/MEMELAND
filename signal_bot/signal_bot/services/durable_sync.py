@@ -89,7 +89,7 @@ def enqueue_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
     return event_id
 
 
-def ensure_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
+def ensure_event(conn, signal_id: int, event_type: str, payload: dict, *, requeue_delivered: bool = False) -> str:
     """Return a matching existing event or enqueue one for legacy records."""
     ensure_tables(conn)
     encoded = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
@@ -99,8 +99,8 @@ def ensure_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
         (int(signal_id), str(event_type)),
     ).fetchone()
     if row and row[1] == encoded:
-        if row[2] == "delivered":
-            # A delivered receipt may still need to repair a lost reverse link.
+        if row[2] == "delivered" and requeue_delivered:
+            # Create events may be replayed solely to repair a lost reverse link.
             conn.execute(
                 """UPDATE sync_outbox SET status='pending', next_attempt_at=0,
                    locked_until=NULL, last_error=NULL
