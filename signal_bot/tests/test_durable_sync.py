@@ -268,6 +268,52 @@ check(
     and scalar("bot", "SELECT COUNT(*) FROM signals WHERE site_signal_id=?", (SITE_ID,)) == 0,
 )
 
+# Legacy site edits predate the durable create event; the edit must self-heal first.
+LEGACY_SITE_USER = USER_ID + 1
+LEGACY_SITE_ID = site_signals.create_signal(
+    owner_telegram_id=LEGACY_SITE_USER, caller_name="Legacy Site", coin="$LEGACY",
+)
+site_signals.edit_signal(LEGACY_SITE_ID, coin="$LEGACY-EDITED", risk_level="high")
+legacy_site_stats = durable_sync.process_pending_events(10)
+legacy_site_bot_id = signals_repo.get_by_site_id(LEGACY_SITE_ID)
+legacy_site_bot = signals_repo.get_signal_owner(legacy_site_bot_id) if legacy_site_bot_id else None
+check(
+    "ویرایش رکورد Legacy سایت، counterpart ربات را خودکار ایجاد می‌کند",
+    legacy_site_stats["delivered"] >= 1 and legacy_site_bot_id is not None
+    and legacy_site_bot is not None
+    and legacy_site_bot[1] == "$LEGACY-EDITED" and legacy_site_bot[7] == "high",
+    str(legacy_site_stats),
+)
+
+# Legacy bot approvals may predate any durable create event; result delivery self-heals.
+LEGACY_BOT_USER = USER_ID + 2
+users_repo.register_user(LEGACY_BOT_USER, "legacybot", "Legacy Bot")
+LEGACY_BOT_ID = signals_repo.insert_signal(
+    LEGACY_BOT_USER, "$LEGACY-BOT", description="created before durable outbox"
+)
+conn = bot_db.get_db()
+try:
+    conn.execute(
+        "UPDATE signals SET status='approved' WHERE id=?",
+        (LEGACY_BOT_ID,),
+    )
+    conn.commit()
+finally:
+    conn.close()
+legacy_result = results.apply_result(LEGACY_BOT_ID, "win_2x", set_by_user_id=1)
+legacy_bot_stats = durable_sync.process_pending_events(10)
+legacy_site_id = site_signals.get_id_by_bot_signal_id(LEGACY_BOT_ID)
+legacy_site_row = site_signals.get_by_id_full(legacy_site_id) if legacy_site_id else None
+check(
+    "نتیجه‌ی Legacy بات، سیگنال سایت را خودکار ایجاد و نتیجه را منتقل می‌کند",
+    legacy_result.get("ok") and legacy_bot_stats["delivered"] >= 1
+    and legacy_site_id is not None and legacy_site_row is not None
+    and site_sync.site_result_to_bot_key(
+        legacy_site_row.get("result") or "", legacy_site_row.get("outcome_status") or "open"
+    ) == "win_2x",
+    str(legacy_bot_stats),
+)
+
 pending = durable_sync.pending_counts()
 check("پس از بازیابی، هر دو Outbox خالی‌اند", pending == {"bot": 0, "site": 0}, str(pending))
 
