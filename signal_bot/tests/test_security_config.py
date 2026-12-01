@@ -14,6 +14,8 @@ CODE = "from signal_bot.config import settings; settings.validate()"
 
 def run_case(name: str, overrides: dict[str, str], should_pass: bool) -> bool:
     env = os.environ.copy()
+    for key in ("DB_FILE", "SITE_DB_FILE", "NOTIFY_DB_FILE", "PERSISTENCE_FILE", "UPLOAD_STORAGE_DIR"):
+        env.pop(key, None)
     env.update({
         "BOT_TOKEN": "123456:LOCAL-SECURITY-TEST-TOKEN",
         "MEMELAND_ENV": "production",
