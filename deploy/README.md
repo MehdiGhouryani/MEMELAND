@@ -1,0 +1,182 @@
+# MEMELAND Production Deployment Runbook
+
+این مسیر استقرار برای یک سرویس واحد Telegram Long Polling + aiohttp + SQLite طراحی شده است. اجرای چند Instance مجاز نیست: polling، قفل‌های درون‌پردازه‌ای و SQLite محلی برای چند Replica هماهنگ نشده‌اند.
+
+## 1. Layout سرور
+
+نمونهٔ استاندارد مسیرها:
+
+~~~text
+/opt/memeland/
+├── current -> /opt/memeland/releases/<active-release>
+└── releases/
+    ├── <release-id-1>/
+    └── <release-id-2>/
+
+/etc/memeland/memeland.env              # Secret/config; خارج از Git
+/var/lib/memeland/data/                 # سه SQLite + bot_state.pkl
+/var/lib/memeland/uploads/              # UPLOAD_STORAGE_DIR
+/var/log/memeland/                      # bot.log و rotation
+/var/backups/memeland/                  # بکاپ‌های کامل و خارج از Release
+~~~
+
+کاربر سیستم‌عامل را بسازید و دسترسی‌ها را محدود کنید:
+
+~~~bash
+sudo useradd --system --home /opt/memeland --shell /usr/sbin/nologin memeland
+sudo install -d -o memeland -g memeland -m 0750 \
+  /opt/memeland/releases /var/lib/memeland/data \
+  /var/lib/memeland/uploads /var/log/memeland /var/backups/memeland
+sudo install -d -o root -g memeland -m 0750 /etc/memeland
+sudo install -o root -g memeland -m 0640 /dev/null /etc/memeland/memeland.env
+~~~
+
+مقادیر واقعی را با ویرایشگر امن در فایل **/etc/memeland/memeland.env** بنویسید. فایل باید شامل حداقل **MEMELAND_ENV=production**، **BOT_TOKEN**، **ADMIN_IDS**، **SITE_URL**، **IPN_WEBHOOK_HOST=127.0.0.1** و مسیرهای مطلق زیر باشد:
+
+~~~dotenv
+MEMELAND_ENV=production
+BOT_TOKEN=<secret>
+ADMIN_IDS=<numeric ids>
+SITE_URL=https://your-domain.example
+IPN_WEBHOOK_HOST=127.0.0.1
+IPN_WEBHOOK_PORT=8443
+TRUSTED_PROXY_IPS=127.0.0.1,::1
+DB_FILE=/var/lib/memeland/data/signals.db
+SITE_DB_FILE=/var/lib/memeland/data/site.db
+NOTIFY_DB_FILE=/var/lib/memeland/data/notify.db
+PERSISTENCE_FILE=/var/lib/memeland/data/bot_state.pkl
+UPLOAD_STORAGE_DIR=/var/lib/memeland/uploads
+WEBAPP_AUTH_MAX_AGE_SECONDS=3600
+~~~
+
+مجوز فایل را کنترل کنید: **sudo chown root:memeland /etc/memeland/memeland.env && sudo chmod 0640 /etc/memeland/memeland.env**. هرگز فایل .env واقعی یا Token را در Release، Git یا لاگ قرار ندهید.
+
+## 2. ساخت Release
+
+هر نسخه باید پوشهٔ مستقل و تغییرناپذیر داشته باشد. حداقل این اجزا باید کنار هم باشند:
+
+- **signal_bot/**
+- **memeland_site/**
+- **PREDEPLOY_CHECK.sh**
+- **APPLY.sh**
+- **deploy/**
+
+نمونهٔ شناسهٔ Release می‌تواند SHA کامل Commit باشد. فایل‌های داده و .env را از Release کپی نکنید. بعد از انتقال سورس، مالکیت Release را طوری تنظیم کنید که کاربر سرویس فقط بخواند:
+
+~~~bash
+sudo chown -R root:root /opt/memeland/releases/<release-id>
+sudo chmod -R u=rwX,go=rX /opt/memeland/releases/<release-id>
+~~~
+
+CI باید برای همان Commit موفق باشد. روی سرور نیز Python 3.10 یا بالاتر، python3-venv، curl و systemd لازم‌اند. Node فقط برای اجرای کامل PREDEPLOY_CHECK.sh لازم است؛ CI پیش از انتشار همین بررسی را انجام می‌دهد.
+
+## 3. اولین نصب (Bootstrap)
+
+این رویه فقط برای اولین نصب است؛ برای Release بعدی از اسکریپت مرحلهٔ 4 استفاده کنید.
+
+1. وابستگی‌ها را در همان Release نصب کنید:
+
+~~~bash
+cd /opt/memeland/releases/<release-id>
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r signal_bot/requirements.txt
+~~~
+
+2. Environment و تنظیمات را پیش از شروع سرویس اعتبارسنجی کنید:
+
+~~~bash
+sudo -u memeland env \
+  MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  MEMELAND_LOG_DIR=/var/log/memeland \
+  PYTHONPATH=/opt/memeland/releases/<release-id>/signal_bot \
+  /opt/memeland/releases/<release-id>/.venv/bin/python \
+  -c 'from signal_bot.config import settings; settings.validate()'
+~~~
+
+3. **داده‌های موجود را مهاجرت کورکورانه نکنید.** قبل از شروع، محل واقعی دیتابیس‌های فعلی، bot_state.pkl و هر دو پوشهٔ Upload را شناسایی کنید. آن‌ها را به مسیرهای پایدار منتقل نکنید مگر این‌که یک Full Backup مستقل گرفته شده، checksumها ثبت شده و فایل مقصد با منبع مقایسه شده باشد. اسکریپت migration آپلود فقط Copy می‌کند و Source را حذف نمی‌کند.
+4. لینک اولیه را بسازید:
+
+~~~bash
+sudo ln -s /opt/memeland/releases/<release-id> /opt/memeland/current
+~~~
+
+5. Unit را نصب کنید:
+
+~~~bash
+sudo install -o root -g root -m 0644 \
+  /opt/memeland/current/deploy/systemd/memeland.service \
+  /etc/systemd/system/memeland.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now memeland.service
+sudo systemctl status memeland.service --no-pager
+curl --fail http://127.0.0.1:8443/healthz
+~~~
+
+Nginx/Caddy باید TLS را terminate کند و فقط به 127.0.0.1:8443 Proxy کند. پورت 8443 را مستقیماً در اینترنت باز نکنید.
+
+## 4. فعال‌سازی Release بعدی
+
+اسکریپت زیر فقط روی سرور Production، به‌عنوان root، با --confirm اجرا می‌شود. این اسکریپت:
+- Release جدید را در مسیر مستقل می‌سازد و Virtualenv مخصوص همان Release ایجاد می‌کند.
+- تنظیمات Production را پیش از توقف سرویس اعتبارسنجی می‌کند.
+- سرویس را متوقف می‌کند و Full Backup می‌گیرد: سه SQLite، فایل Persistence و آپلودهای جاری و Legacy.
+- لینک current را اتمیک عوض می‌کند، سرویس را راه می‌اندازد و /healthz را بررسی می‌کند.
+- در شکست Health Check، فقط Pointer کد را به Release قبلی برمی‌گرداند؛ داده‌ها را خودکار Restore نمی‌کند.
+- Release و Backupهای قبلی را خودکار حذف نمی‌کند.
+
+~~~bash
+sudo /opt/memeland/current/deploy/scripts/activate_release.sh \
+  /opt/memeland/releases/<new-release-id> --confirm
+~~~
+
+برای جلوگیری از ابهام، اسکریپت به فعال‌بودن سرویس قبلی نیاز دارد و فعلاً IPN_WEBHOOK_HOST=127.0.0.1 را برای Health Check مستقیم می‌خواهد.
+
+## 5. Backup و Restore
+
+برای Full Backup باید بات متوقف باشد؛ SQLite Online Backup API سازگاری دیتابیس را حفظ می‌کند و فایل Persistence و پوشه‌های Upload نیز کپی و Hash می‌شوند. نمونهٔ دستی (در حالی که سرویس متوقف است):
+
+~~~bash
+sudo systemctl stop memeland.service
+sudo -u memeland env \
+  MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  MEMELAND_LEGACY_UPLOAD_DIR=/opt/memeland/current/memeland_site/static/uploads \
+  /opt/memeland/current/.venv/bin/python \
+  /opt/memeland/current/signal_bot/tools/backup_sqlite.py \
+  backup --destination /var/backups/memeland --service-stopped
+sudo systemctl start memeland.service
+~~~
+
+سپس Verify را اجرا کنید:
+
+~~~bash
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  /opt/memeland/current/.venv/bin/python \
+  /opt/memeland/current/signal_bot/tools/backup_sqlite.py \
+  verify --backup-dir /var/backups/memeland/<backup-folder>
+~~~
+
+نسخهٔ جدید Manifest با format_version=2 می‌سازد. نسخهٔ قدیمی دیتابیس‌محور (v1) همچنان قابل Verify است، اما طبیعتاً Persistence و Upload را ندارد.
+
+**Restore عملیاتی خودکار نیست.** قبل از Restore، سرویس را متوقف کنید، از وضعیت فعلی یک کپی جدا بگیرید، محتویات Backup را Verify کنید، سپس هر ۳ دیتابیس، bot_state.pkl و پوشه‌های Upload را به مسیرهای دقیق .env برگردانید. پس از Restore مجوزها را به کاربر memeland بدهید و /healthz، /diag، Bot Polling و بازشدن عکس‌های قدیمی را بررسی کنید. هیچ‌گاه یک دیتابیس قدیمی را روی نسخهٔ جدید بدون تطبیق Schema/Compatibility بازگردانی نکنید.
+
+## 6. Rollback
+
+Rollback کد، تغییرات دیتابیس را برنمی‌گرداند. قبل از هر Deployment، Backup کامل گرفته می‌شود؛ اگر Release جدید Schema را تغییر داده باشد، راه‌اندازی Release قدیمی ممکن است بدون Restore داده سازگار نباشد. ابتدا به‌صورت دستی با توقف سرویس، Pointer را به Release قبلی برگردانید و سپس Start/Health Check کنید. Restore داده فقط پس از Verify نسخهٔ پشتیبان و توقف سرویس انجام شود.
+
+در خطاها، وضعیت را از این نقاط بگیرید:
+
+~~~bash
+sudo systemctl status memeland.service --no-pager
+sudo journalctl -u memeland.service -n 200 --no-pager
+curl -i http://127.0.0.1:8443/healthz
+~~~
+
+هیچ retention/delete خودکاری برای Release، Backup یا فایل Upload در این فاز فعال نشده است.
+
+## 7. محدودیت‌های معماری فعلی
+
+- فقط **یک** Instance از بات مجاز است (Telegram Long Polling + SQLite + حافظهٔ فرایند).
+- Backupهای این اسکریپت محلی و بدون رمزگذاری‌اند. دیسک/Volume بکاپ باید رمزگذاری شود و یک نسخهٔ خارج از همان سرور با دسترسی محدود نگهداری شود.
+- سرویس و Runbook جایگزین Staging واقعی، تست Telegram end-to-end، بررسی CSP و تمرین Restore روی ماشین جدا نیستند.
+- قبل از اجبار Branch Protection، باید نام دقیق Check مربوط به **MEMELAND CI / Syntax and regression tests** در GitHub ثبت و Required Status Check فعال شود.
