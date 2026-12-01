@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Snapshot امن سه دیتابیس SQLite با Online Backup API و آزمون بازیابی غیرمخرب."""
+"""Full, offline-consistent backup of MEMELAND databases, bot state and local uploads."""
 from __future__ import annotations
 
 import argparse
@@ -8,12 +8,15 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 APP_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = APP_ROOT.parent
 sys.path.insert(0, str(APP_ROOT))
 from signal_bot.config import settings  # noqa: E402
 
@@ -21,6 +24,14 @@ DATABASES = {
     "signals": Path(settings.DB_FILE),
     "site": Path(settings.SITE_DB_FILE),
     "notify": Path(settings.NOTIFY_DB_FILE),
+}
+PERSISTENCE_FILE = Path(settings.PERSISTENCE_FILE)
+UPLOAD_DIRECTORIES = {
+    "current": Path(settings.UPLOAD_STORAGE_DIR),
+    "legacy": Path(os.environ.get(
+        "MEMELAND_LEGACY_UPLOAD_DIR",
+        str(REPO_ROOT / "memeland_site" / "static" / "uploads"),
+    )),
 }
 
 
@@ -34,7 +45,7 @@ def sha256_file(path: Path) -> str:
 
 def integrity(path: Path) -> dict:
     uri = path.resolve().as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True, timeout=30) as conn:
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as conn:
         result = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
             raise RuntimeError(f"SQLite integrity_check failed for {path.name}: {result}")
@@ -45,21 +56,43 @@ def integrity(path: Path) -> dict:
     return {"integrity_check": result, "table_count": tables, "user_version": user_version}
 
 
+def _is_within(path: Path, directory: Path) -> bool:
+    try:
+        path.resolve().relative_to(directory.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def ensure_external_destination(path: Path) -> Path:
     resolved = path.expanduser().resolve()
+    if _is_within(resolved, REPO_ROOT):
+        raise ValueError(f"Backup destination must be outside source tree {REPO_ROOT}: {resolved}")
+    for name, source in UPLOAD_DIRECTORIES.items():
+        if source.exists() and _is_within(resolved, source):
+            raise ValueError(f"Backup destination must not be inside {name} upload storage: {source}")
+    for source in (*DATABASES.values(), PERSISTENCE_FILE):
+        if resolved == source.expanduser().resolve():
+            raise ValueError(f"Backup destination conflicts with source file: {source}")
+    return resolved
+
+
+def _safe_manifest_path(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative:
+        raise ValueError("Backup manifest contains an empty artifact path")
+    posix = PurePosixPath(relative)
+    if posix.is_absolute() or any(part in ("", ".", "..") for part in posix.parts):
+        raise ValueError(f"Unsafe artifact path in backup manifest: {relative!r}")
+    target = root.joinpath(*posix.parts)
     try:
-        resolved.relative_to(APP_ROOT.resolve())
-    except ValueError:
-        return resolved
-    raise ValueError(f"Backup destination must be outside source tree {APP_ROOT}: {resolved}")
+        target.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise ValueError(f"Artifact path escapes backup directory: {relative!r}") from exc
+    return target
 
 
-def verify_backup(backup_dir: Path) -> dict:
-    backup_dir = backup_dir.expanduser().resolve()
-    manifest_path = backup_dir / "manifest.json"
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f"manifest.json not found in {backup_dir}")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+def _verify_v1(backup_dir: Path, manifest: dict) -> dict:
+    """Read old database-only backups for backwards-compatible verification."""
     files = manifest.get("files")
     required = {"signals.sqlite3", "site.sqlite3", "notify.sqlite3"}
     if (
@@ -72,40 +105,230 @@ def verify_backup(backup_dir: Path) -> dict:
 
     verified = []
     with tempfile.TemporaryDirectory(prefix="memeland-restore-check-") as temp:
-        restore_dir = Path(temp)
         for item in files:
             name = item["name"]
-            if Path(name).name != name or name not in required:
-                raise ValueError(f"Unsafe filename in backup manifest: {name!r}")
-            source = backup_dir / name
-            if not source.is_file():
-                raise FileNotFoundError(f"Backup file missing: {name}")
+            source = _safe_manifest_path(backup_dir, name)
+            if name not in required or source.is_symlink() or not source.is_file():
+                raise FileNotFoundError(f"Backup database missing or unsafe: {name}")
             digest = sha256_file(source)
             if digest != item.get("sha256"):
                 raise ValueError(f"Checksum mismatch: {name}")
-            restored = restore_dir / name
+            restored = Path(temp) / name
             shutil.copy2(source, restored)
-            health = integrity(restored)
-            verified.append({"name": name, "sha256": digest, **health})
-    return {"backup_dir": str(backup_dir), "verified": verified}
+            verified.append({"name": name, "sha256": digest, **integrity(restored)})
+    return {"format_version": 1, "verified_databases": verified, "verified_artifacts": 0}
 
 
-def create_backup(destination: Path) -> Path:
+def verify_backup(backup_dir: Path) -> dict:
+    backup_dir = backup_dir.expanduser().resolve()
+    if backup_dir.is_symlink() or not backup_dir.is_dir():
+        raise ValueError("Backup directory must be a real directory, not a symlink")
+    manifest_path = backup_dir / "manifest.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise FileNotFoundError(f"manifest.json not found or unsafe in {backup_dir}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    version = manifest.get("format_version")
+    if version == 1:
+        return {"backup_dir": str(backup_dir), **_verify_v1(backup_dir, manifest)}
+    if version != 2:
+        raise ValueError(f"Unsupported backup format version: {version!r}")
+
+    files = manifest.get("files")
+    required = {"signals.sqlite3", "site.sqlite3", "notify.sqlite3"}
+    if (
+        not isinstance(files, list)
+        or len(files) != 3
+        or any(not isinstance(item, dict) for item in files)
+        or {item.get("name") for item in files} != required
+    ):
+        raise ValueError("Full backup manifest must contain exactly three SQLite databases")
+
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list):
+        raise ValueError("Full backup manifest has no artifact list")
+
+    verified_db = []
+    verified_artifacts = []
+    seen_paths = set()
+    expected_upload_roots = {"uploads/current", "uploads/legacy"}
+    actual_upload_roots = set()
+
+    with tempfile.TemporaryDirectory(prefix="memeland-full-restore-check-") as temp:
+        restore_root = Path(temp)
+
+        for item in files:
+            name = item["name"]
+            source = _safe_manifest_path(backup_dir, name)
+            if name not in required or source.is_symlink() or not source.is_file():
+                raise FileNotFoundError(f"Backup database missing or unsafe: {name}")
+            digest = sha256_file(source)
+            if digest != item.get("sha256"):
+                raise ValueError(f"Checksum mismatch: {name}")
+            restored = restore_root / name
+            shutil.copy2(source, restored)
+            verified_db.append({"name": name, "sha256": digest, **integrity(restored)})
+
+        for item in artifacts:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid artifact entry in backup manifest")
+            kind = item.get("kind")
+            relative = item.get("relative_path")
+            target = _safe_manifest_path(backup_dir, relative)
+            if relative in seen_paths:
+                raise ValueError(f"Duplicate artifact path: {relative}")
+            seen_paths.add(relative)
+
+            if kind == "upload_directory":
+                if relative not in expected_upload_roots:
+                    raise ValueError(f"Unexpected upload directory: {relative}")
+                actual_upload_roots.add(relative)
+                if target.is_symlink() or not target.is_dir():
+                    raise ValueError(f"Upload directory missing or unsafe: {relative}")
+                (restore_root / relative).mkdir(parents=True, exist_ok=True)
+                continue
+
+            if kind not in {"state_file", "upload_file"}:
+                raise ValueError(f"Unknown artifact kind: {kind!r}")
+            present = item.get("present")
+            if kind == "state_file" and present is False:
+                if target.exists() or target.is_symlink():
+                    raise ValueError("Manifest marks state file absent but backup contains it")
+                verified_artifacts.append({"kind": kind, "present": False})
+                continue
+            if present is not True or target.is_symlink() or not target.is_file():
+                raise FileNotFoundError(f"Backup artifact missing or unsafe: {relative}")
+
+            digest = sha256_file(target)
+            size = target.stat().st_size
+            if digest != item.get("sha256") or size != item.get("size"):
+                raise ValueError(f"Artifact checksum/size mismatch: {relative}")
+            restored = restore_root / relative
+            restored.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, restored)
+            if sha256_file(restored) != digest:
+                raise ValueError(f"Restore simulation checksum mismatch: {relative}")
+            verified_artifacts.append({
+                "kind": kind,
+                "relative_path": relative,
+                "sha256": digest,
+                "size": size,
+            })
+
+        if actual_upload_roots != expected_upload_roots:
+            raise ValueError("Full backup must include current and legacy upload directory records")
+
+    return {
+        "backup_dir": str(backup_dir),
+        "format_version": 2,
+        "verified_databases": verified_db,
+        "verified_artifacts": verified_artifacts,
+    }
+
+
+def _copy_regular_file(source: Path, target: Path, kind: str, relative: str) -> dict:
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f"Refusing symlink or non-regular source file: {source}")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    shutil.copy2(source, target)
+    source_hash = sha256_file(source)
+    if sha256_file(target) != source_hash or target.stat().st_size != source.stat().st_size:
+        raise IOError(f"Checksum/size mismatch while copying {source.name}")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return {
+        "kind": kind,
+        "name": source.name,
+        "relative_path": relative,
+        "sha256": source_hash,
+        "size": source.stat().st_size,
+        "present": True,
+    }
+
+
+def _copy_upload_tree(source: Path, target: Path, label: str, artifacts: list[dict]) -> None:
+    if source.is_symlink():
+        raise ValueError(f"Upload directory must not be a symlink: {source}")
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    artifacts.append({
+        "kind": "upload_directory",
+        "name": label,
+        "relative_path": target.relative_to(target.parents[1]).as_posix(),
+        "present": source.is_dir(),
+    })
+    if not source.exists():
+        return
+    if not source.is_dir():
+        raise ValueError(f"Upload storage path is not a directory: {source}")
+
+    for current, dirs, filenames in os.walk(source, topdown=True, followlinks=False):
+        current_path = Path(current)
+        dirs.sort()
+        filenames.sort()
+        for directory in list(dirs):
+            entry = current_path / directory
+            if entry.is_symlink():
+                raise ValueError(f"Symlink directory in upload storage: {entry}")
+        relative_dir = current_path.relative_to(source)
+        output_dir = target / relative_dir
+        output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for filename in filenames:
+            entry = current_path / filename
+            if entry.is_symlink() or not entry.is_file():
+                raise ValueError(f"Non-regular file in upload storage: {entry}")
+            relative_file = entry.relative_to(source)
+            destination = target / relative_file
+            backup_relative = destination.relative_to(target.parents[1]).as_posix()
+            artifacts.append(
+                _copy_regular_file(entry, destination, "upload_file", backup_relative)
+            )
+
+
+def _assert_service_stopped(service_name: str) -> None:
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        print("WARNING: systemctl not available; relying on --service-stopped operator attestation.")
+        return
+    try:
+        result = subprocess.run(
+            [systemctl, "is-active", "--quiet", service_name],
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"Could not verify service state for {service_name}: {exc}") from exc
+    if result.returncode == 0:
+        raise RuntimeError(
+            f"{service_name} is active. Stop it before making a consistent full backup."
+        )
+    print(f"Confirmed: {service_name} is not active (systemctl).")
+
+
+def create_backup(destination: Path, service_name: str = "memeland.service") -> Path:
     destination = ensure_external_destination(destination)
     missing = [str(path) for path in DATABASES.values() if not path.is_file()]
     if missing:
         raise FileNotFoundError("Required database(s) missing: " + ", ".join(missing))
+    for path in DATABASES.values():
+        if path.is_symlink():
+            raise ValueError(f"Database path must not be a symlink: {path}")
+    _assert_service_stopped(service_name)
 
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     final_dir = destination / f"memeland-{stamp}"
     temp_dir = Path(tempfile.mkdtemp(prefix=".memeland-backup-", dir=destination))
+    artifacts: list[dict] = []
     manifest = {
-        "format_version": 1,
+        "format_version": 2,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "method": "sqlite3.Connection.backup",
+        "consistency": "offline; operator attested service stopped and systemd checked when available",
+        "method": "sqlite3.Connection.backup + verified file copies",
         "files": [],
-        "excluded": ["bot_state.pkl (copy separately only while the bot is stopped)"],
+        "artifacts": artifacts,
     }
 
     try:
@@ -113,14 +336,10 @@ def create_backup(destination: Path) -> Path:
             target_name = f"{logical_name}.sqlite3"
             target_path = temp_dir / target_name
             source_uri = source_path.resolve().as_uri() + "?mode=ro"
-            source = sqlite3.connect(source_uri, uri=True, timeout=30)
-            target = sqlite3.connect(str(target_path), timeout=30)
-            try:
-                source.backup(target, pages=256, sleep=0.1)
-                target.commit()
-            finally:
-                target.close()
-                source.close()
+            with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source:
+                with closing(sqlite3.connect(str(target_path), timeout=30)) as target:
+                    source.backup(target, pages=256, sleep=0.1)
+                    target.commit()
 
             health = integrity(target_path)
             digest = sha256_file(target_path)
@@ -132,8 +351,31 @@ def create_backup(destination: Path) -> Path:
                 "name": target_name,
                 "source_name": source_path.name,
                 "sha256": digest,
+                "size": target_path.stat().st_size,
                 **health,
             })
+
+        state_relative = "state/bot_state.pkl"
+        if PERSISTENCE_FILE.exists():
+            artifacts.append(_copy_regular_file(
+                PERSISTENCE_FILE, temp_dir / state_relative, "state_file", state_relative
+            ))
+        else:
+            artifacts.append({
+                "kind": "state_file",
+                "name": PERSISTENCE_FILE.name,
+                "relative_path": state_relative,
+                "present": False,
+            })
+
+        upload_root = temp_dir / "uploads"
+        for label, source_dir in UPLOAD_DIRECTORIES.items():
+            _copy_upload_tree(
+                source_dir,
+                upload_root / label,
+                label,
+                artifacts,
+            )
 
         manifest_path = temp_dir / "manifest.json"
         manifest_path.write_text(
@@ -142,11 +384,16 @@ def create_backup(destination: Path) -> Path:
         )
         try:
             os.chmod(manifest_path, 0o600)
-            os.chmod(temp_dir, 0o700)
+            for directory in (temp_dir, temp_dir / "state", temp_dir / "uploads",
+                              temp_dir / "uploads" / "current", temp_dir / "uploads" / "legacy"):
+                if directory.exists():
+                    os.chmod(directory, 0o700)
         except OSError:
             pass
 
         verify_backup(temp_dir)
+        if final_dir.exists():
+            raise FileExistsError(f"Backup destination already exists: {final_dir}")
         temp_dir.rename(final_dir)
         return final_dir
     except Exception:
@@ -155,18 +402,32 @@ def create_backup(destination: Path) -> Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MEMELAND SQLite backup and restore verification")
+    parser = argparse.ArgumentParser(
+        description="MEMELAND full offline backup and non-destructive restore verification"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
-    backup_parser = sub.add_parser("backup", help="create online snapshots of SQLite databases")
-    backup_parser.add_argument("--destination", required=True, help="backup root outside the source tree")
+    backup_parser = sub.add_parser("backup", help="create a full backup while the service is stopped")
+    backup_parser.add_argument("--destination", required=True, help="backup root outside source and upload trees")
+    backup_parser.add_argument(
+        "--service-stopped",
+        action="store_true",
+        required=True,
+        help="operator attestation: memeland.service is stopped",
+    )
+    backup_parser.add_argument(
+        "--service-name", default="memeland.service",
+        help="systemd unit to check when systemctl is available",
+    )
     verify_parser = sub.add_parser("verify", help="verify hashes and simulate restore in a temporary directory")
     verify_parser.add_argument("--backup-dir", required=True)
     args = parser.parse_args()
     try:
         if args.command == "backup":
-            path = create_backup(Path(args.destination))
-            print(f"Backup created and restore-tested: {path}")
-            print("Verified databases: 3")
+            path = create_backup(Path(args.destination), service_name=args.service_name)
+            result = verify_backup(path)
+            print(f"Full backup created and restore-tested: {path}")
+            print(f"Verified databases: {len(result['verified_databases'])}")
+            print(f"Verified artifacts: {len(result['verified_artifacts'])}")
         else:
             result = verify_backup(Path(args.backup_dir))
             print(json.dumps(result, ensure_ascii=False, indent=2))
