@@ -150,8 +150,17 @@ fi
 echo "New release failed health check; rolling code pointer back." >&2
 systemctl stop "$SERVICE" || true
 ROLLBACK_LINK="$ROOT/.current.rollback.$BASHPID"
-ln -s "$OLD_RELEASE" "$ROLLBACK_LINK"
-mv -Tf "$ROLLBACK_LINK" "$CURRENT_LINK"
+if ! ln -s "$OLD_RELEASE" "$ROLLBACK_LINK"; then
+  echo "CRITICAL: could not create rollback symlink; attempting to restart the currently selected release." >&2
+  systemctl start "$SERVICE" || echo "CRITICAL: currently selected release could not be restarted." >&2
+  exit 1
+fi
+if ! mv -Tf "$ROLLBACK_LINK" "$CURRENT_LINK"; then
+  rm -f "$ROLLBACK_LINK"
+  echo "CRITICAL: could not atomically restore the old release pointer; attempting to restart the currently selected release." >&2
+  systemctl start "$SERVICE" || echo "CRITICAL: currently selected release could not be restarted." >&2
+  exit 1
+fi
 if systemctl start "$SERVICE"; then
   echo "Old code release restored: $OLD_RELEASE" >&2
   echo "Persistent data was NOT restored automatically. Inspect DB/schema compatibility and backup before any data restore." >&2
