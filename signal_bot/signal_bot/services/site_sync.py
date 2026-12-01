@@ -50,7 +50,8 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
         if row is None:
             conn.rollback()
             return False
-        if row[0] is not None:
+        already_linked = row[0] is not None
+        if already_linked and not photo_url:
             conn.commit()
             return True
 
