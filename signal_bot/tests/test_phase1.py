@@ -385,6 +385,36 @@ async def http_and_concurrency_checks():
         dt = time.time() - t0
         check("حداکثر یک پردازش هم‌زمان (semaphore)", state["max"] == 1, str(state))
         check(f"حلقه‌ی رویداد بلاک نشد: {ticks} تیک در {dt:.2f}ث", ticks >= 30, f"ticks={ticks}")
+
+        print("=== S1: لغو درخواست نباید اسلات ترد واترمارک را زود آزاد کند")
+        cancel_state = {"cur": 0, "max": 0}
+        worker_started = threading.Event()
+
+        def cancellation_slow_fake(_bytes):
+            with lock:
+                cancel_state["cur"] += 1
+                cancel_state["max"] = max(cancel_state["max"], cancel_state["cur"])
+            worker_started.set()
+            time.sleep(0.20)
+            with lock:
+                cancel_state["cur"] -= 1
+            return b"\\xff\\xd8fake"
+
+        image_upload.apply_watermark = cancellation_slow_fake
+        try:
+            first_task = asyncio.create_task(image_upload._process_image(b"first"))
+            started = await asyncio.to_thread(worker_started.wait, 1.0)
+            check("ترد اول واقعاً شروع شد", started)
+            first_task.cancel()
+            try:
+                await first_task
+            except asyncio.CancelledError:
+                pass
+            await image_upload._process_image(b"second")
+            check("لغو درخواست هم‌زمانی تردها را از ۱ بیشتر نکرد",
+                  cancel_state["max"] == 1, str(cancel_state))
+        finally:
+            image_upload.apply_watermark = real
     finally:
         await cli.close()
         await srv.close()
