@@ -75,23 +75,82 @@ def ensure_tables(conn) -> None:
         )"""
     )
 
+    versions_existed = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_field_versions'"
+    ).fetchone() is not None
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sync_field_versions (
+            signal_id INTEGER NOT NULL,
+            field_name TEXT NOT NULL,
+            version_at TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            PRIMARY KEY(signal_id, field_name)
+        )"""
+    )
+    if not versions_existed:
+        # Backfill versions from source-side events written before this migration.
+        # This prevents a delayed pre-migration event from overriding a newer
+        # local result/edit that was already queued in the same database.
+        legacy_events = conn.execute(
+            """SELECT event_id, signal_id, event_type, payload_json, created_at
+               FROM sync_outbox
+               WHERE event_type IN ('signal.edited', 'signal.result')
+               ORDER BY created_at, id"""
+        ).fetchall()
+        for event_id, signal_id, event_type, payload_json, created_at in legacy_events:
+            try:
+                payload = json.loads(payload_json or "{}")
+                for field_name in _event_version_fields(event_type, payload):
+                    _store_field_version(
+                        conn, signal_id, field_name, created_at, event_id
+                    )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                logger.warning(
+                    "DurableSyncVersionBackfillSkipped event=%s", event_id
+                )
+
+
+def _event_version_fields(event_type: str, payload: dict) -> list[str]:
+    if event_type == "signal.result":
+        return ["result"]
+    if event_type == "signal.edited":
+        fields = payload.get("fields") or {}
+        return [str(name) for name in fields if isinstance(name, str)]
+    return []
+
+
+def _store_field_version(
+    conn, signal_id: int, field_name: str, version_at: str, event_id: str
+) -> bool:
+    """Store a field version iff it is newer (timestamp, then stable event-id tie-break)."""
+    cursor = conn.execute(
+        """INSERT INTO sync_field_versions(signal_id, field_name, version_at, event_id)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(signal_id, field_name) DO UPDATE SET
+               version_at=excluded.version_at,
+               event_id=excluded.event_id
+           WHERE excluded.version_at > sync_field_versions.version_at
+              OR (excluded.version_at = sync_field_versions.version_at
+                  AND excluded.event_id > sync_field_versions.event_id)""",
+        (int(signal_id), str(field_name), str(version_at), str(event_id)),
+    )
+    return cursor.rowcount == 1
+
 
 def enqueue_event(conn, signal_id: int, event_type: str, payload: dict) -> str:
-    """Append an event inside the caller's existing transaction."""
+    """Append an event and its source-side field versions in the caller's transaction."""
     ensure_tables(conn)
     event_id = uuid.uuid4().hex
+    created_at = _utc_now()
+    encoded = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
     conn.execute(
         """INSERT INTO sync_outbox
            (event_id, signal_id, event_type, payload_json, status, created_at)
            VALUES (?, ?, ?, ?, 'pending', ?)""",
-        (
-            event_id,
-            int(signal_id),
-            str(event_type),
-            json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":")),
-            _utc_now(),
-        ),
+        (event_id, int(signal_id), str(event_type), encoded, created_at),
     )
+    for field_name in _event_version_fields(str(event_type), payload or {}):
+        _store_field_version(conn, signal_id, field_name, created_at, event_id)
     return event_id
 
 
@@ -536,11 +595,22 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
         if _inbox_row(conn, event["event_id"]) is not None:
             conn.commit()
             return
-        if updates:
-            sql = ", ".join(f"{column}=?" for column, _ in updates)
+        version_at = event.get("created_at") or _utc_now()
+        accepted_updates = []
+        for field_name, column, value in (
+            (key, field_map[key], payload.get("fields", {}).get(key))
+            for key in payload.get("fields", {})
+            if key in field_map
+        ):
+            if _store_field_version(
+                conn, bot_id, field_name, version_at, event["event_id"]
+            ):
+                accepted_updates.append((column, value))
+        if accepted_updates:
+            sql = ", ".join(f"{column}=?" for column, _ in accepted_updates)
             conn.execute(
                 f"UPDATE signals SET {sql} WHERE id=?",
-                (*[value for _, value in updates], bot_id),
+                (*[value for _, value in accepted_updates], bot_id),
             )
         _record_inbox(conn, event, "site", bot_id)
         conn.commit()
@@ -637,7 +707,12 @@ def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
         conn = get_bot_db()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            _record_inbox(conn, event, "site", bot_id)
+            if _inbox_row(conn, event["event_id"]) is None:
+                _store_field_version(
+                    conn, bot_id, "result",
+                    event.get("created_at") or _utc_now(), event["event_id"],
+                )
+                _record_inbox(conn, event, "site", bot_id)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -646,7 +721,11 @@ def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
             conn.close()
         return
 
-    outcome = results.apply_result(bot_id, key, set_by_user_id=0, sync_event_id=event["event_id"])
+    outcome = results.apply_result(
+        bot_id, key, set_by_user_id=0,
+        sync_event_id=event["event_id"],
+        sync_version_at=event.get("created_at") or _utc_now(),
+    )
     if not outcome.get("ok"):
         if outcome.get("duplicate"):
             return
@@ -782,15 +861,19 @@ def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
         if _inbox_row(conn, event["event_id"]) is not None:
             conn.commit()
             return
-        conn.execute(
-            "UPDATE signals SET result=?, outcome_status=? WHERE id=?",
-            (display, status, site_id),
-        )
-        conn.execute(
-            """INSERT INTO signal_result_history
-               (signal_id, result, outcome_status, changed_at) VALUES (?, ?, ?, ?)""",
-            (site_id, display, status, _utc_now().replace("+00:00", "")),
-        )
+        if _store_field_version(
+            conn, site_id, "result",
+            event.get("created_at") or _utc_now(), event["event_id"],
+        ):
+            conn.execute(
+                "UPDATE signals SET result=?, outcome_status=? WHERE id=?",
+                (display, status, site_id),
+            )
+            conn.execute(
+                """INSERT INTO signal_result_history
+                   (signal_id, result, outcome_status, changed_at) VALUES (?, ?, ?, ?)""",
+                (site_id, display, status, _utc_now().replace("+00:00", "")),
+            )
         _record_inbox(conn, event, "bot", site_id)
         conn.commit()
     except Exception:
@@ -896,7 +979,7 @@ def _claim_next(source: str):
         ensure_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """SELECT id, event_id, signal_id, event_type, payload_json, attempts
+            """SELECT id, event_id, signal_id, event_type, payload_json, attempts, created_at
                FROM sync_outbox AS item
                WHERE (
                     (item.status='pending' AND item.next_attempt_at<=?)
@@ -922,7 +1005,7 @@ def _claim_next(source: str):
         return {
             "id": row[0], "event_id": row[1], "signal_id": row[2],
             "event_type": row[3], "payload_json": row[4], "attempts": row[5] + 1,
-            "lease_token": lease_token,
+            "created_at": row[6], "lease_token": lease_token,
         }
     except Exception:
         conn.rollback()
