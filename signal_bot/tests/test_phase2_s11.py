@@ -83,6 +83,28 @@ def unit_checks():
     check("رد به‌خاطر هم‌زمانی را از سهمیه‌ی روزانه کم نمی‌کند", (not refused[0]) and lim2.try_acquire(7, 1)[0])
 
 
+    print("=== S11 واحد: مرز دقیق پنجره و پاک‌سازی کاربرهای منقضی")
+    now[0] = 0.0
+    lim3 = UploadLimiter(max_inflight=99, window_s=10, clock=lambda: now[0])
+    check("اولین آپلود ثبت می‌شود", lim3.try_acquire(77, 1)[0])
+    lim3.release()
+    check("در مرز دقیق ۱۰ ثانیه سهمیه آزاد می‌شود",
+          lim3.try_acquire(77, 1)[0], str(list(lim3._by_user.get(77, []))))
+    lim3.release()
+    now[0] = 0.0
+    lim4 = UploadLimiter(max_inflight=2000, window_s=10, clock=lambda: now[0])
+    for uid in range(1024):
+        acquired, _ = lim4.try_acquire(uid, 1)
+        if acquired:
+            lim4.release()
+    check("باکت کاربران فعال جمع شده است", len(lim4._by_user) == 1024, str(len(lim4._by_user)))
+    now[0] = 10.0
+    acquired, _ = lim4.try_acquire(5000, 1)
+    check("پاک‌سازی دوره‌ای، باکت‌های ۲۴ساعت/پنجره‌منقضی را آزاد می‌کند",
+          acquired and len(lim4._by_user) == 1, str(len(lim4._by_user)))
+    lim4.release()
+
+
 async def http_main():
     app = web.Application(client_max_size=10 * 1024 * 1024)
     site_routes.register(app)
