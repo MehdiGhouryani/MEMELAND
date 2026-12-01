@@ -314,6 +314,8 @@ def create_signal(
 
         c = conn.cursor()
         created_value = created_at or datetime.utcnow().isoformat()
+        if sync_to_bot and owner_telegram_id is not None and source != "bot":
+            source = "site"
         c.execute(
             """INSERT INTO signals
            (source, bot_signal_id, owner_telegram_id, caller_name, channel, coin, direction,
