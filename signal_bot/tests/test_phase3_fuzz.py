@@ -18,7 +18,7 @@ sys.path.insert(0, ".")
 from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.db import connection as bot_db, users_repo, notify_db
 from signal_bot.site import db as site_db, signals, content, validation as V, auth as site_auth, vip as site_vip, routes as site_routes
-from signal_bot.services import image_upload
+from signal_bot.services import image_upload, worker_monitor
 from signal_bot.web import ipn_server
 bot_db.init_db(); site_db.init_db(); notify_db.init_db(); site_vip.init_db()
 image_upload._UPLOAD_DIR = tempfile.mkdtemp(prefix="p3fz_up_")
@@ -55,6 +55,12 @@ RAW = [b"", b"{", b"\xff\xfe\x00", b"[" * 3000 + b"]" * 3000]
 
 
 async def main():
+    worker_monitor.reset_for_tests()
+    worker_monitor.set_scheduler_available(True)
+    for worker_name in worker_monitor.REQUIRED_WORKERS:
+        worker_monitor.register_worker(worker_name, interval_sec=1, first_delay_sec=0)
+        worker_monitor.record_started(worker_name)
+        worker_monitor.record_success(worker_name)
     app = ipn_server.create_web_app(bot=None)
     srv = TestServer(app); await srv.start_server(); cli = TestClient(srv); await cli.start_server()
     try:
@@ -149,6 +155,7 @@ async def main():
         check("tier لیست ⇒ ۴۰۰ (قبلاً TypeError)", r.status == 400, str(r.status))
     finally:
         await cli.close(); await srv.close()
+        worker_monitor.reset_for_tests()
 
 
 if __name__ == "__main__":
