@@ -136,6 +136,29 @@ def init_db():
     c.execute("""CREATE INDEX IF NOT EXISTS idx_signals_entry_alert
                  ON signals(entry_alert_sent) WHERE contract_address IS NOT NULL AND entry_price IS NOT NULL""")
 
+    # صف پایدار واکشی قیمت ورود؛ درج آن همراه با INSERT/UPDATE سیگنال در
+    # همان تراکنش انجام می‌شود تا توقف فرایند، کار پس‌زمینه را گم نکند.
+    c.execute("""CREATE TABLE IF NOT EXISTS entry_price_jobs(
+        signal_id INTEGER PRIMARY KEY,
+        contract_address TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+            CHECK(status IN ('pending','processing','done','dead')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        recovery_count INTEGER NOT NULL DEFAULT 0,
+        next_try_at REAL NOT NULL DEFAULT 0,
+        lease_until REAL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        last_attempt_at REAL,
+        last_recovered_at REAL,
+        completed_at TEXT,
+        last_error TEXT
+    )""")
+    c.execute("""CREATE INDEX IF NOT EXISTS idx_entry_price_jobs_due
+                 ON entry_price_jobs(status, next_try_at, created_at)""")
+    c.execute("""CREATE INDEX IF NOT EXISTS idx_entry_price_jobs_lease
+                 ON entry_price_jobs(status, lease_until)""")
+
     c.execute("""CREATE TABLE IF NOT EXISTS signal_result_history(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         signal_id INTEGER NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
