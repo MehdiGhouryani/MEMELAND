@@ -13,81 +13,85 @@ from signal_bot.site.db import get_db
 RATING_MAX_PER_HOUR = 20  # قبلاً هیچ throttling ای رو امتیازدهی نبود
 
 
-def _check_rate_limit(actor_telegram_id) -> bool:
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        one_hour_ago = (datetime.utcnow() - timedelta(hours=1)).isoformat()
-        c.execute(
-            "SELECT COUNT(*) FROM attempt_log WHERE kind='rating' AND actor_telegram_id=? AND created_at > ?",
-            (actor_telegram_id, one_hour_ago),
-        )
-        count = c.fetchone()[0]
-        return count < RATING_MAX_PER_HOUR
-    finally:
-        conn.close()
-
-
-def _log_attempt(actor_telegram_id):
-    conn = get_db()
-    try:
-        conn.execute(
-            "INSERT INTO attempt_log (kind, actor_telegram_id, created_at) VALUES ('rating', ?, ?)",
-            (actor_telegram_id, datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def submit_rating(rater_telegram_id: int, rating: int, caller_telegram_id: int = None,
                    caller_name: str = None, comment: str = None):
-    """ثبت یا آپدیت امتیاز (upsert — اگه همون rater قبلاً به همون کالر رأی
-    داده بود، جایگزین می‌شه نه این‌که رد بشه). caller_telegram_id ترجیح داده
-    می‌شه؛ caller_name فقط برای کالرهای بدون شناسه‌ی تلگرام (تاریخی/دستی).
-    برمی‌گردونه (ok: bool, error: str|None)."""
-    if not (1 <= rating <= 5):
-        return False, "امتیاز باید بین ۱ تا ۵ باشه"
-    if not caller_telegram_id and not caller_name:
-        return False, "باید caller_telegram_id یا caller_name مشخص باشه"
-    if not _check_rate_limit(rater_telegram_id):
-        return False, "تعداد امتیازدهی‌های این ساعت زیاده، بعداً امتحان کن"
+    """ثبت یا به‌روزرسانی امتیاز با سهمیه‌ی اتمیک در همان تراکنش.
+
+    قفل نوشتن SQLite پیش از شمارش گرفته می‌شود؛ بنابراین درخواست‌های هم‌زمان
+    نمی‌توانند از سقف ساعتی عبور کنند، و رکورد امتیاز بدون رکورد attempt باقی نمی‌ماند.
+    """
+    if isinstance(rating, bool) or not isinstance(rating, int) or not (1 <= rating <= 5):
+        return False, "امتیاز باید عدد صحیح بین ۱ تا ۵ باشه"
+    if caller_telegram_id is not None:
+        if isinstance(caller_telegram_id, bool):
+            return False, "شناسه‌ی کالر معتبر نیست"
+        try:
+            caller_telegram_id = int(caller_telegram_id)
+        except (TypeError, ValueError, OverflowError):
+            return False, "شناسه‌ی کالر معتبر نیست"
+        if caller_telegram_id <= 0:
+            return False, "شناسه‌ی کالر معتبر نیست"
+    else:
+        caller_name = str(caller_name or "").strip()
+        if not caller_name:
+            return False, "باید caller_telegram_id یا caller_name مشخص باشه"
+
+    try:
+        rater_telegram_id = int(rater_telegram_id)
+    except (TypeError, ValueError, OverflowError):
+        return False, "شناسه‌ی رأی‌دهنده معتبر نیست"
+    if rater_telegram_id <= 0:
+        return False, "شناسه‌ی رأی‌دهنده معتبر نیست"
 
     conn = get_db()
-    c = conn.cursor()
-    # ⚠️ وقتی caller_telegram_id معلومه، فقط بر اساس اون match/update می‌کنیم —
-    # caller_name رو نادیده می‌گیریم برای تطبیق (فقط موقع نوشتن تازه‌ش می‌کنیم).
-    # اگه به‌جاش هم caller_telegram_id هم caller_name رو تو WHERE می‌ذاشتیم
-    # (که قبلاً همین‌طور بود)، یه تغییر اسم تلگرام می‌تونست باعث بشه upsert
-    # جدید بسازه به‌جای آپدیت قدیمی — دقیقاً همون مشکل پخش‌شدن امتیاز که این
-    # ستون کلاً برای حلش اضافه شده بود.
-    if caller_telegram_id:
-        c.execute(
-            "SELECT id FROM caller_ratings WHERE rater_telegram_id=? AND caller_telegram_id=?",
-            (rater_telegram_id, caller_telegram_id),
-        )
-    else:
-        c.execute(
-            "SELECT id FROM caller_ratings WHERE rater_telegram_id=? "
-            "AND caller_telegram_id IS NULL AND caller_name IS ?",
-            (rater_telegram_id, caller_name),
-        )
-    existing = c.fetchone()
-    now = datetime.utcnow().isoformat()
-    if existing:
-        c.execute("UPDATE caller_ratings SET rating=?, comment=?, caller_name=?, created_at=? WHERE id=?",
-                   (rating, comment, caller_name, now, existing[0]))
-    else:
-        c.execute(
-            "INSERT INTO caller_ratings (caller_telegram_id, caller_name, rater_telegram_id, rating, comment, created_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (caller_telegram_id, caller_name, rater_telegram_id, rating, comment, now),
-        )
-    conn.commit()
-    conn.close()
-    _log_attempt(rater_telegram_id)
-    return True, None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        one_hour_ago = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM attempt_log "
+            "WHERE kind='rating' AND actor_telegram_id=? AND created_at > ?",
+            (rater_telegram_id, one_hour_ago),
+        ).fetchone()[0]
+        if count >= RATING_MAX_PER_HOUR:
+            conn.rollback()
+            return False, "تعداد امتیازدهی‌های این ساعت زیاده، بعداً امتحان کن"
 
+        if caller_telegram_id is not None:
+            existing = conn.execute(
+                "SELECT id FROM caller_ratings WHERE rater_telegram_id=? AND caller_telegram_id=?",
+                (rater_telegram_id, caller_telegram_id),
+            ).fetchone()
+        else:
+            existing = conn.execute(
+                "SELECT id FROM caller_ratings WHERE rater_telegram_id=? "
+                "AND caller_telegram_id IS NULL AND caller_name IS ?",
+                (rater_telegram_id, caller_name),
+            ).fetchone()
+
+        now = datetime.utcnow().isoformat()
+        if existing:
+            conn.execute(
+                "UPDATE caller_ratings SET rating=?, comment=?, caller_name=?, created_at=? WHERE id=?",
+                (rating, comment, caller_name, now, existing[0]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO caller_ratings "
+                "(caller_telegram_id, caller_name, rater_telegram_id, rating, comment, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (caller_telegram_id, caller_name, rater_telegram_id, rating, comment, now),
+            )
+        conn.execute(
+            "INSERT INTO attempt_log (kind, actor_telegram_id, created_at) VALUES ('rating', ?, ?)",
+            (rater_telegram_id, now),
+        )
+        conn.commit()
+        return True, None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def delete_rating(rating_id: int, actor_telegram_id: int, is_admin: bool = False) -> bool:
     """فقط صاحبِ رأی یا ادمین می‌تونه حذف کنه (چک مجوز واقعی این‌جاست، نه route،
