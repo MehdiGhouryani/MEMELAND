@@ -108,7 +108,8 @@ for legacy_source in \
   fi
 done
 
-if ! MEMELAND_ENV_FILE="$ENV_FILE" \
+if ! runuser -u "$SERVICE_USER" -- env \
+     MEMELAND_ENV_FILE="$ENV_FILE" \
      MEMELAND_LEGACY_UPLOAD_DIR="$OLD_RELEASE/memeland_site/static/uploads" \
      MEMELAND_LOG_DIR="/var/log/memeland" \
      "$NEW_RELEASE/.venv/bin/python" "$NEW_RELEASE/signal_bot/tools/backup_sqlite.py" \
