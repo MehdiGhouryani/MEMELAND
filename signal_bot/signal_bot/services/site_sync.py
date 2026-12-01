@@ -359,6 +359,69 @@ def delete_from_site(site_signal_id: int) -> bool:
 #  تو چت دیده می‌شن». این تابع هر دو جهت رو یک‌بار می‌سازه.
 # ══════════════════════════════════════════════════════════════════════════
 
+def _repair_reciprocal_links(dry_run: bool = False) -> dict:
+    """فقط وقتی یک طرف دقیقاً به طرف دیگر اشاره می‌کند و فیلد مقابل خالی است، لینک را ترمیم می‌کند."""
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.db import signals_repo
+    from signal_bot.site import signals as site_signals
+
+    bot_conn = site_conn = None
+    try:
+        bot_conn = get_bot_db()
+        site_conn = get_site_db()
+        bot_rows = bot_conn.execute(
+            "SELECT id, site_signal_id FROM signals"
+        ).fetchall()
+        site_rows = site_conn.execute(
+            "SELECT id, bot_signal_id FROM signals"
+        ).fetchall()
+
+        site_by_bot = {}
+        bot_by_site = {}
+        for site_id, bot_id in site_rows:
+            if bot_id is not None:
+                site_by_bot.setdefault(bot_id, []).append(site_id)
+        for bot_id, site_id in bot_rows:
+            if site_id is not None:
+                bot_by_site.setdefault(site_id, []).append(bot_id)
+
+        candidates = []
+        for bot_id, site_id in bot_rows:
+            if site_id is None:
+                matches = site_by_bot.get(bot_id, [])
+                if len(matches) == 1:
+                    candidates.append(("bot", bot_id, matches[0]))
+        for site_id, bot_id in site_rows:
+            if bot_id is None:
+                matches = bot_by_site.get(site_id, [])
+                if len(matches) == 1:
+                    candidates.append(("site", bot_id, site_id, matches[0]))
+
+        stats = {
+            "link_repair_candidates": len(candidates),
+            "links_repaired": 0,
+            "link_repair_failed": 0,
+        }
+        if dry_run:
+            return stats
+
+        for candidate in candidates:
+            if candidate[0] == "bot":
+                _kind, bot_id, site_id = candidate
+                repaired = signals_repo.repair_site_signal_link(bot_id, site_id)
+            else:
+                _kind, _empty, site_id, bot_id = candidate
+                repaired = site_signals.repair_bot_signal_link(site_id, bot_id)
+            stats["links_repaired" if repaired else "link_repair_failed"] += 1
+        return stats
+    finally:
+        if bot_conn is not None:
+            bot_conn.close()
+        if site_conn is not None:
+            site_conn.close()
+
+
 async def reconcile(dry_run: bool = False) -> dict:
     """
     برمی‌گردونه dict با شمارش‌ها. هیچ‌وقت raise نمی‌کنه.
@@ -369,6 +432,7 @@ async def reconcile(dry_run: bool = False) -> dict:
 
     stats = {"bot_total": 0, "site_total": 0, "bot_to_site": 0, "site_to_bot": 0,
              "bot_failed": 0, "site_failed": 0, "already": 0}
+    stats.update(_repair_reciprocal_links(dry_run=dry_run))
 
     # ── جهت ۱: سیگنال‌های approvedِ ربات که تو سایت نیستن ────────────────
     approved, _linked = signals_repo.get_sync_snapshot()
