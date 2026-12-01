@@ -1151,13 +1151,26 @@ async def handle_signals_edit(request: web.Request) -> web.Response:
     except (ValueError, json.JSONDecodeError) as e:
         return _json_error(400, str(e))
 
+    bot_synced = True
+    if ok:
+        from signal_bot.services import site_sync
+        mirrored = {
+            key: clean[key]
+            for key in ("coin", "direction", "note", "channel", "risk_level")
+            if key in clean
+        }
+        if mirrored:
+            bot_synced = await asyncio.to_thread(
+                site_sync.push_signal_edits_from_site, signal_id, mirrored
+            )
+
     # همون منطق ثبت: اگه CA تازه یا عوض شده و entry_price دستی نیومده،
     # قیمت ورود دوباره واکشی می‌شه (آدرس عوض شده یعنی قیمت قبلی بی‌ربطه).
     ca = clean.get("contract_address")
     if ok and ca and not clean.get("entry_price"):
         asyncio.create_task(_fetch_and_store_entry_price(signal_id, ca))
 
-    return web.json_response({"ok": ok}) if ok else _json_error(404, "signal not found")
+    return web.json_response({"ok": ok, "bot_synced": bot_synced}) if ok else _json_error(404, "signal not found")
 
 
 async def handle_trader_dossier(request: web.Request) -> web.Response:
