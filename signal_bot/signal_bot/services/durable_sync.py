@@ -238,6 +238,15 @@ def _apply_bot_create_to_site(event: dict, payload: dict) -> None:
                     (payload["photo_url"], site_id),
                 )
             _record_inbox(conn, event, "bot", site_id)
+        # Image upload happens after approval in the Telegram handler. A create
+        # event can therefore be replayed after its inbox receipt; enrich the
+        # already-created site row without creating a duplicate signal.
+        if site_id is not None and payload.get("photo_url"):
+            conn.execute(
+                """UPDATE signals SET before_img=?
+                   WHERE id=? AND (before_img IS NULL OR before_img='')""",
+                (payload["photo_url"], site_id),
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -495,12 +504,12 @@ def _refresh_create_payload(source: str, signal_id: int, payload: dict):
         if source == "bot":
             row = conn.execute(
                 """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
-                          s.channel, s.risk_level, s.created_at, u.full_name
+                          s.channel, s.risk_level, s.created_at, u.full_name, s.status
                    FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
                    WHERE s.id=?""",
                 (signal_id,),
             ).fetchone()
-            if row is None:
+            if row is None or row[9] != "approved":
                 return None
             refreshed = dict(payload)
             refreshed.update({
