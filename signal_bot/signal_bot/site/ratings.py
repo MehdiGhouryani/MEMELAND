@@ -94,22 +94,20 @@ def submit_rating(rater_telegram_id: int, rating: int, caller_telegram_id: int =
         conn.close()
 
 def delete_rating(rating_id: int, actor_telegram_id: int, is_admin: bool = False) -> bool:
-    """فقط صاحبِ رأی یا ادمین می‌تونه حذف کنه (چک مجوز واقعی این‌جاست، نه route،
-    چون نیاز به دیدن rater_telegram_id واقعی رأی داره)."""
+    """فقط صاحب رأی یا ادمین؛ حذف با یک دستور شرطی و اتمیک انجام می‌شود."""
     conn = get_db()
-    c = conn.cursor()
-    c.execute("SELECT rater_telegram_id FROM caller_ratings WHERE id=?", (rating_id,))
-    row = c.fetchone()
-    if not row:
+    try:
+        if is_admin:
+            cur = conn.execute("DELETE FROM caller_ratings WHERE id=?", (rating_id,))
+        else:
+            cur = conn.execute(
+                "DELETE FROM caller_ratings WHERE id=? AND rater_telegram_id=?",
+                (rating_id, actor_telegram_id),
+            )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
         conn.close()
-        return False
-    if not is_admin and row[0] != actor_telegram_id:
-        conn.close()
-        return False
-    c.execute("DELETE FROM caller_ratings WHERE id=?", (rating_id,))
-    conn.commit()
-    conn.close()
-    return True
 
 
 def get_ratings_for_caller(caller_telegram_id: int = None, caller_name: str = None):
