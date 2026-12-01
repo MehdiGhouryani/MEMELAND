@@ -421,6 +421,8 @@ def main():
         )
         jq.run_repeating(notify_rank_changes, interval=21600, first=60)
         jq.run_repeating(outbox.outbox_job, interval=1, first=5)   # صف اعلان‌ها (max_instances پیش‌فرض=۱)
+        from signal_bot.services import durable_sync
+        jq.run_repeating(durable_sync.sync_outbox_job, interval=2, first=8)  # بازیابی Outbox سیگنال‌ها
         jq.run_repeating(announce.announce_sweep, interval=10, first=15)   # اعلام سیگنال‌های تازه (فاز B)
         jq.run_repeating(update_signal_prices, interval=45, first=30)  # آلارم ورود + ردیابی قیمت نمایشی
         jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
