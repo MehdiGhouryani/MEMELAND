@@ -194,6 +194,7 @@ def push_signal_from_site(site_signal_id: int, owner_telegram_id: int, coin: str
         return False
     payload = {
         "owner_telegram_id": owner_telegram_id,
+        "username": username,
         "caller_name": display_name or row.get("caller_name"),
         "coin": coin or "",
         "direction": direction,
