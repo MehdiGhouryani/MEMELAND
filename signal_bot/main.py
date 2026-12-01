@@ -172,6 +172,8 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     from signal_bot.services import site_sync
     sync = site_sync.sync_health()
+    sync_pending = sync.get("sync_outbox_pending", {}) or {}
+    field_drift = sync.get("field_drift", {}) or {}
     ob = outbox.stats()
     staff = site_auth.get_staff_list()
     n_admin = sum(1 for r in staff if r["role"] == "admin")
@@ -204,7 +206,10 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• سیگنال سایت: {sync.get('site_total', '?')}",
         f"• در ربات هست/در سایت نیست: {sync.get('bot_missing_in_site', '?')}",
         f"• در سایت هست/در ربات نیست: {sync.get('site_missing_in_bot', '?')}",
-        ("" if sync.get("in_sync") else "• ترمیم: <code>/sync_all</code>"),
+        f"• Outbox منتظر: بات {sync_pending.get('bot', '?')} | سایت {sync_pending.get('site', '?')}",
+        f"• لینک معیوب/یتیم: {sync.get('link_mismatches', 0) + sync.get('dangling_bot_links', 0) + sync.get('dangling_site_links', 0)}",
+        f"• اختلاف فیلدهای مشترک: {sum(field_drift.values())}",
+        ("" if sync.get("in_sync") else "• ترمیم: <code>/sync_all apply</code>"),
         "",
         "<b>اعلان‌ها (صف ارسال)</b>",
         f"• ارسال: {'✅ روشن' if ob['enabled'] else '⛔️ خاموش'} | آزمایشی: {'بله' if ob['dry_run'] else 'خیر'}",
