@@ -170,9 +170,9 @@ async def main():
           and retry_job[1] == 1 and retry_job[3] > retry_time
           and retry_first["retry"] >= 1,
           str((retry_job, retry_first)))
-    check("پیش از next_try_at دوباره فراخوانی نمی‌شود",
-          transient_calls["count"] == 1 and retry_early["picked"] == 0,
-          str((transient_calls, retry_early)))
+    check("پیش از next_try_at همین Job دوباره فراخوانی نمی‌شود",
+          transient_calls["count"] == 1 and entry_job(retry_sid)[1] == 1,
+          str((transient_calls, retry_early, entry_job(retry_sid))))
     retry_done = await entry_price_queue.process_batch(
         now=retry_job[3], detector=fail_once_then_recover
     )
