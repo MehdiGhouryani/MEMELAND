@@ -72,11 +72,13 @@ async def main() -> int:
               })
         check("failure response does not expose filesystem paths",
               str(DATA) not in serialized and "signals.db" not in serialized)
+        check("read-only probe does not recreate the missing database",
+              not DB_PATHS["NOTIFY_DB_FILE"].exists())
     finally:
         await client.close()
         TEMP.cleanup()
 
-    print(f"Health endpoint tests: {6 - len(failures)}/6 passed")
+    print(f"Health endpoint tests: {7 - len(failures)}/7 passed")
     return 1 if failures else 0
 
 
