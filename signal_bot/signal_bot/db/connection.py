@@ -192,5 +192,8 @@ def init_db():
     for idx_name, table, cols in indexes:
         c.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table}{cols}")
 
+    from signal_bot.services import durable_sync
+    durable_sync.ensure_tables(conn)
+
     conn.commit()
     conn.close()
