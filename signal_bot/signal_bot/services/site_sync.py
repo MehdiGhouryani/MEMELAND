@@ -37,89 +37,71 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
                                channel: str = "alt", tier: str = "free",
                                photo_url=None, caller_name: str = None,
                                risk_level: str = "low", created_at: str = None) -> bool:
-    """بعد از تأیید (دستی یا خودکار) یه سیگنال، این رو صدا بزن. هیچ‌وقت raise
-    نمی‌کنه؛ ولی True/False برمی‌گردونه تا فراخوان بفهمه سینک واقعاً موفق بوده
-    یا نه (قبلاً همیشه None بود و شکست کاملاً بی‌صدا می‌موند).
-    caller_name رو صداکننده از users_repo می‌گیره و پاس می‌ده. signal_type
-    استفاده نمی‌شه — مدل داده‌ی سایت اصلاً معادلی نداره.
-    risk_level: فیچر جدید (خواسته‌ی شریک) — پیش‌فرض کم‌ریسک."""
-    from signal_bot.db import signals_repo
-    for attempt in range(1, _RETRY_ATTEMPTS + 1):
-        try:
-            site_id = site_signals.create_signal(
-                owner_telegram_id=owner_telegram_id, caller_name=caller_name, channel=channel,
-                coin=coin or "", direction=direction, tier=tier, note=note or "", before_img=photo_url,
-                source="bot", bot_signal_id=bot_signal_id, risk_level=risk_level,
-                # ⚠️ بک‌فیل/resync باید created_at *اصلی* را بدهند. بدون آن، ردیف سایت
-                # «همین لحظه» ساخته می‌شد و سیگنال ماه‌های پیش مثل سیگنال تازه به نظر
-                # می‌رسید ⇒ اعلام انبوه سیگنال‌های قدیمی به مشترکین. مسیر عادی (تأیید
-                # لحظه‌ای) None می‌دهد و پیش‌فرض «همین لحظه» همان رفتار درست است.
-                created_at=created_at,
-            )
-            # 🚨 فیکس: لینک معکوس (bot.signals.site_signal_id) اینجا هیچ‌وقت
-            # ست نمی‌شد — فقط جهت رفت (site.signals.bot_signal_id) ست می‌شد.
-            # نتیجه: برای سیگنال‌های *بومیِ ربات* (اکثریت قریب‌به‌اتفاق
-            # سیگنال‌ها، چون از /fullsignal میان)، signals_repo.get_by_site_id
-            # همیشه None برمی‌گردوند — یعنی delete_from_site و
-            # push_result_from_site (که این تابع رو صدا می‌زنن) نمی‌تونستن
-            # ردیف رباتی متناظر رو پیدا کنن. اثر عملی: حذف یه سیگنالِ
-            # بومیِ ربات از وب‌اپ، ردیفش رو از سایت پاک می‌کرد ولی تو
-            # دیتابیس ربات دست‌نخورده باقی می‌موند — یعنی همچنان تو
-            # لیدربورد/سوابق ربات دیده می‌شد، درست همون چیزی که «حذف
-            # نمی‌شن» توصیف می‌کنه، فقط این‌بار برای سیگنال‌های بومیِ ربات
-            # به‌جای سیگنال‌های وب‌اپ.
-            try:
-                signals_repo.link_site_id(bot_signal_id, site_id)
-            except Exception as e:
-                logger.warning("site_sync: لینک معکوس bot#%s → site#%s ناموفق: %s",
-                               bot_signal_id, site_id, e)
-            logger.info("site_sync: سیگنال #%s به سایت منعکس شد (تلاش %s)", bot_signal_id, attempt)
-            return True
-        except sqlite3.IntegrityError:
-            # bot_signal_id تو site.db یونیکه. اگه این خطا بگیریم، یعنی یه
-            # فراخوانی هم‌زمان دیگری از قبل موفق سینک کرده؛ این خودش شکست
-            # نیست، signal واقعاً تو سایت هست و reconcile در /sync_all شکاف‌های
-            # باقی‌مانده را ترمیم می‌کند.
-            logger.info("site_sync: سیگنال #%s ظاهراً هم‌زمان جای دیگه سینک شده (race)، نه شکست واقعی", bot_signal_id)
-            return True
-        except sqlite3.OperationalError as e:
-            # این کلاس خطا (عمدتاً "database is locked") معمولاً گذراست —
-            # ارزش یه retry کوتاه رو داره، برخلاف بقیه‌ی خطاها.
-            logger.warning("site_sync: push_signal_created #%s تلاش %s شکست (%s)", bot_signal_id, attempt, e)
-            if attempt < _RETRY_ATTEMPTS:
-                await asyncio.sleep(_RETRY_DELAY_SECONDS * attempt)
-        except Exception as e:
-            logger.error("site_sync: push_signal_created #%s خطای غیرقابل‌تکرار: %s", bot_signal_id, e)
-            return False
-    logger.error("site_sync: push_signal_created #%s بعد از %s تلاش شکست خورد", bot_signal_id, _RETRY_ATTEMPTS)
-    return False
+    """رویداد ایجاد سیگنال بات را از Outbox پایدار تحویل سایت می‌دهد."""
+    from signal_bot.db.connection import get_db
+    from signal_bot.services import durable_sync
 
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT site_signal_id FROM signals WHERE id=?", (bot_signal_id,)
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        if row[0] is not None:
+            conn.commit()
+            return True
+
+        extra = {}
+        if photo_url:
+            extra["photo_url"] = photo_url
+        if caller_name is not None:
+            extra["caller_name"] = caller_name
+        payload = {
+            "owner_telegram_id": owner_telegram_id,
+            "coin": coin or "",
+            "direction": direction,
+            "signal_type": signal_type or "full",
+            "note": note or "",
+            "channel": channel or "alt",
+            "risk_level": risk_level or "low",
+            "created_at": created_at,
+            **extra,
+        }
+        event_id = durable_sync.update_pending_payload(
+            conn, bot_signal_id, "signal.created", extra
+        )
+        if event_id is None:
+            event_id = durable_sync.ensure_event(
+                conn, bot_signal_id, "signal.created", payload
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.exception("site_sync: صف‌گذاری ایجاد bot#%s ناموفق بود", bot_signal_id)
+        return False
+    finally:
+        conn.close()
+
+    await asyncio.to_thread(durable_sync.process_pending_events, 20)
+    try:
+        return durable_sync.event_status("bot", bot_signal_id, "signal.created") == "delivered"
+    except Exception:
+        logger.exception("site_sync: بررسی رسید ایجاد bot#%s ناموفق بود", bot_signal_id)
+        return False
 
 async def push_signal_result(bot_signal_id: int, result_key: str, points: int) -> bool:
-    """بعد از apply_result (خودگزارش‌دهی یا ادمین)، این رو صدا بزن. هیچ‌وقت raise
-    نمی‌کنه؛ True/False برمی‌گردونه (نگاه کن به توضیح push_signal_created).
-    points فقط برای سازگاری امضا نگه داشته شده — مدل داده‌ی سایت ستونی
-    برای امتیاز نداره."""
-    display, outcome = RESULT_TO_SITE.get(result_key, (result_key, "open"))
-    for attempt in range(1, _RETRY_ATTEMPTS + 1):
-        try:
-            site_id = site_signals.get_id_by_bot_signal_id(bot_signal_id)
-            if site_id is None:
-                logger.warning("site_sync: سیگنال بات #%s رو تو سایت پیدا نکردم (هنوز سینک نشده؟)", bot_signal_id)
-                return False
-            site_signals.set_result(site_id, display, outcome)
-            logger.info("site_sync: نتیجه‌ی سیگنال #%s به سایت منعکس شد (تلاش %s)", bot_signal_id, attempt)
-            return True
-        except sqlite3.OperationalError as e:
-            logger.warning("site_sync: push_signal_result #%s تلاش %s شکست (%s)", bot_signal_id, attempt, e)
-            if attempt < _RETRY_ATTEMPTS:
-                await asyncio.sleep(_RETRY_DELAY_SECONDS * attempt)
-        except Exception as e:
-            logger.error("site_sync: push_signal_result #%s خطای غیرقابل‌تکرار: %s", bot_signal_id, e)
-            return False
-    logger.error("site_sync: push_signal_result #%s بعد از %s تلاش شکست خورد", bot_signal_id, _RETRY_ATTEMPTS)
-    return False
+    """رویداد نتیجه‌ی ثبت‌شده در bot.db را به‌صورت durable تحویل سایت می‌دهد."""
+    from signal_bot.services import durable_sync
 
+    await asyncio.to_thread(durable_sync.process_pending_events, 20)
+    try:
+        return durable_sync.event_status("bot", bot_signal_id, "signal.result") == "delivered"
+    except Exception:
+        logger.exception("site_sync: بررسی نتیجه‌ی bot#%s ناموفق بود", bot_signal_id)
+        return False
 
 # ══════════════════════════════════════════════════════════════════════════
 #  جهت معکوس: سایت → ربات
@@ -185,176 +167,82 @@ def push_signal_from_site(site_signal_id: int, owner_telegram_id: int, coin: str
                           direction=None, note: str = "", channel: str = "alt",
                           risk_level: str = "low", created_at: str = None,
                           display_name: str = None, username: str = None) -> bool:
-    """
-    یه سیگنالِ ثبت‌شده در وب‌اپ رو به دیتابیس ربات منعکس می‌کنه، و ردیف سایت
-    رو هم به id جدید ربات لینک می‌کنه (لینک دوطرفه).
-
-    ⚠️ نکته‌ی حیاتی: تقریباً همه‌ی کوئری‌های ربات
-    `FROM signals s JOIN users u ON s.user_id=u.user_id` دارن. اگه کاربر
-    ردیفی تو جدول users نداشته باشه (مثلاً هیچ‌وقت /start نزده و فقط از
-    وب‌اپ استفاده کرده)، سیگنالش با JOIN حذف می‌شه و باز هم نامرئی می‌مونه —
-    یعنی همون باگ، فقط یه لایه عمیق‌تر. پس اول وجود ردیف users تضمین می‌شه.
-    """
-    from signal_bot.db import signals_repo, users_repo
+    """رویداد ایجاد سیگنال وب‌اپ را با Outbox پایدار به دیتابیس بات می‌رساند."""
     from signal_bot.site import signals as site_signals
+    from signal_bot.services import durable_sync
 
-    if signals_repo.get_by_site_id(site_signal_id) is not None:
-        return True  # از قبل سینک شده — idempotent
-
-    try:
-        users_repo.register_user(
-            owner_telegram_id,
-            username or "",
-            display_name or f"User_{owner_telegram_id}",
-        )
-    except Exception as e:
-        logger.warning("site_sync: ساخت ردیف users برای %s ناموفق: %s", owner_telegram_id, e)
-
-    for attempt in range(1, _RETRY_ATTEMPTS + 1):
-        try:
-            bot_id = signals_repo.insert_from_site(
-                site_signal_id=site_signal_id, user_id=owner_telegram_id, coin=coin or "",
-                direction=direction, description=note or "", channel=channel or "alt",
-                risk_level=risk_level or "low", created_at=created_at,
-            )
-            try:
-                site_signals.set_bot_signal_id(site_signal_id, bot_id)
-            except Exception as e:
-                # لینک معکوس نتونست ست بشه (مثلاً تداخل UNIQUE). سیگنال خودش
-                # سینک شده، پس این شکست کامل نیست — ولی باید دیده بشه.
-                logger.warning("site_sync: لینک معکوس site#%s → bot#%s ناموفق: %s",
-                               site_signal_id, bot_id, e)
-            logger.info("site_sync: سیگنال سایت #%s → ربات #%s (تلاش %s)",
-                        site_signal_id, bot_id, attempt)
-            return True
-        except sqlite3.OperationalError as e:
-            logger.warning("site_sync: push_signal_from_site site#%s تلاش %s شکست (%s)",
-                           site_signal_id, attempt, e)
-            if attempt < _RETRY_ATTEMPTS:
-                import time as _t
-                _t.sleep(_RETRY_DELAY_SECONDS * attempt)
-        except Exception as e:
-            logger.error("site_sync: push_signal_from_site site#%s خطای غیرقابل‌تکرار: %s",
-                         site_signal_id, e)
-            return False
-    logger.error("site_sync: push_signal_from_site site#%s بعد از %s تلاش شکست خورد",
-                 site_signal_id, _RETRY_ATTEMPTS)
-    return False
-
-
-def push_signal_edits_from_site(site_signal_id: int, fields: dict) -> bool:
-    """فیلدهای مشترکِ ویرایش‌شده در سایت را به سیگنال لینک‌شده‌ی ربات می‌فرستد."""
-    from signal_bot.db import signals_repo
-
-    for attempt in range(1, _RETRY_ATTEMPTS + 1):
-        try:
-            ok = signals_repo.update_from_site(site_signal_id, fields)
-            if ok:
-                logger.info(
-                    "site_sync: ویرایش site#%s به ربات منعکس شد (تلاش %s، fields=%s)",
-                    site_signal_id, attempt, sorted(fields),
-                )
-            return bool(ok)
-        except sqlite3.OperationalError as error:
-            logger.warning(
-                "site_sync: push_signal_edits_from_site site#%s تلاش %s شکست (%s)",
-                site_signal_id, attempt, error,
-            )
-            if attempt < _RETRY_ATTEMPTS:
-                import time as _t
-                _t.sleep(_RETRY_DELAY_SECONDS * attempt)
-        except Exception as error:
-            logger.error(
-                "site_sync: push_signal_edits_from_site site#%s خطا: %s",
-                site_signal_id, error,
-            )
-            return False
-    return False
-
-
-def push_result_from_site(site_signal_id: int, result_text: str, outcome_status: str) -> bool:
-    """
-    نتیجه‌ای که از وب‌اپ ثبت شده رو به ربات منعکس می‌کنه — از طریق همون
-    services/results.apply_result که مسیر خودِ ربات هم استفاده می‌کنه، تا
-    امتیاز/استریک/سطح دقیقاً یکسان حساب بشن و دو مسیر از هم جدا نیفتن.
-    """
-    from signal_bot.db import signals_repo
-    from signal_bot.services import results
-
-    bot_id = signals_repo.get_by_site_id(site_signal_id)
-
-    if bot_id is None:
-        # 🚨 خودترمیمی: به‌جای فقط لاگ‌کردن و متوقف شدن، همین الان تلاش
-        # می‌کنیم لینک رو بسازیم — دقیقاً همون کاری که reconcile() انجام
-        # می‌ده، ولی به‌جای اینکه منتظر بمونیم ادمین یادش بیفته /sync_all
-        # بزنه. این دقیقاً برای سیگنال‌های سایت-محورِ قدیمی (قبل از دیپلوی
-        # سینک دوطرفه) اتفاق می‌افته و بدون این، ثبت نتیجه‌شون تا ابد فقط
-        # تو سایت می‌مونه و امتیاز/لیدربورد ربات هیچ‌وقت به‌روز نمی‌شه.
-        from signal_bot.site import signals as site_signals
-        row = site_signals.get_by_id_full(site_signal_id)
-        if row and row.get("owner_telegram_id"):
-            healed = push_signal_from_site(
-                site_signal_id=row["id"], owner_telegram_id=row["owner_telegram_id"],
-                coin=row["coin"], direction=row["direction"], note=row["note"] or "",
-                channel=row["channel"] or "alt", risk_level=row["risk_level"] or "low",
-                created_at=row["created_at"], display_name=row.get("caller_name"),
-            )
-            if healed:
-                bot_id = signals_repo.get_by_site_id(site_signal_id)
-                logger.info("site_sync: خودترمیمی site#%s → bot#%s قبل از ثبت نتیجه",
-                           site_signal_id, bot_id)
-
-    if bot_id is None:
-        logger.warning("site_sync: سیگنال سایت #%s بعد از تلاش خودترمیمی هم معادل رباتی پیدا نکرد",
-                       site_signal_id)
+    row = site_signals.get_by_id_full(site_signal_id)
+    if row is None:
         return False
-
-    key = site_result_to_bot_key(result_text, outcome_status)
-    if key == "open":
-        return True  # چیزی برای امتیازدهی نیست
-
-    try:
-        outcome = results.apply_result(bot_id, key, set_by_user_id=0)
-        if not outcome.get("ok"):
-            logger.warning("site_sync: apply_result برای ربات #%s رد شد: %s",
-                           bot_id, outcome.get("error"))
-            return False
-        logger.info("site_sync: نتیجه‌ی سایت #%s → ربات #%s key=%s pts=%s",
-                    site_signal_id, bot_id, key, outcome.get("new_points"))
-        return True
-    except Exception as e:
-        logger.error("site_sync: push_result_from_site site#%s خطا: %s", site_signal_id, e)
-        return False
-
-
-def delete_from_site(site_signal_id: int) -> bool:
-    """وقتی یه سیگنال از وب‌اپ حذف می‌شه، ردیف متناظرش تو ربات هم باید بره،
-    وگرنه دو طرف از هم جدا می‌افتن (همون واگرایی که داشت پیش می‌اومد)."""
-    from signal_bot.db import signals_repo
-    from signal_bot.db.connection import get_db
-
-    bot_id = signals_repo.get_by_site_id(site_signal_id)
-    if bot_id is None:
-        return True
+    payload = {
+        "owner_telegram_id": owner_telegram_id,
+        "caller_name": display_name or row.get("caller_name"),
+        "coin": coin or "",
+        "direction": direction,
+        "note": note or "",
+        "channel": channel or "alt",
+        "risk_level": risk_level or "low",
+        "created_at": created_at or row.get("created_at"),
+    }
     conn = None
     try:
-        conn = get_db()
-        conn.execute("DELETE FROM signals WHERE id=?", (bot_id,))
+        conn = durable_sync._get_db("site")
+        conn.execute("BEGIN IMMEDIATE")
+        event_id = durable_sync.ensure_event(
+            conn, site_signal_id, "signal.created", payload
+        )
         conn.commit()
-        logger.info("site_sync: سیگنال ربات #%s همراه سایت #%s حذف شد", bot_id, site_signal_id)
-        return True
-    except Exception as e:
+    except Exception:
         if conn is not None:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        logger.error("site_sync: حذف ربات #%s ناموفق: %s", bot_id, e)
+            conn.rollback()
+        logger.exception("site_sync: صف‌گذاری ایجاد site#%s ناموفق بود", site_signal_id)
         return False
     finally:
         if conn is not None:
             conn.close()
 
+    durable_sync.process_pending_events(20)
+    try:
+        return (
+            durable_sync.event_status("site", site_signal_id, "signal.created") == "delivered"
+            and signals_repo.get_by_site_id(site_signal_id) is not None
+        )
+    except Exception:
+        logger.exception("site_sync: بررسی ایجاد site#%s ناموفق بود", site_signal_id)
+        return False
+
+def push_signal_edits_from_site(site_signal_id: int, fields: dict) -> bool:
+    """ویرایش سایت را از رویدادی که در تراکنش edit ذخیره شده تحویل می‌دهد."""
+    from signal_bot.services import durable_sync
+
+    try:
+        durable_sync.process_pending_events(20)
+        return durable_sync.event_status("site", site_signal_id, "signal.edited") == "delivered"
+    except Exception:
+        logger.exception("site_sync: تحویل ویرایش site#%s ناموفق بود", site_signal_id)
+        return False
+
+def push_result_from_site(site_signal_id: int, result_text: str, outcome_status: str) -> bool:
+    """نتیجه‌ی وب‌اپ را از Outbox پایدار به بات تحویل می‌دهد."""
+    from signal_bot.services import durable_sync
+
+    try:
+        durable_sync.process_pending_events(20)
+        return durable_sync.event_status("site", site_signal_id, "signal.result") == "delivered"
+    except Exception:
+        logger.exception("site_sync: تحویل نتیجه‌ی site#%s ناموفق بود", site_signal_id)
+        return False
+
+def delete_from_site(site_signal_id: int) -> bool:
+    """سازگاری عقب‌رو: تحویل Tombstone ثبت‌شده در site.db را تلاش می‌کند."""
+    from signal_bot.services import durable_sync
+
+    try:
+        durable_sync.process_pending_events(20)
+        return durable_sync.event_status("site", site_signal_id, "signal.deleted") == "delivered"
+    except Exception:
+        logger.exception("site_sync: تحویل Tombstone site#%s ناموفق بود", site_signal_id)
+        return False
 
 # ══════════════════════════════════════════════════════════════════════════
 #  آشتی‌دادن دو دیتابیس (backfill)
