@@ -139,6 +139,25 @@ async def http_checks():
         r = await cli.patch(f"/site/signals/{sid}", json={"note": "یادداشت جدید"}, headers=H["admin"])
         check("ویرایش معتبر ⇒ ۲۰۰", r.status == 200, str(r.status))
 
+        r = await cli.patch(f"/site/signals/{sid}", json={"risk_level": "high"}, headers=H["admin"])
+        edit_body = await r.json()
+        check("ویرایش سطح ریسک معتبر ⇒ ۲۰۰", r.status == 200, str(r.status))
+        check("پاسخ ویرایش وضعیت سینک ربات را گزارش می‌کند", edit_body.get("bot_synced") is True, str(edit_body))
+        site_conn = site_db.get_db()
+        try:
+            site_risk = site_conn.execute("SELECT risk_level FROM signals WHERE id=?", (sid,)).fetchone()
+        finally:
+            site_conn.close()
+        bot_conn = bot_db.get_db()
+        try:
+            bot_risk = bot_conn.execute("SELECT risk_level FROM signals WHERE site_signal_id=?", (sid,)).fetchone()
+        finally:
+            bot_conn.close()
+        check("ویرایش risk_level در site.db ذخیره شد", bool(site_risk and site_risk[0] == "high"), str(site_risk))
+        check("ویرایش risk_level به signals.db هم رسید", bool(bot_risk and bot_risk[0] == "high"), str(bot_risk))
+        r = await cli.patch(f"/site/signals/{sid}", json={"risk_level": "medium"}, headers=H["admin"])
+        check("ویرایش سطح ریسک ناشناس همچنان رد می‌شود ⇒ ۴۰۰", r.status == 400, str(r.status))
+
         print("=== S3 HTTP: نتیجه")
         r = await cli.post(f"/site/signals/{sid}/result", json={"result": "x" * 61, "outcome_status": "win"}, headers=H["admin"])
         check("نتیجه‌ی بیش از ۶۰ نویسه ⇒ ۴۰۰", r.status == 400, str(r.status))
