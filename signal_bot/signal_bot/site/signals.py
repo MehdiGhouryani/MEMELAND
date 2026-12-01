@@ -117,11 +117,10 @@ def _is_price_tracking_active(row) -> bool:
 
 def set_entry_price(signal_id: int, chain: str, entry_price: float, current_price: float = None) -> bool:
     """
-    قیمت لحظه‌ی ثبت سیگنال — یک‌بار، درست بعد از اینکه contract_address ثبت
-    یا ویرایش شد (به‌صورت async، نگاه کن به routes.py::_fetch_and_store_entry_price
-    تا مسدود نکنه پاسخ HTTP رو). current_price هم همون لحظه با همون مقدار پر
-    می‌شه تا فوراً یه نقطه‌ی شروع برای درصد تغییر داشته باشیم، نه اینکه تا
-    اجرای بعدیِ جاب (حداکثر ۴۵ ثانیه) خالی بمونه.
+    ثبت سازگار قیمت ورود؛ واکشی شبکه‌ای از services/entry_price_queue.py
+    انجام می‌شود و این تابع فقط برای عملیات سازگار/دستی نگه داشته شده است.
+    current_price نیز با همان مقدار مقداردهی اولیه می‌شود تا جاب دوره‌ای
+    اولین نمونه‌ی نمایشی را تا اجرای بعدی خالی نگذارد.
     """
     conn = get_db()
     try:
