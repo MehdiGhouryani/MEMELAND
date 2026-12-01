@@ -795,6 +795,58 @@ def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
 
 
 
+def _refresh_create_payload(source: str, signal_id: int, payload: dict):
+    """Refresh create payload from the live source row; skip deleted/rejected rows."""
+    conn = _get_db(source)
+    try:
+        if source == "bot":
+            row = conn.execute(
+                """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
+                          s.channel, s.risk_level, s.created_at, u.full_name, s.status
+                   FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
+                   WHERE s.id=?""",
+                (signal_id,),
+            ).fetchone()
+            if row is None or row[9] != "approved":
+                return None
+            refreshed = dict(payload)
+            refreshed.update({
+                "owner_telegram_id": row[0],
+                "coin": row[1] or "",
+                "direction": row[2],
+                "signal_type": row[3] or "full",
+                "note": row[4] or "",
+                "channel": row[5] or "alt",
+                "risk_level": row[6] or "low",
+                "created_at": row[7],
+                "caller_name": row[8],
+            })
+            return refreshed
+
+        row = conn.execute(
+            """SELECT owner_telegram_id, caller_name, coin, direction, note,
+                      channel, risk_level, created_at
+               FROM signals WHERE id=?""",
+            (signal_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        refreshed = dict(payload)
+        refreshed.update({
+            "owner_telegram_id": row[0],
+            "caller_name": row[1],
+            "coin": row[2] or "",
+            "direction": row[3],
+            "note": row[4] or "",
+            "channel": row[5] or "alt",
+            "risk_level": row[6] or "low",
+            "created_at": row[7],
+        })
+        return refreshed
+    finally:
+        conn.close()
+
+
 def _apply_event(source: str, event: dict) -> None:
     payload = json.loads(event["payload_json"] or "{}")
     event_type = event["event_type"]
