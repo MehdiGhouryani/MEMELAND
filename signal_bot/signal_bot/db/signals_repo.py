@@ -475,6 +475,47 @@ def link_site_id(bot_signal_id, site_signal_id):
         conn.close()
 
 
+def update_from_site(site_signal_id, fields: dict) -> bool:
+    """همگام‌سازی فیلدهای مشترک پس از ویرایش سیگنال در وب‌اپ.
+
+    فقط ستون‌هایی که در مدل ربات معادل دارند تغییر می‌کنند؛ داده‌های مختص
+    سایت (تصاویر URL، tier و متادیتا) در همان site.db باقی می‌مانند.
+    """
+    field_map = {
+        "coin": "coin",
+        "direction": "direction",
+        "note": "description",
+        "channel": "channel",
+        "risk_level": "risk_level",
+    }
+    updates = [(field_map[key], value) for key, value in fields.items() if key in field_map]
+    if not updates:
+        return True
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id FROM signals WHERE site_signal_id=?", (site_signal_id,)
+        ).fetchone()
+        if row is None:
+            # رکوردِ بدون لینک در reconcile بعدی از site.db با آخرین مقادیر ساخته می‌شود.
+            conn.commit()
+            return True
+        set_sql = ", ".join(f"{column}=?" for column, _value in updates)
+        conn.execute(
+            f"UPDATE signals SET {set_sql} WHERE site_signal_id=?",
+            (*[value for _column, value in updates], site_signal_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def get_sync_snapshot():
     """
     (approved_ids, site_linked_ids) — برای گزارش و آشتی‌دادن دو دیتابیس،
