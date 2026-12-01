@@ -23,6 +23,7 @@ def run_case(name: str, overrides: dict[str, str], should_pass: bool) -> bool:
         "SITE_URL": "https://memeland.example",
         "TRUSTED_PROXY_IPS": "127.0.0.1,::1",
         "WEBAPP_AUTH_MAX_AGE_SECONDS": "3600",
+        "IPN_WEBHOOK_HOST": "127.0.0.1",
         **overrides,
     })
     with tempfile.TemporaryDirectory(prefix="memeland-settings-cwd-") as cwd:
