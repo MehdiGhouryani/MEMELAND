@@ -17,10 +17,10 @@ os.environ.update(BOT_TOKEN=TOKEN, ADMIN_IDS="777", NOWPAYMENTS_IPN_SECRET="fuzz
 sys.path.insert(0, ".")
 from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.db import connection as bot_db, users_repo, notify_db
-from signal_bot.site import db as site_db, signals, content, validation as V, auth as site_auth
+from signal_bot.site import db as site_db, signals, content, validation as V, auth as site_auth, vip as site_vip, routes as site_routes
 from signal_bot.services import image_upload
 from signal_bot.web import ipn_server
-bot_db.init_db(); site_db.init_db(); notify_db.init_db()
+bot_db.init_db(); site_db.init_db(); notify_db.init_db(); site_vip.init_db()
 image_upload._UPLOAD_DIR = tempfile.mkdtemp(prefix="p3fz_up_")
 for uid, n in [(555, "rookie"), (556, "guard")]:
     users_repo.register_user(uid, n, n.title())
@@ -136,6 +136,9 @@ async def main():
         check("اعتبارسنج، نتیجه و نقش staff با هیچ نوع بدی استثنا نمی‌دهند", not crashes, str(crashes[:3]))
 
         print("=== پاسخ‌های هدفمند")
+        # درخواست‌های فازینگ عمدی سقف auth را مصرف می‌کنند؛ این آزمون‌ها
+        # رفتار مستقل endpoint را می‌سنجند، نه پاسخ 429 بعد از حمله‌ی مصنوعی را.
+        site_routes._REQUEST_RATE_BUCKETS.clear()
         r = await cli.post("/site/auth", json=[]); check("بدنه‌ی لیست روی auth ⇒ ۴۰۰ (ناشناس)", r.status == 400, str(r.status))
         r = await cli.patch("/site/signals/1", json={"user_id": 10 ** 30}, headers={})
         check("user_id غول‌آسا برای ناشناس ⇒ ۴xx (نه ۵۰۰)", 400 <= r.status < 500, str(r.status))
