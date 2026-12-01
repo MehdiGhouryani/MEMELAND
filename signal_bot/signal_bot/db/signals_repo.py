@@ -143,7 +143,7 @@ def set_signal_status(signal_id, status, reviewed_by=None):
                 (signal_id,),
             ).fetchone()
             if row and row[8] is None:
-                durable_sync.enqueue_event(
+                durable_sync.ensure_event(
                     conn, signal_id, "signal.created",
                     {
                         "owner_telegram_id": row[0],
