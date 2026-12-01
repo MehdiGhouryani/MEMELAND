@@ -209,14 +209,15 @@ async def process_batch(*, now: float | None = None, batch_size: int = BATCH_SIZ
                 price = float(raw_price)
             except (TypeError, ValueError, OverflowError):
                 price = float("nan")
-            if not chain or not math.isfinite(price) or price <= 0:
+            chain_value = str(chain or "").strip()
+            if not chain_value or not math.isfinite(price) or price <= 0:
                 status = _finish_retry(
                     signal_id, contract_address, attempts,
                     "price or supported chain was not returned by provider", t,
                 )
             else:
                 result = _finish_success(
-                    signal_id, contract_address, str(chain).strip(), price, t,
+                    signal_id, contract_address, chain_value, price, t,
                 )
                 if result == "completed":
                     stats["completed"] += 1
