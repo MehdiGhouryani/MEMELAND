@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -174,6 +175,77 @@ def main() -> int:
             print(f"Unexpected artifact inventory: {kinds}", file=sys.stderr)
             return 1
 
+
+        # Offsite publication requires a crypt remote and verifies downloaded bytes.
+        fake_bin = root / "fake-bin"
+        fake_bin.mkdir()
+        fake_rclone = fake_bin / "rclone"
+        calls_file = root / "rclone-calls.jsonl"
+        fake_rclone.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "with open(os.environ['RCLONE_CALLS_FILE'], 'a', encoding='utf-8') as stream:\n"
+            "    stream.write(json.dumps(args) + '\\n')\n"
+            "if args[:2] == ['config', 'show']:\n"
+            "    remote_type = os.environ.get('TEST_RCLONE_TYPE', 'crypt')\n"
+            "    print(f\"[{args[2]}]\\ntype = {remote_type}\\nremote = base:encrypted\\nfilename_encryption = standard\\ndirectory_name_encryption = true\\npassword = fake-obscured\\n\")\n"
+            "    raise SystemExit(0)\n"
+            "if args and args[0] in ('copy', 'check'):\n"
+            "    raise SystemExit(0)\n"
+            "raise SystemExit(2)\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_rclone, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+        publish_env = env.copy()
+        publish_env.update({
+            "PATH": str(fake_bin) + os.pathsep + publish_env.get("PATH", ""),
+            "RCLONE_CALLS_FILE": str(calls_file),
+            "TEST_RCLONE_TYPE": "crypt",
+        })
+        published = run([
+            sys.executable, str(BACKUP_SCRIPT), "publish",
+            "--backup-dir", str(backup), "--remote", "secure:memeland/backups",
+        ], publish_env)
+        if published.returncode != 0:
+            print(published.stdout)
+            print(published.stderr, file=sys.stderr)
+            return 1
+        calls = [json.loads(line) for line in calls_file.read_text(encoding="utf-8").splitlines()]
+        expected_remote_target = f"secure:memeland/backups/{backup.name}"
+        if len(calls) != 3 or calls[0][:3] != ["config", "show", "secure"]:
+            print(f"Unexpected rclone publication calls: {calls}", file=sys.stderr)
+            return 1
+        copy_call = calls[1]
+        check_call = calls[2]
+        if (
+            copy_call[0] != "copy" or "--immutable" not in copy_call
+            or "--checksum" not in copy_call or copy_call[-1] != expected_remote_target
+            or check_call[:2] != ["check", "--download"]
+            or check_call[-1] != expected_remote_target
+        ):
+            print(f"Offsite publish was not immutable and content-verified: {calls}", file=sys.stderr)
+            return 1
+
+        # A plain remote must be rejected before any transfer attempt.
+        plain_calls = root / "rclone-plain-calls.jsonl"
+        plain_env = publish_env.copy()
+        plain_env.update({
+            "RCLONE_CALLS_FILE": str(plain_calls),
+            "TEST_RCLONE_TYPE": "local",
+        })
+        plain_publish = run([
+            sys.executable, str(BACKUP_SCRIPT), "publish",
+            "--backup-dir", str(backup), "--remote", "plain:memeland/backups",
+        ], plain_env)
+        if plain_publish.returncode == 0:
+            print("Plain rclone remote unexpectedly accepted for offsite backup", file=sys.stderr)
+            return 1
+        plain_calls_data = [json.loads(line) for line in plain_calls.read_text(encoding="utf-8").splitlines()]
+        if len(plain_calls_data) != 1 or plain_calls_data[0][:2] != ["config", "show"]:
+            print(f"Plain remote was not rejected before transfer: {plain_calls_data}", file=sys.stderr)
+            return 1
+
         # A damaged upload must be noticed by restore verification.
         damaged = backup / "uploads/current/nested/current.jpg"
         damaged.write_bytes(b"tampered")
@@ -304,6 +376,7 @@ def main() -> int:
 
         print("PASS: 3 SQLite DBs + bot_state.pkl + current/legacy uploads; hash verification and isolated staging restore")
         print("PASS: Supabase Storage bucket export + isolated staging restore against local fake API")
+        print("PASS: encrypted rclone crypt publication is immutable and verified; plain remotes are rejected")
         print("PASS: tampered upload rejected; original sources untouched")
         return 0
 

@@ -197,45 +197,6 @@ Inbox فعلاً باید حفظ شود؛ چون Watermark سراسری برای
 
 ممیزی در حالی‌که سرویس فعال است، Snapshot اتمیک بین دو فایل SQLite ایجاد نمی‌کند؛ ممکن است نوشتن هم‌زمان بین دو خواندن رخ دهد. برای تصمیم‌گیری عملیاتی، خروجی را دوباره در یک پنجرهٔ بدون نوشتن یا روی کپی Backup تأیید کنید.
 
-## 6. Rollback
-
-Rollback کد، تغییرات دیتابیس را برنمی‌گرداند. قبل از هر Deployment، Backup کامل گرفته می‌شود؛ اگر Release جدید Schema را تغییر داده باشد، راه‌اندازی Release قدیمی ممکن است بدون Restore داده سازگار نباشد. ابتدا به‌صورت دستی با توقف سرویس، Pointer را به Release قبلی برگردانید و سپس Start/Health Check کنید. Restore داده فقط پس از Verify نسخهٔ پشتیبان و توقف سرویس انجام شود.
-
-در خطاها، وضعیت را از این نقاط بگیرید:
-
-~~~bash
-sudo systemctl status memeland.service --no-pager
-sudo journalctl -u memeland.service -n 200 --no-pager
-curl -i http://127.0.0.1:8443/healthz
-~~~
-
-هیچ retention/delete خودکاری برای Release، Backup یا فایل Upload در این فاز فعال نشده است.
-
-## 7. محدودیت‌های معماری فعلی
-
-- فقط **یک** Instance از بات مجاز است (Telegram Long Polling + SQLite + حافظهٔ فرایند).
-- Backupهای این اسکریپت محلی و بدون رمزگذاری‌اند. دیسک/Volume بکاپ باید رمزگذاری شود و یک نسخهٔ خارج از همان سرور با دسترسی محدود نگهداری شود.
-Export باکت Supabase در زمان توقف بات، فهرست‌برداری و دانلود ترتیبی اشیا است و از سوی Supabase Snapshot اتمیک/قفل نوشتن تضمین‌شده‌ای دریافت نمی‌کند. هنگام Backup، همهٔ Writerهای خارج از این سرویس به باکت را موقتاً متوقف کنید؛ پس از Export، تعداد اشیا و اندازه/Hashها را در Manifest بازبینی کنید.
-- سرویس و Runbook جایگزین Staging واقعی، تست Telegram end-to-end، بررسی CSP و تمرین Restore روی ماشین جدا نیستند.
-- قبل از اجبار Branch Protection، باید نام دقیق Check مربوط به **MEMELAND CI / Syntax and regression tests** در GitHub ثبت و Required Status Check فعال شود.
-
-
-## 7. Readiness و Worker heartbeat
-
-`GET /healthz` علاوه بر دسترسی خواندنی به هر سه SQLite، آماده‌بودن JobQueue و heartbeat چهار Worker حیاتی را نیز می‌سنجد. پاسخ `503` در وضعیت `starting` طبیعی است تا اولین اجرای موفق هر Worker ثبت شود؛ پس از آماده‌شدن همهٔ آن‌ها پاسخ `200` صادر می‌شود. `activate_release.sh` در حال حاضر ۳۰ بار با فاصلهٔ یک ثانیه این endpoint را بررسی می‌کند. اولین اجرای Workerهای الزامی حداکثر ۲۰ ثانیه پس از شروع برنامه تنظیم شده است.
-
-پس از راه‌اندازی، نبود اجرای موفق برای بیش از `max(60s, 3 × interval)` یا سه استثنای مدیریت‌نشدهٔ پیاپی readiness را ناسالم می‌کند و Release جدید نباید فعال تلقی شود. جزئیات Workerها فقط برای ادمین در `/diag` و `/site/diag` نمایش داده می‌شود. خروجی عمومی `/healthz` فقط وضعیت منطقی را برمی‌گرداند و مسیر فایل، stack trace یا متن خطا را افشا نمی‌کند.
-
-Heartbeat تضمین تحویل پیام یا موفقیت قیمت‌گیری/همگام‌سازی نیست؛ آمار عملیاتی صف‌ها و وضعیت‌های `pending`، `retry` و `dead` باید همچنان بررسی شوند. این مرحله فقط پایش و جلوگیری از پذیرش Release با Worker متوقف را اضافه می‌کند؛ Restart خودکار، تعمیر دیتابیس یا Retry خارج از سیاست صف انجام نمی‌دهد.
-
-## 8. Worker health alerts
-
-یک Job مستقل در JobQueue هر ۳۰ ثانیه وضعیت Workerهای حیاتی را می‌سنجد و در
-صورت degraded شدن آن‌ها به مدیران هشدار می‌دهد. هشدار برای یک امضای خطا
-حداکثر هر ۱۵ دقیقه تکرار می‌شود و پس از رفع مشکل پیام بازیابی می‌آید؛ state
-در جدول flags پایدار است. این watchdog جایگزین uptime monitoring بیرونی نیست:
-در زمان خاموشی کامل ربات امکان ارسال هشدار از همان فرآیند وجود ندارد.
-
 
 ## 5.2 Restore به پوشهٔ ایزوله (S3-A)
 
@@ -263,3 +224,68 @@ SQLite integrity دوباره بررسی می‌شود؛ مقصد باید از 
 واقعی را حذف/جایگزین کنید، سپس Bot polling را غیرفعال نگه دارید و فقط startup،
 /healthz، /diag و بازشدن تصاویر را بررسی کنید. Restore به مسیر عملیاتی همچنان
 دستی، با توقف سرویس و پس از گرفتن Backup جداگانه از وضعیت فعلی است.
+
+## 5.3 انتشار Offsite رمزگذاری‌شده (S3-B)
+
+برای انتقال نسخهٔ Verify‌شده به فضای ذخیره‌سازی خارج از سرور، rclone باید
+نصب و یک Remote از نوع crypt از قبل پیکربندی شده باشد. این فرمان پیش از Upload
+نوع remote را بررسی می‌کند، از copy immutable استفاده می‌کند و سپس با دانلود
+مجدد محتوا تطبیق می‌دهد. مقصد قبلی حذف نمی‌شود و فایل موجودِ متفاوت overwrite
+نخواهد شد.
+
+نمونه:
+
+~~~bash
+sudo -u memeland env MEMELAND_ENV_FILE=/etc/memeland/memeland.env \
+  /opt/memeland/current/.venv/bin/python \
+  /opt/memeland/current/signal_bot/tools/backup_sqlite.py \
+  publish --backup-dir /var/backups/memeland/<backup-folder> \
+  --remote memeland-crypt:offsite/backups
+~~~
+
+Remote باید type=crypt، رمز محتوا و رمزگذاری نام فایل/دایرکتوری فعال داشته
+باشد. rclone.conf نیز نباید فقط به Obscured password متکی باشد؛ خود فایل
+پیکربندی را با قابلیت encryption داخلی rclone حفاظت کنید و رمز بازکردن آن
+را خارج از repository و با دسترسی محدود در اختیار سرویس قرار دهید.
+فرمان publish فقط Backup را Verify و منتشر می‌کند؛ retention/delete خودکار،
+مدیریت کلید و Restore از remote را انجام نمی‌دهد. برای بازیابی، ابتدا remote
+را با rclone به یک مسیر محلی ایزوله دریافت و سپس فرمان restore را اجرا کنید.
+
+## 6. Rollback
+
+Rollback کد، تغییرات دیتابیس را برنمی‌گرداند. قبل از هر Deployment، Backup کامل گرفته می‌شود؛ اگر Release جدید Schema را تغییر داده باشد، راه‌اندازی Release قدیمی ممکن است بدون Restore داده سازگار نباشد. ابتدا به‌صورت دستی با توقف سرویس، Pointer را به Release قبلی برگردانید و سپس Start/Health Check کنید. Restore داده فقط پس از Verify نسخهٔ پشتیبان و توقف سرویس انجام شود.
+
+در خطاها، وضعیت را از این نقاط بگیرید:
+
+~~~bash
+sudo systemctl status memeland.service --no-pager
+sudo journalctl -u memeland.service -n 200 --no-pager
+curl -i http://127.0.0.1:8443/healthz
+~~~
+
+هیچ retention/delete خودکاری برای Release، Backup یا فایل Upload در این فاز فعال نشده است.
+
+## 7. محدودیت‌های معماری فعلی
+
+- فقط **یک** Instance از بات مجاز است (Telegram Long Polling + SQLite + حافظهٔ فرایند).
+- نسخهٔ محلی این اسکریپت به‌صورت خام ذخیره می‌شود؛ دیسک/Volume بکاپ باید رمزگذاری شود. فرمان publish می‌تواند نسخهٔ Verify‌شده را به یک rclone crypt remote خارج از سرور منتقل و دانلود مجدد آن را بررسی کند.
+Export باکت Supabase در زمان توقف بات، فهرست‌برداری و دانلود ترتیبی اشیا است و از سوی Supabase Snapshot اتمیک/قفل نوشتن تضمین‌شده‌ای دریافت نمی‌کند. هنگام Backup، همهٔ Writerهای خارج از این سرویس به باکت را موقتاً متوقف کنید؛ پس از Export، تعداد اشیا و اندازه/Hashها را در Manifest بازبینی کنید.
+- سرویس و Runbook جایگزین Staging واقعی، تست Telegram end-to-end، بررسی CSP و تمرین Restore روی ماشین جدا نیستند.
+- قبل از اجبار Branch Protection، باید نام دقیق Check مربوط به **MEMELAND CI / Syntax and regression tests** در GitHub ثبت و Required Status Check فعال شود.
+
+
+## 7. Readiness و Worker heartbeat
+
+`GET /healthz` علاوه بر دسترسی خواندنی به هر سه SQLite، آماده‌بودن JobQueue و heartbeat چهار Worker حیاتی را نیز می‌سنجد. پاسخ `503` در وضعیت `starting` طبیعی است تا اولین اجرای موفق هر Worker ثبت شود؛ پس از آماده‌شدن همهٔ آن‌ها پاسخ `200` صادر می‌شود. `activate_release.sh` در حال حاضر ۳۰ بار با فاصلهٔ یک ثانیه این endpoint را بررسی می‌کند. اولین اجرای Workerهای الزامی حداکثر ۲۰ ثانیه پس از شروع برنامه تنظیم شده است.
+
+پس از راه‌اندازی، نبود اجرای موفق برای بیش از `max(60s, 3 × interval)` یا سه استثنای مدیریت‌نشدهٔ پیاپی readiness را ناسالم می‌کند و Release جدید نباید فعال تلقی شود. جزئیات Workerها فقط برای ادمین در `/diag` و `/site/diag` نمایش داده می‌شود. خروجی عمومی `/healthz` فقط وضعیت منطقی را برمی‌گرداند و مسیر فایل، stack trace یا متن خطا را افشا نمی‌کند.
+
+Heartbeat تضمین تحویل پیام یا موفقیت قیمت‌گیری/همگام‌سازی نیست؛ آمار عملیاتی صف‌ها و وضعیت‌های `pending`، `retry` و `dead` باید همچنان بررسی شوند. این مرحله فقط پایش و جلوگیری از پذیرش Release با Worker متوقف را اضافه می‌کند؛ Restart خودکار، تعمیر دیتابیس یا Retry خارج از سیاست صف انجام نمی‌دهد.
+
+## 8. Worker health alerts
+
+یک Job مستقل در JobQueue هر ۳۰ ثانیه وضعیت Workerهای حیاتی را می‌سنجد و در
+صورت degraded شدن آن‌ها به مدیران هشدار می‌دهد. هشدار برای یک امضای خطا
+حداکثر هر ۱۵ دقیقه تکرار می‌شود و پس از رفع مشکل پیام بازیابی می‌آید؛ state
+در جدول flags پایدار است. این watchdog جایگزین uptime monitoring بیرونی نیست:
+در زمان خاموشی کامل ربات امکان ارسال هشدار از همان فرآیند وجود ندارد.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import configparser
+import re
 import hashlib
 import json
 import os
@@ -696,6 +698,106 @@ def restore_to_staging(backup_dir: Path, destination: Path) -> Path:
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
+
+def publish_backup(backup_dir: Path, remote: str) -> str:
+    """Publish a verified archive to an rclone crypt remote, then verify by download."""
+    backup_input = Path(backup_dir).expanduser()
+    if backup_input.is_symlink():
+        raise ValueError("Backup directory must not be a symlink")
+    backup_root = backup_input.resolve()
+    verify_backup(backup_root)
+
+    rclone = shutil.which("rclone")
+    if not rclone:
+        raise RuntimeError("rclone executable not found; install/configure rclone before publishing")
+
+    remote_value = str(remote or "").strip()
+    if not remote_value or any(char in remote_value for char in ("\n", "\r", "\x00")):
+        raise ValueError("Remote must use the safe rclone remote:path form")
+    if ":" not in remote_value:
+        raise ValueError("Remote must include a named rclone remote and a non-empty path")
+    remote_name, remote_path = remote_value.split(":", 1)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", remote_name):
+        raise ValueError("Invalid rclone remote name")
+    remote_path = remote_path.strip("/")
+    parts = remote_path.split("/")
+    if not remote_path or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Remote path must be a non-empty relative path without dot segments")
+    if backup_root.name in ("", ".", ".."):
+        raise ValueError("Backup directory has an invalid name")
+
+    try:
+        config_result = subprocess.run(
+            [rclone, "config", "show", remote_name],
+            text=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not inspect rclone remote configuration") from exc
+    if config_result.returncode != 0:
+        raise RuntimeError("Could not read the configured rclone remote")
+    config = configparser.RawConfigParser()
+    try:
+        config.read_string(config_result.stdout)
+    except configparser.Error as exc:
+        raise ValueError("rclone remote configuration could not be parsed") from exc
+    if not config.has_section(remote_name):
+        raise ValueError("The requested rclone remote is not configured")
+    remote_config = config[remote_name]
+    if remote_config.get("type", "").strip().lower() != "crypt":
+        raise ValueError("Offsite backup publication requires an rclone crypt remote")
+    if remote_config.get("filename_encryption", "standard").strip().lower() == "off":
+        raise ValueError("rclone crypt filename encryption must not be disabled")
+    try:
+        directory_encryption = remote_config.getboolean(
+            "directory_name_encryption", fallback=True
+        )
+    except ValueError as exc:
+        raise ValueError("Invalid rclone crypt directory-name encryption setting") from exc
+    if not directory_encryption:
+        raise ValueError("rclone crypt directory-name encryption must be enabled")
+    if not remote_config.get("password", "").strip():
+        raise ValueError("rclone crypt remote has no configured encryption password")
+
+    remote_target = f"{remote_name}:{remote_path}/{backup_root.name}"
+    copy_command = [
+        rclone, "copy", "--immutable", "--checksum",
+        "--transfers", "4", "--checkers", "8", "--log-level", "ERROR",
+        str(backup_root), remote_target,
+    ]
+    try:
+        copied = subprocess.run(
+            copy_command,
+            text=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=6 * 60 * 60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("rclone copy did not complete") from exc
+    if copied.returncode != 0:
+        raise RuntimeError(f"rclone copy failed with exit code {copied.returncode}")
+
+    check_command = [rclone, "check", "--download", str(backup_root), remote_target]
+    try:
+        checked = subprocess.run(
+            check_command,
+            text=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=6 * 60 * 60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("rclone remote content verification did not complete") from exc
+    if checked.returncode != 0:
+        raise RuntimeError(f"rclone remote content verification failed with exit code {checked.returncode}")
+    return remote_target
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="MEMELAND full offline backup and non-destructive restore verification"
@@ -720,6 +822,11 @@ def main() -> int:
     )
     restore_parser.add_argument("--backup-dir", required=True)
     restore_parser.add_argument("--destination", required=True, help="new, empty directory outside the source tree")
+    publish_parser = sub.add_parser(
+        "publish", help="publish a verified archive to an encrypted rclone crypt remote"
+    )
+    publish_parser.add_argument("--backup-dir", required=True)
+    publish_parser.add_argument("--remote", required=True, help="rclone crypt remote:path")
     args = parser.parse_args()
     try:
         if args.command == "backup":
@@ -731,10 +838,13 @@ def main() -> int:
         elif args.command == "verify":
             result = verify_backup(Path(args.backup_dir))
             print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
+        elif args.command == "restore":
             path = restore_to_staging(Path(args.backup_dir), Path(args.destination))
             print(f"Isolated restore staging created: {path}")
             print(f"Report: {path / 'RESTORE_REPORT.json'}")
+        else:
+            remote_target = publish_backup(Path(args.backup_dir), args.remote)
+            print(f"Encrypted offsite backup copied and content-verified: {remote_target}")
         return 0
     except Exception as exc:
         print(f"Backup error: {exc}", file=sys.stderr)
