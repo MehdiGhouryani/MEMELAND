@@ -769,10 +769,13 @@ async def handle_vip_events(request: web.Request) -> web.Response:
     membership_id = _path_int(request, "membership_id")
     if membership_id is None:
         return _json_error(400, "شناسه عضویت معتبر نیست")
-    if not vip_service.get_membership(membership_id):
-        return _json_error(404, "دوره عضویت پیدا نشد")
     try:
+        membership = vip_service.get_membership(membership_id)
+        if not membership:
+            return _json_error(404, "دوره عضویت پیدا نشد")
         events = vip_service.list_membership_events(membership_id, limit=30)
+    except ValueError as exc:
+        return _json_error(400, str(exc))
     except Exception:
         logger.exception("VipHistoryLoadFailed")
         return _json_error(503, "تاریخچه VIP موقتاً در دسترس نیست")
