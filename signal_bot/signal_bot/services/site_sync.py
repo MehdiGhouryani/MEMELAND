@@ -152,7 +152,12 @@ def site_result_to_bot_key(result_text: str, outcome_status: str) -> str:
     if status != "win":
         return "open"
 
-    text = str(result_text or "")
+    text = str(result_text or "").strip()
+    # برچسب‌های نمایشی‌ای که خود بات به سایت می‌فرستد باید دقیقاً قابل‌برگشت باشند؛
+    # وگرنه ممیزی، نتیجه‌های bot-origin را اشتباهاً win_sl تشخیص می‌دهد.
+    for result_key, (display_label, mapped_status) in RESULT_TO_SITE.items():
+        if text == display_label and status == mapped_status:
+            return result_key
 
     m = _X_PATTERN.search(text)
     if m:
@@ -367,6 +372,11 @@ def _repair_reciprocal_links(dry_run: bool = False) -> dict:
     from signal_bot.site import signals as site_signals
 
     bot_conn = site_conn = None
+    stats = {
+        "link_repair_candidates": 0,
+        "links_repaired": 0,
+        "link_repair_failed": 0,
+    }
     try:
         bot_conn = get_bot_db()
         site_conn = get_site_db()
@@ -396,24 +406,35 @@ def _repair_reciprocal_links(dry_run: bool = False) -> dict:
             if bot_id is None:
                 matches = bot_by_site.get(site_id, [])
                 if len(matches) == 1:
-                    candidates.append(("site", bot_id, site_id, matches[0]))
+                    candidates.append(("site", site_id, matches[0]))
 
-        stats = {
-            "link_repair_candidates": len(candidates),
-            "links_repaired": 0,
-            "link_repair_failed": 0,
-        }
-        if dry_run:
+        stats["link_repair_candidates"] = len(candidates)
+        if dry_run or not candidates:
             return stats
 
+        # Close discovery readers before opening independent write transactions.
+        bot_conn.close()
+        bot_conn = None
+        site_conn.close()
+        site_conn = None
+
         for candidate in candidates:
-            if candidate[0] == "bot":
-                _kind, bot_id, site_id = candidate
-                repaired = signals_repo.repair_site_signal_link(bot_id, site_id)
-            else:
-                _kind, _empty, site_id, bot_id = candidate
-                repaired = site_signals.repair_bot_signal_link(site_id, bot_id)
-            stats["links_repaired" if repaired else "link_repair_failed"] += 1
+            try:
+                if candidate[0] == "bot":
+                    _kind, bot_id, site_id = candidate
+                    repaired = signals_repo.repair_site_signal_link(bot_id, site_id)
+                else:
+                    _kind, site_id, bot_id = candidate
+                    repaired = site_signals.repair_bot_signal_link(site_id, bot_id)
+                stats["links_repaired" if repaired else "link_repair_failed"] += 1
+            except Exception:
+                stats["link_repair_failed"] += 1
+                logger.exception("site_sync: ترمیم لینک یک‌طرفه ناموفق بود: %s", candidate)
+        return stats
+    except Exception as error:
+        stats["link_repair_failed"] += 1
+        stats["link_repair_error"] = str(error)
+        logger.exception("site_sync: کشف لینک‌های قابل‌ترمیم شکست خورد")
         return stats
     finally:
         if bot_conn is not None:
@@ -613,6 +634,7 @@ def sync_health() -> dict:
             "link_mismatches": len(link_mismatches),
             "field_drift": field_drift,
             "mismatch_samples": mismatch_samples[:20],
+            "link_mismatch_samples": link_mismatches[:20],
             "dangling_bot_link_samples": dangling_bot_links[:20],
             "dangling_site_link_samples": dangling_site_links[:20],
             "in_sync": in_sync,
