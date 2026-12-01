@@ -116,8 +116,22 @@ async def main():
     tmp_id = (await r.json())["id"]
     tmp_bot = signals_repo.get_by_site_id(tmp_id)
     check("ساخته و سینک شد", tmp_bot is not None)
-    await cli.delete(f"/site/signals/{tmp_id}", headers=H)
-    check("از ربات هم حذف شد", signals_repo.get_signal_for_result(tmp_bot) is None)
+    original_delete = site_sync.delete_from_site
+    site_sync.delete_from_site = lambda _sid: False
+    try:
+        failed_delete = await cli.delete(f"/site/signals/{tmp_id}", headers=H)
+        check("شکست حذف در ربات ⇒ پاسخ ۵۰۳", failed_delete.status == 503, str(failed_delete.status))
+        check("با شکست سینک، سیگنال در سایت نگه داشته شد",
+              site_signals.get_by_id_full(tmp_id) is not None)
+        check("با شکست سینک، سیگنال ربات هم باقی ماند",
+              signals_repo.get_signal_for_result(tmp_bot) is not None)
+    finally:
+        site_sync.delete_from_site = original_delete
+    successful_delete = await cli.delete(f"/site/signals/{tmp_id}", headers=H)
+    check("پس از بازیابی، حذف دوطرفه موفق است",
+          successful_delete.status == 200 and signals_repo.get_signal_for_result(tmp_bot) is None,
+          str(successful_delete.status))
+    check("پس از حذف، رکورد سایت هم حذف شد", site_signals.get_by_id_full(tmp_id) is None)
 
     print("\n=== ۷) فهرست کادر ===")
     r = await cli.get("/site/staff", headers=H)
