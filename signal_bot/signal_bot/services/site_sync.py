@@ -75,7 +75,7 @@ async def push_signal_created(bot_signal_id: int, owner_telegram_id: int, coin: 
         )
         if event_id is None:
             event_id = durable_sync.ensure_event(
-                conn, bot_signal_id, "signal.created", payload
+                conn, bot_signal_id, "signal.created", payload, requeue_delivered=True
             )
         conn.commit()
     except Exception:
@@ -190,7 +190,7 @@ def push_signal_from_site(site_signal_id: int, owner_telegram_id: int, coin: str
         conn = durable_sync._get_db("site")
         conn.execute("BEGIN IMMEDIATE")
         event_id = durable_sync.ensure_event(
-            conn, site_signal_id, "signal.created", payload
+            conn, site_signal_id, "signal.created", payload, requeue_delivered=True
         )
         conn.commit()
     except Exception:
@@ -224,15 +224,28 @@ def push_signal_edits_from_site(site_signal_id: int, fields: dict) -> bool:
         return False
 
 def push_result_from_site(site_signal_id: int, result_text: str, outcome_status: str) -> bool:
-    """نتیجه‌ی وب‌اپ را از Outbox پایدار به بات تحویل می‌دهد."""
+    """نتیجه‌ی فعلی سایت را در صورت Legacy بودن صف‌گذاری و سپس تحویل می‌دهد."""
     from signal_bot.services import durable_sync
 
+    conn = None
     try:
+        conn = durable_sync._get_db("site")
+        conn.execute("BEGIN IMMEDIATE")
+        durable_sync.ensure_event(
+            conn, site_signal_id, "signal.result",
+            {"result_text": result_text or "", "outcome_status": outcome_status or "open"},
+        )
+        conn.commit()
         durable_sync.process_pending_events(20)
         return durable_sync.event_status("site", site_signal_id, "signal.result") == "delivered"
     except Exception:
+        if conn is not None:
+            conn.rollback()
         logger.exception("site_sync: تحویل نتیجه‌ی site#%s ناموفق بود", site_signal_id)
         return False
+    finally:
+        if conn is not None:
+            conn.close()
 
 def delete_from_site(site_signal_id: int) -> bool:
     """سازگاری عقب‌رو: تحویل Tombstone ثبت‌شده در site.db را تلاش می‌کند."""
