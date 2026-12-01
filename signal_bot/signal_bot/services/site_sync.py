@@ -168,6 +168,7 @@ def push_signal_from_site(site_signal_id: int, owner_telegram_id: int, coin: str
                           risk_level: str = "low", created_at: str = None,
                           display_name: str = None, username: str = None) -> bool:
     """رویداد ایجاد سیگنال وب‌اپ را با Outbox پایدار به دیتابیس بات می‌رساند."""
+    from signal_bot.db import signals_repo
     from signal_bot.site import signals as site_signals
     from signal_bot.services import durable_sync
 
@@ -339,8 +340,14 @@ async def reconcile(dry_run: bool = False) -> dict:
     from signal_bot.db import signals_repo, users_repo
     from signal_bot.site import signals as site_signals
 
+    from signal_bot.services import durable_sync
+
     stats = {"bot_total": 0, "site_total": 0, "bot_to_site": 0, "site_to_bot": 0,
              "bot_failed": 0, "site_failed": 0, "already": 0}
+    if dry_run:
+        stats["outbox_pending"] = durable_sync.pending_counts()
+    else:
+        stats["outbox"] = durable_sync.process_pending_events(200)
     stats.update(_repair_reciprocal_links(dry_run=dry_run))
 
     # ── جهت ۱: سیگنال‌های approvedِ ربات که تو سایت نیستن ────────────────
@@ -506,9 +513,11 @@ def sync_health() -> dict:
             if signal_id not in paired_site_ids and site_by_id[signal_id].get("bot_signal_id") is None
         )
         site_total = len(site_rows)
+        from signal_bot.services import durable_sync
+        outbox_pending = durable_sync.pending_counts()
         in_sync = not (
             bot_missing or site_missing or dangling_bot_links or dangling_site_links
-            or link_mismatches or field_drift
+            or link_mismatches or field_drift or any(outbox_pending.values())
         )
 
         return {
@@ -525,6 +534,7 @@ def sync_health() -> dict:
             "link_mismatch_samples": link_mismatches[:20],
             "dangling_bot_link_samples": dangling_bot_links[:20],
             "dangling_site_link_samples": dangling_site_links[:20],
+            "sync_outbox_pending": outbox_pending,
             "in_sync": in_sync,
         }
     except Exception as e:
