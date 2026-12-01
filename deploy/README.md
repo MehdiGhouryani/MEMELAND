@@ -196,5 +196,6 @@ curl -i http://127.0.0.1:8443/healthz
 
 - فقط **یک** Instance از بات مجاز است (Telegram Long Polling + SQLite + حافظهٔ فرایند).
 - Backupهای این اسکریپت محلی و بدون رمزگذاری‌اند. دیسک/Volume بکاپ باید رمزگذاری شود و یک نسخهٔ خارج از همان سرور با دسترسی محدود نگهداری شود.
+Export باکت Supabase در زمان توقف بات، فهرست‌برداری و دانلود ترتیبی اشیا است و از سوی Supabase Snapshot اتمیک/قفل نوشتن تضمین‌شده‌ای دریافت نمی‌کند. هنگام Backup، همهٔ Writerهای خارج از این سرویس به باکت را موقتاً متوقف کنید؛ پس از Export، تعداد اشیا و اندازه/Hashها را در Manifest بازبینی کنید.
 - سرویس و Runbook جایگزین Staging واقعی، تست Telegram end-to-end، بررسی CSP و تمرین Restore روی ماشین جدا نیستند.
 - قبل از اجبار Branch Protection، باید نام دقیق Check مربوط به **MEMELAND CI / Syntax and regression tests** در GitHub ثبت و Required Status Check فعال شود.
