@@ -103,11 +103,18 @@ if ! MEMELAND_ENV_FILE="$ENV_FILE" \
 fi
 
 # Atomic symlink replacement: readers see either the old or the new release.
-NEXT_LINK="$ROOT/.current.next.$$"
+NEXT_LINK="$ROOT/.current.next.$"
 cleanup() { rm -f "$NEXT_LINK"; }
 trap cleanup EXIT
-ln -s "$NEW_RELEASE" "$NEXT_LINK"
-mv -Tf "$NEXT_LINK" "$CURRENT_LINK"
+if ! ln -s "$NEW_RELEASE" "$NEXT_LINK"; then
+  systemctl start "$SERVICE" || echo "CRITICAL: could not restart old service." >&2
+  fail "Could not create the new release symlink; old release remains selected."
+fi
+if ! mv -Tf "$NEXT_LINK" "$CURRENT_LINK"; then
+  rm -f "$NEXT_LINK"
+  systemctl start "$SERVICE" || echo "CRITICAL: could not restart old service." >&2
+  fail "Atomic symlink replacement failed; old release remains selected."
+fi
 trap - EXIT
 
 if systemctl start "$SERVICE"; then
