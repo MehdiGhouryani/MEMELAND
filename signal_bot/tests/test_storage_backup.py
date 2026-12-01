@@ -95,8 +95,8 @@ def main() -> int:
         if {item["name"] for item in manifest["files"]} != expected:
             print("Backup manifest is incomplete", file=sys.stderr)
             return 1
-        if manifest.get("format_version") != 2:
-            print("Expected full backup manifest format_version=2", file=sys.stderr)
+        if manifest.get("format_version") != 3:
+            print("Expected full backup manifest format_version=3", file=sys.stderr)
             return 1
 
         for key, backup_name in [
@@ -153,10 +153,19 @@ def main() -> int:
                     self.send_response(404); self.end_headers(); return
                 entries = []
                 if request_body.get("prefix", "") == "":
+                    entries = [
+                        {
+                            "name": "remote.jpg",
+                            "id": "object-id-1",
+                            "metadata": {"mimetype": "image/jpeg"},
+                        },
+                        {"name": "nested", "id": None, "metadata": None},
+                    ]
+                elif request_body.get("prefix") == "nested/":
                     entries = [{
-                        "name": "remote.jpg",
-                        "id": "object-id-1",
-                        "metadata": {"mimetype": "image/jpeg"},
+                        "name": "inner.webp",
+                        "id": "object-id-2",
+                        "metadata": {"mimetype": "image/webp"},
                     }]
                 data = json.dumps(entries).encode()
                 self.send_response(200)
@@ -168,12 +177,17 @@ def main() -> int:
             def do_GET(self):
                 if self.headers.get("Authorization") != "Bearer local-test-service-key":
                     self.send_response(401); self.end_headers(); return
-                if self.path != "/storage/v1/object/signal-images/remote.jpg":
+                payloads = {
+                    "/storage/v1/object/signal-images/remote.jpg": remote_payload,
+                    "/storage/v1/object/signal-images/nested/inner.webp": b"nested-supabase-object",
+                }
+                payload = payloads.get(self.path)
+                if payload is None:
                     self.send_response(404); self.end_headers(); return
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(remote_payload)))
+                self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
-                self.wfile.write(remote_payload)
+                self.wfile.write(payload)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), StorageHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -200,6 +214,7 @@ def main() -> int:
             remote_backup = remote_backups[0]
             remote_manifest = json.loads((remote_backup / "manifest.json").read_text(encoding="utf-8"))
             remote_file = remote_backup / "uploads" / "supabase" / "remote.jpg"
+            nested_remote_file = remote_backup / "uploads" / "supabase" / "nested" / "inner.webp"
             remote_verify = run([
                 sys.executable, str(BACKUP_SCRIPT), "verify",
                 "--backup-dir", str(remote_backup),
@@ -208,10 +223,10 @@ def main() -> int:
                 print(remote_verify.stdout)
                 print(remote_verify.stderr, file=sys.stderr)
                 return 1
-            if remote_manifest.get("supabase_objects") != 1 or not remote_file.is_file():
+            if remote_manifest.get("supabase_objects") != 2 or not remote_file.is_file() or not nested_remote_file.is_file():
                 print("Supabase object was not included in full backup", file=sys.stderr)
                 return 1
-            if remote_file.read_bytes() != remote_payload:
+            if remote_file.read_bytes() != remote_payload or nested_remote_file.read_bytes() != b"nested-supabase-object":
                 print("Supabase object payload changed during backup", file=sys.stderr)
                 return 1
         finally:
