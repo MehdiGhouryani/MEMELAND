@@ -170,8 +170,9 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     js_files = sorted(os.listdir(js_dir)) if os.path.isdir(js_dir) else []
     logger_deployed = "logger.js" in js_files
 
-    from signal_bot.services import site_sync
+    from signal_bot.services import site_sync, durable_sync
     sync = site_sync.sync_health()
+    sync_queue_health = durable_sync.pending_health()
     sync_pending = sync.get("sync_outbox_pending", {}) or {}
     field_drift = sync.get("field_drift", {}) or {}
     ob = outbox.stats()
@@ -220,6 +221,9 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• در ربات هست/در سایت نیست: {sync.get('bot_missing_in_site', '?')}",
         f"• در سایت هست/در ربات نیست: {sync.get('site_missing_in_bot', '?')}",
         f"• Outbox منتظر: بات {sync_pending.get('bot', '?')} | سایت {sync_pending.get('site', '?')}",
+        f"• قدیمی‌ترین Outbox فعال: بات {sync_queue_health['bot']['oldest_active_age_sec']}ث | سایت {sync_queue_health['site']['oldest_active_age_sec']}ث",
+        f"• Retryهای فعال: بات {sync_queue_health['bot']['retrying']} (حداکثر تلاش {sync_queue_health['bot']['max_attempts']}) | سایت {sync_queue_health['site']['retrying']} (حداکثر تلاش {sync_queue_health['site']['max_attempts']})",
+        (f"• آخرین خطای سینک: {esc(sync_queue_health['bot']['last_error'] or sync_queue_health['site']['last_error'])[:100]}" if (sync_queue_health['bot']['last_error'] or sync_queue_health['site']['last_error']) else ""),
         f"• لینک معیوب/یتیم: {sync.get('link_mismatches', 0) + sync.get('dangling_bot_links', 0) + sync.get('dangling_site_links', 0)}",
         f"• اختلاف فیلدهای مشترک: {sum(field_drift.values())}",
         ("" if sync.get("in_sync") else "• ترمیم: <code>/sync_all apply</code>"),
@@ -228,6 +232,7 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• ارسال: {'✅ روشن' if ob['enabled'] else '⛔️ خاموش'} | آزمایشی: {'بله' if ob['dry_run'] else 'خیر'}",
         f"• در صف: {ob['pending']} | ارسال‌شده ۲۴ساعت: {ob['sent_24h']} | شکست: {ob['dead']} | بلاک‌کرده: {ob['blocked_users']}",
         f"• بازیابی با نتیجه نامعلوم: {ob['recovered_24h']} در ۲۴ساعت (کل: {ob['recovered_total']})",
+        f"• Retry فعال: {ob['retrying']} | قدیمی‌ترین کار فعال: {ob['oldest_active_age_sec']} ثانیه",
         "",
         "<b>قیمت ورود (صف پایدار)</b>",
         f"• منتظر: {ep['pending']} | در حال پردازش: {ep['processing']} | تکمیل: {ep['done']} | شکست نهایی: {ep['dead']}",

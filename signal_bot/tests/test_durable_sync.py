@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(tempfile.mkdtemp(prefix="memeland-durable-sync-"))
@@ -360,6 +361,56 @@ check(
 
 pending = durable_sync.pending_counts()
 check("پس از بازیابی، هر دو Outbox خالی‌اند", pending == {"bot": 0, "site": 0}, str(pending))
+
+# Queue-age observability is diagnostic only and must not alter pending_counts semantics.
+probe_now = datetime.now(timezone.utc)
+probe_created = (probe_now - timedelta(seconds=120)).isoformat()
+probe_ids = {"bot": "diag-age-bot", "site": "diag-age-site"}
+for source, event_id in probe_ids.items():
+    probe_conn = durable_sync._get_db(source)
+    try:
+        probe_conn.execute(
+            """INSERT INTO sync_outbox
+               (event_id, signal_id, event_type, payload_json, status, attempts,
+                next_attempt_at, last_error, created_at)
+               VALUES (?, ?, 'test.diag', '{}', 'pending', 2, 0, 'transient failure', ?)""",
+            (event_id, 990100 if source == "bot" else 990101, probe_created),
+        )
+        probe_conn.commit()
+    finally:
+        probe_conn.close()
+
+queue_health = durable_sync.pending_health(now=probe_now)
+check(
+    "queue health سن قدیمی‌ترین رویداد و شمارنده Retry را برای هر دو DB گزارش می‌کند",
+    all(
+        queue_health[source]["pending"] == 1
+        and queue_health[source]["active"] == 1
+        and queue_health[source]["retrying"] == 1
+        and queue_health[source]["max_attempts"] == 2
+        and 119 <= queue_health[source]["oldest_active_age_sec"] <= 120
+        and queue_health[source]["last_error"] == "transient failure"
+        for source in ("bot", "site")
+    ),
+    str(queue_health),
+)
+check(
+    "pending_counts قرارداد قبلی عددی خود را حفظ می‌کند",
+    durable_sync.pending_counts() == {"bot": 1, "site": 1},
+    str(durable_sync.pending_counts()),
+)
+for source, event_id in probe_ids.items():
+    cleanup_conn = durable_sync._get_db(source)
+    try:
+        cleanup_conn.execute("DELETE FROM sync_outbox WHERE event_id=?", (event_id,))
+        cleanup_conn.commit()
+    finally:
+        cleanup_conn.close()
+check(
+    "پاک‌سازی fixture گزارش صف‌ها را به وضعیت قبلی برمی‌گرداند",
+    durable_sync.pending_counts() == {"bot": 0, "site": 0},
+    str(durable_sync.pending_counts()),
+)
 
 # A worker whose lease has been reclaimed must not overwrite the newer owner's state.
 lease_source_id = 987654321

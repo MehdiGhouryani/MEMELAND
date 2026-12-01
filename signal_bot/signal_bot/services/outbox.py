@@ -357,7 +357,7 @@ def _block_chat(chat_id, error, t):
 
 # ══════════════════════════ آمار و جاب ════════════════════════════════════
 def stats(now: float = None) -> dict:
-    t = time.time() if now is None else now
+    t = time.time() if now is None else float(now)
     conn = notify_db.get_db()
     try:
         by = dict(conn.execute("SELECT status, COUNT(*) FROM notification_outbox GROUP BY status").fetchall())
@@ -372,13 +372,21 @@ def stats(now: float = None) -> dict:
         ).fetchone()
         last_err = conn.execute("SELECT last_error FROM notification_outbox WHERE last_error IS NOT NULL "
                                 "AND last_error!='blocked' ORDER BY updated_at DESC LIMIT 1").fetchone()
+        active = conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN attempts>0 THEN 1 ELSE 0 END), 0),
+                      MIN(NULLIF(created_ts, 0))
+               FROM notification_outbox WHERE status IN ('pending','sending')"""
+        ).fetchone()
     finally:
         conn.close()
+    oldest_active = active[1]
     return {"pending": by.get("pending", 0), "sending": by.get("sending", 0), "sent": by.get("sent", 0),
             "dead": by.get("dead", 0), "sent_24h": sent24, "blocked_users": blocked_users,
             "last_error": last_err[0] if last_err else None,
             "recovered_total": int(recovery[0] or 0),
             "recovered_24h": int(recovery[1] or 0),
+            "retrying": int(active[0] or 0),
+            "oldest_active_age_sec": max(0, int(t - oldest_active)) if oldest_active is not None else 0,
             "enabled": notify_repo.broadcast_enabled(), "dry_run": notify_repo.dry_run()}
 
 

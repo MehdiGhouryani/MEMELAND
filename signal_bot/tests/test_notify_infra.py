@@ -501,8 +501,21 @@ async def main():
         conn.execute("INSERT INTO notification_outbox (kind,ref_id,chat_id,payload,status,updated_at,created_ts) "
                      "VALUES ('signal',?,?, '{}','sent',9990,1)", (f"s{i}", 900 + i))
     conn.commit(); conn.close()
+    conn = notify_db.get_db()
+    conn.execute(
+        "INSERT INTO notification_outbox (kind,ref_id,chat_id,payload,status,updated_at,created_ts,attempts) "
+        "VALUES ('signal','active-pending',950,'{}','pending',9990,9500,2)"
+    )
+    conn.execute(
+        "INSERT INTO notification_outbox (kind,ref_id,chat_id,payload,status,updated_at,created_ts,attempts) "
+        "VALUES ('signal','active-sending',951,'{}','sending',9990,9800,1)"
+    )
+    conn.commit(); conn.close()
     st = outbox.stats(now=10_000.0)
     check("stats درست", st["dead"] == 12 and st["sent"] == 5 and st["enabled"])
+    check("سن قدیمی‌ترین کار فعال و Retryها محاسبه می‌شوند",
+          st["oldest_active_age_sec"] == 500 and st["retrying"] == 2,
+          str((st["oldest_active_age_sec"], st["retrying"])))
     a1 = await outbox._maybe_alert_admins(bot, now=10_000.0)
     check("نرخ خطای بالا ⇒ هشدار به هر دو ادمین", a1 and {c for c, _, _ in bot.sent} == {ADMIN_ID, ADMIN2})
     a2 = await outbox._maybe_alert_admins(bot, now=10_100.0)

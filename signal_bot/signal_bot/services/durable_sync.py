@@ -1131,6 +1131,61 @@ async def sync_outbox_job(_context) -> None:
         logger.exception("DurableSyncSweepFailed")
 
 
+def pending_health(now: datetime | None = None) -> dict:
+    """Read-only queue age/retry snapshot, separate from the compatibility pending_counts API."""
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    else:
+        current = current.astimezone(timezone.utc)
+
+    result = {}
+    for source in ("bot", "site"):
+        conn = _get_db(source)
+        try:
+            counts = dict(conn.execute(
+                """SELECT status, COUNT(*) FROM sync_outbox
+                   WHERE status IN ('pending','processing') GROUP BY status"""
+            ).fetchall())
+            active = conn.execute(
+                """SELECT COUNT(*),
+                          COALESCE(SUM(CASE WHEN attempts>0 THEN 1 ELSE 0 END), 0),
+                          COALESCE(MAX(attempts), 0),
+                          MIN(created_at)
+                   FROM sync_outbox WHERE status IN ('pending','processing')"""
+            ).fetchone()
+            last_error = conn.execute(
+                """SELECT last_error FROM sync_outbox
+                   WHERE last_error IS NOT NULL
+                   ORDER BY created_at DESC, id DESC LIMIT 1"""
+            ).fetchone()
+        finally:
+            conn.close()
+
+        oldest_age = 0
+        if active[3]:
+            try:
+                created = datetime.fromisoformat(str(active[3]))
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                else:
+                    created = created.astimezone(timezone.utc)
+                oldest_age = max(0, int((current - created).total_seconds()))
+            except (TypeError, ValueError, OverflowError):
+                oldest_age = 0
+
+        result[source] = {
+            "pending": int(counts.get("pending", 0)),
+            "processing": int(counts.get("processing", 0)),
+            "active": int(active[0] or 0),
+            "retrying": int(active[1] or 0),
+            "max_attempts": int(active[2] or 0),
+            "oldest_active_age_sec": oldest_age,
+            "last_error": last_error[0] if last_error else None,
+        }
+    return result
+
+
 def pending_counts() -> dict:
     result = {}
     for source in ("bot", "site"):
