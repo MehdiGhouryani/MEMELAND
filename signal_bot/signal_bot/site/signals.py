@@ -293,7 +293,7 @@ def create_signal(
     tier="free", note="", hashtag=None, before_img=None, buy_link=None,
     contract_address=None, dex_type=None, source="manual", bot_signal_id=None,
     created_at=None, chain=None, entry_price=None, hold_period=None, thesis=None,
-    risk_level="low",
+    risk_level="low", owner_username=None, sync_to_bot=False,
 ):
     """ثبت سیگنال جدید. created_at اگه داده نشه، همین لحظه‌ست — ولی برخلاف
     قبل، بولک-ایمپورت می‌تونه صریح تاریخ تاریخی بده (باگ قبلی همین بود که
@@ -326,11 +326,12 @@ def create_signal(
              hold_period, thesis, risk_level, created_value),
         )
         signal_id = c.lastrowid
-        if owner_telegram_id is not None and source != "bot" and bot_signal_id is None:
+        if sync_to_bot and owner_telegram_id is not None and source != "bot" and bot_signal_id is None:
             durable_sync.enqueue_event(
                 conn, signal_id, "signal.created",
                 {
                     "owner_telegram_id": int(owner_telegram_id),
+                    "username": owner_username,
                     "caller_name": caller_name,
                     "coin": coin or "",
                     "direction": direction,
