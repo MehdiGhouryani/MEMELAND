@@ -237,6 +237,36 @@ def push_signal_from_site(site_signal_id: int, owner_telegram_id: int, coin: str
     return False
 
 
+def push_signal_edits_from_site(site_signal_id: int, fields: dict) -> bool:
+    """فیلدهای مشترکِ ویرایش‌شده در سایت را به سیگنال لینک‌شده‌ی ربات می‌فرستد."""
+    from signal_bot.db import signals_repo
+
+    for attempt in range(1, _RETRY_ATTEMPTS + 1):
+        try:
+            ok = signals_repo.update_from_site(site_signal_id, fields)
+            if ok:
+                logger.info(
+                    "site_sync: ویرایش site#%s به ربات منعکس شد (تلاش %s، fields=%s)",
+                    site_signal_id, attempt, sorted(fields),
+                )
+            return bool(ok)
+        except sqlite3.OperationalError as error:
+            logger.warning(
+                "site_sync: push_signal_edits_from_site site#%s تلاش %s شکست (%s)",
+                site_signal_id, attempt, error,
+            )
+            if attempt < _RETRY_ATTEMPTS:
+                import time as _t
+                _t.sleep(_RETRY_DELAY_SECONDS * attempt)
+        except Exception as error:
+            logger.error(
+                "site_sync: push_signal_edits_from_site site#%s خطا: %s",
+                site_signal_id, error,
+            )
+            return False
+    return False
+
+
 def push_result_from_site(site_signal_id: int, result_text: str, outcome_status: str) -> bool:
     """
     نتیجه‌ای که از وب‌اپ ثبت شده رو به ربات منعکس می‌کنه — از طریق همون
