@@ -128,8 +128,8 @@ def _claim_batch(now: float, batch_size: int) -> tuple[list[dict], dict]:
         expired = conn.execute(
             """SELECT signal_id, contract_address, attempts
                FROM entry_price_jobs
-               WHERE status='processing' AND lease_until IS NOT NULL AND lease_until<=?
-               ORDER BY lease_until LIMIT ?""",
+               WHERE status='processing' AND (lease_until IS NULL OR lease_until<=?)
+               ORDER BY COALESCE(lease_until, 0) LIMIT ?""",
             (now, batch_size * 4),
         ).fetchall()
         for signal_id, contract_address, attempts in expired:
