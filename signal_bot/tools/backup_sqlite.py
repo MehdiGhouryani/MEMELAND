@@ -304,7 +304,10 @@ def _assert_service_stopped(service_name: str) -> None:
         raise RuntimeError(
             f"{service_name} is active. Stop it before making a consistent full backup."
         )
-    print(f"Confirmed: {service_name} is not active (systemctl).")
+    print(
+        f"WARNING: systemctl did not report {service_name} as active; "
+        "operator attestation --service-stopped is still required."
+    )
 
 
 def create_backup(destination: Path, service_name: str = "memeland.service") -> Path:
