@@ -62,12 +62,22 @@ def verify_webapp_data(
     if not clean_data or not bot_token:
         return None
 
+    # initData is small and has a finite set of known fields. Bound parsing
+    # and reject duplicate keys so dict() cannot silently choose one identity
+    # value while the signature covers another occurrence.
+    if len(clean_data) > 64 * 1024:
+        return None
     try:
-        pairs = parse_qsl(clean_data, keep_blank_values=True, strict_parsing=False)
-    except Exception:
+        pairs = parse_qsl(
+            clean_data, keep_blank_values=True, strict_parsing=True, max_num_fields=64
+        )
+    except (ValueError, UnicodeError):
         return None
 
     if not pairs:
+        return None
+    keys = [key for key, _value in pairs]
+    if len(keys) != len(set(keys)) or any(not key for key in keys):
         return None
 
     data_dict = dict(pairs)
