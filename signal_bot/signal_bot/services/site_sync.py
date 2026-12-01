@@ -423,16 +423,141 @@ async def reconcile(dry_run: bool = False) -> dict:
 
 
 def sync_health() -> dict:
-    """عکس فوری از وضعیت سینک — برای /diag، بدون نوشتن چیزی."""
-    from signal_bot.db import signals_repo
-    from signal_bot.site import signals as site_signals
+    """ممیزی فقط‌خواندنیِ دو دیتابیس؛ لینک، ارجاع یتیم و واگرایی فیلدها را می‌سنجد."""
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site.db import get_db as get_site_db
+
+    bot_conn = site_conn = None
     try:
-        approved, linked = signals_repo.get_sync_snapshot()
-        site_total = site_signals.count_all()
-        unlinked = len(site_signals.get_unlinked_rows())
-        missing = sum(1 for sid in approved if site_signals.get_id_by_bot_signal_id(sid) is None)
-        return {"bot_approved": len(approved), "site_total": site_total,
-                "bot_missing_in_site": missing, "site_missing_in_bot": unlinked,
-                "in_sync": missing == 0 and unlinked == 0}
+        bot_conn = get_bot_db()
+        site_conn = get_site_db()
+
+        def rows_as_dicts(conn, query):
+            cursor = conn.execute(query)
+            names = [item[0] for item in cursor.description]
+            return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+        bot_rows = rows_as_dicts(
+            bot_conn,
+            """SELECT id, status, site_signal_id, coin, direction, description,
+                      channel, risk_level, result
+               FROM signals""",
+        )
+        site_rows = rows_as_dicts(
+            site_conn,
+            """SELECT id, bot_signal_id, owner_telegram_id, coin, direction, note,
+                      channel, risk_level, outcome_status, result
+               FROM signals""",
+        )
+
+        bot_by_id = {row["id"]: row for row in bot_rows}
+        site_by_id = {row["id"]: row for row in site_rows}
+        pairs = set()
+        dangling_bot_links = []
+        dangling_site_links = []
+
+        for bot in bot_rows:
+            site_id = bot.get("site_signal_id")
+            if site_id is None:
+                continue
+            if site_id not in site_by_id:
+                dangling_bot_links.append({"bot_signal_id": bot["id"], "site_signal_id": site_id})
+            else:
+                pairs.add((bot["id"], site_id))
+
+        for site in site_rows:
+            bot_id = site.get("bot_signal_id")
+            if bot_id is None:
+                continue
+            if bot_id not in bot_by_id:
+                dangling_site_links.append({"site_signal_id": site["id"], "bot_signal_id": bot_id})
+            else:
+                pairs.add((bot_id, site["id"]))
+
+        link_mismatches = []
+        field_drift = {}
+        mismatch_samples = []
+        normalize = lambda value: "" if value is None else str(value).strip()
+
+        for bot_id, site_id in sorted(pairs):
+            bot = bot_by_id[bot_id]
+            site = site_by_id[site_id]
+            broken_sides = []
+            if bot.get("site_signal_id") != site_id:
+                broken_sides.append("bot.site_signal_id")
+            if site.get("bot_signal_id") != bot_id:
+                broken_sides.append("site.bot_signal_id")
+            if broken_sides:
+                link_mismatches.append({
+                    "bot_signal_id": bot_id, "site_signal_id": site_id, "fields": broken_sides
+                })
+
+            drifted = []
+            comparisons = {
+                "coin": (bot.get("coin"), site.get("coin")),
+                "direction": (bot.get("direction"), site.get("direction")),
+                "channel": (bot.get("channel"), site.get("channel")),
+                "risk_level": (bot.get("risk_level"), site.get("risk_level")),
+                "description/note": (bot.get("description"), site.get("note")),
+            }
+            for field, (bot_value, site_value) in comparisons.items():
+                if normalize(bot_value) != normalize(site_value):
+                    field_drift[field] = field_drift.get(field, 0) + 1
+                    drifted.append(field)
+
+            expected_result = site_result_to_bot_key(
+                site.get("result") or "", site.get("outcome_status") or "open"
+            )
+            if normalize(bot.get("result") or "open") != expected_result:
+                field_drift["result"] = field_drift.get("result", 0) + 1
+                drifted.append("result")
+
+            if drifted and len(mismatch_samples) < 20:
+                mismatch_samples.append({
+                    "bot_signal_id": bot_id, "site_signal_id": site_id, "fields": drifted
+                })
+
+        paired_bot_ids = {bot_id for bot_id, _site_id in pairs}
+        paired_site_ids = {site_id for _bot_id, site_id in pairs}
+        approved_bot_ids = {row["id"] for row in bot_rows if row.get("status") == "approved"}
+        eligible_site_ids = {
+            row["id"] for row in site_rows if row.get("owner_telegram_id") is not None
+        }
+
+        bot_missing = sum(
+            1 for signal_id in approved_bot_ids
+            if signal_id not in paired_bot_ids and bot_by_id[signal_id].get("site_signal_id") is None
+        )
+        site_missing = sum(
+            1 for signal_id in eligible_site_ids
+            if signal_id not in paired_site_ids and site_by_id[signal_id].get("bot_signal_id") is None
+        )
+        site_total = len(site_rows)
+        in_sync = not (
+            bot_missing or site_missing or dangling_bot_links or dangling_site_links
+            or link_mismatches or field_drift
+        )
+
+        return {
+            "bot_approved": len(approved_bot_ids),
+            "site_total": site_total,
+            "site_eligible": len(eligible_site_ids),
+            "bot_missing_in_site": bot_missing,
+            "site_missing_in_bot": site_missing,
+            "dangling_bot_links": len(dangling_bot_links),
+            "dangling_site_links": len(dangling_site_links),
+            "link_mismatches": len(link_mismatches),
+            "field_drift": field_drift,
+            "mismatch_samples": mismatch_samples[:20],
+            "dangling_bot_link_samples": dangling_bot_links[:20],
+            "dangling_site_link_samples": dangling_site_links[:20],
+            "in_sync": in_sync,
+        }
     except Exception as e:
+        logger.exception("site_sync: ممیزی یکپارچگی شکست خورد")
         return {"error": str(e), "in_sync": False}
+    finally:
+        if bot_conn is not None:
+            bot_conn.close()
+        if site_conn is not None:
+            site_conn.close()
