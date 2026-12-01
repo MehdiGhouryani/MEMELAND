@@ -45,23 +45,6 @@ def register_worker(
 
     t = time.monotonic() if now is None else float(now)
     is_required = clean_name in REQUIRED_WORKERS if required is None else bool(required)
-    _WORKERS[clean_name] = {
-        "name": clean_name,
-        "interval_sec": interval,
-        "required": is_required,
-        "registered_at": t,
-        "startup_deadline": t + max(_MIN_STALE_SECONDS, first_delay + interval * 2.0 + 5.0),
-        "stale_after_sec": max(_MIN_STALE_SECONDS, interval * 3.0),
-        "last_started_at": None,
-        "last_success_at": None,
-        "last_failure_at": None,
-        "run_count": 0,
-        "failure_count": 0,
-        "consecutive_failures": 0,
-        "duration_ms": None,
-        "last_error": None,
-        "running": False,
-    }
     with _LOCK:
         if clean_name in _WORKERS:
             raise ValueError(f"worker already registered: {clean_name}")
