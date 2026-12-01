@@ -1237,10 +1237,19 @@ async def handle_signals_delete(request: web.Request) -> web.Response:
     if signal_id is None:
         return _json_error(400, "شناسه سیگنال نامعتبر است")
     from signal_bot.services import site_sync
-    bot_del = site_sync.delete_from_site(signal_id)   # قبل از حذف سایت، تا لینک هنوز موجود باشه
+    bot_del = await asyncio.to_thread(site_sync.delete_from_site, signal_id)
+    if not bot_del:
+        # اگر حذف در دیتابیس ربات شکست خورد، رکورد سایت را نگه می‌داریم تا
+        # دو نسخه از هم جدا نشوند و ادمین بتواند دوباره تلاش کند.
+        logger.error(
+            "SigDelAborted: sid=%s bot_delete_failed by=%s",
+            signal_id, session.get("telegram_id"),
+        )
+        return _json_error(503, "حذف در دیتابیس ربات ناموفق بود؛ سیگنال پاک نشد، دوباره تلاش کنید")
+
     ok = signals.delete_signal(signal_id)
-    logger.info(f"SigDel: sid={signal_id} ok={ok} botDel={'ok' if bot_del else 'FAIL'} by={session.get('telegram_id')}")
-    return web.json_response({"ok": ok}) if ok else _json_error(404, "signal not found")
+    logger.info(f"SigDel: sid={signal_id} ok={ok} botDel=ok by={session.get('telegram_id')}")
+    return web.json_response({"ok": ok, "bot_deleted": True}) if ok else _json_error(404, "signal not found")
 
 
 async def handle_leaderboard(request: web.Request) -> web.Response:
