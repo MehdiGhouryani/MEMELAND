@@ -38,6 +38,16 @@ def check(name, cond, detail=""):
     R.append((name, bool(cond)))
     print(("  PASS  " if cond else "  FAIL  ") + name + (f"   [{detail}]" if detail else ""))
 
+def tombstone_exists(db_module, origin, signal_id):
+    conn = db_module.get_db()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM signal_tombstones WHERE origin=? AND signal_id=?",
+            (origin, signal_id),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
 async def main():
     app = web.Application(client_max_size=10*1024*1024)
     site_routes.register(app)
@@ -209,10 +219,7 @@ async def main():
               failed_delete.status == 202, str(failed_delete.status))
         check("Tombstone و رویداد حذف در سایت باقی می‌ماند",
               site_signals.get_by_id_full(tmp_id) is None
-              and site_db.get_db().execute(
-                  "SELECT 1 FROM signal_tombstones WHERE origin='site' AND signal_id=?",
-                  (tmp_id,),
-              ).fetchone() is not None)
+              and tombstone_exists(site_db, "site", tmp_id))
         check("تا قبل از retry، رکورد ربات حذف نشده است",
               signals_repo.get_signal_for_result(tmp_bot) is not None)
     finally:
@@ -233,10 +240,7 @@ async def main():
           and signals_repo.get_signal_for_result(tmp_bot) is None,
           json.dumps(retry_stats))
     check("رسید و Tombstone در دیتابیس ربات ثبت شده‌اند",
-          bot_db.get_db().execute(
-              "SELECT 1 FROM signal_tombstones WHERE origin='bot' AND signal_id=?",
-              (tmp_bot,),
-          ).fetchone() is not None)
+          tombstone_exists(bot_db, "bot", tmp_bot))
     check("پس از حذف، رکورد سایت همچنان حذف‌شده می‌ماند",
           site_signals.get_by_id_full(tmp_id) is None)
 
