@@ -322,8 +322,146 @@ def _apply_site_create_to_bot(event: dict, payload: dict) -> None:
             raise RuntimeError(f"Could not repair site#{site_id} -> bot#{bot_id} link")
 
 
+def _ensure_bot_counterpart_from_site(site_id: int, cause_event_id: str):
+    """Self-heal legacy site records before a new edit/result event is applied."""
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.db import signals_repo
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.site import signals as site_signals
+
+    source = get_site_db()
+    try:
+        if _has_tombstone(source, "site", site_id):
+            return None
+        row = site_signals.get_by_id_full(site_id)
+        link = source.execute(
+            "SELECT bot_signal_id FROM signals WHERE id=?", (site_id,)
+        ).fetchone()
+        linked_bot_id = link[0] if link else None
+    finally:
+        source.close()
+
+    target = get_bot_db()
+    try:
+        if _has_tombstone(target, "site", site_id):
+            return None
+        existing = target.execute(
+            "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+        ).fetchone()
+        if existing:
+            return existing[0]
+        if linked_bot_id is not None:
+            linked = target.execute(
+                "SELECT id FROM signals WHERE id=?", (int(linked_bot_id),)
+            ).fetchone()
+            if linked:
+                bot_id = linked[0]
+                target.close()
+                target = None
+                if not signals_repo.repair_site_signal_link(bot_id, site_id):
+                    raise RuntimeError(f"Could not repair site#{site_id} -> bot#{bot_id}")
+                return bot_id
+    finally:
+        if target is not None:
+            target.close()
+
+    if row is None or row.get("owner_telegram_id") is None:
+        return None
+
+    synthetic = {
+        "event_id": f"{cause_event_id}:legacy-create",
+        "signal_id": site_id,
+        "event_type": "signal.created",
+    }
+    payload = {
+        "owner_telegram_id": row["owner_telegram_id"],
+        "caller_name": row.get("caller_name"),
+        "coin": row.get("coin") or "",
+        "direction": row.get("direction"),
+        "note": row.get("note") or "",
+        "channel": row.get("channel") or "alt",
+        "risk_level": row.get("risk_level") or "low",
+        "created_at": row.get("created_at"),
+    }
+    _apply_site_create_to_bot(synthetic, payload)
+    target = get_bot_db()
+    try:
+        linked = target.execute(
+            "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
+        ).fetchone()
+        return linked[0] if linked else None
+    finally:
+        target.close()
+
+
+def _ensure_site_counterpart_from_bot(bot_id: int, cause_event_id: str):
+    """Self-heal approved legacy bot records before a new result event is applied."""
+    from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site.db import get_db as get_site_db
+    from signal_bot.db import signals_repo
+
+    source = get_bot_db()
+    try:
+        row = source.execute(
+            """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
+                      s.channel, s.risk_level, s.created_at, s.status, u.full_name
+               FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
+               WHERE s.id=?""",
+            (bot_id,),
+        ).fetchone()
+    finally:
+        source.close()
+    if row is None or row[8] != "approved":
+        return None
+
+    target = get_site_db()
+    try:
+        if _has_tombstone(target, "bot", bot_id):
+            return None
+        existing = target.execute(
+            "SELECT id FROM signals WHERE bot_signal_id=?", (bot_id,)
+        ).fetchone()
+        if existing:
+            site_id = existing[0]
+            target.close()
+            target = None
+            if not signals_repo.repair_site_signal_link(bot_id, site_id):
+                raise RuntimeError(f"Could not repair bot#{bot_id} -> site#{site_id}")
+            return site_id
+    finally:
+        if target is not None:
+            target.close()
+
+    synthetic = {
+        "event_id": f"{cause_event_id}:legacy-create",
+        "signal_id": bot_id,
+        "event_type": "signal.created",
+    }
+    payload = {
+        "owner_telegram_id": row[0],
+        "coin": row[1] or "",
+        "direction": row[2],
+        "signal_type": row[3] or "full",
+        "note": row[4] or "",
+        "channel": row[5] or "alt",
+        "risk_level": row[6] or "low",
+        "created_at": row[7],
+        "caller_name": row[9],
+    }
+    _apply_bot_create_to_site(synthetic, payload)
+    source = get_bot_db()
+    try:
+        linked = source.execute(
+            "SELECT site_signal_id FROM signals WHERE id=?", (bot_id,)
+        ).fetchone()
+        return linked[0] if linked else None
+    finally:
+        source.close()
+
+
 def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
     from signal_bot.db.connection import get_db as get_bot_db
+    from signal_bot.site.db import get_db as get_site_db
 
     site_id = int(event["signal_id"])
     field_map = {
@@ -332,6 +470,7 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
     }
     updates = [(field_map[key], value) for key, value in payload.get("fields", {}).items()
                if key in field_map]
+
     conn = get_bot_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -342,9 +481,56 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
             "SELECT id FROM signals WHERE site_signal_id=?", (site_id,)
         ).fetchone()
         bot_id = row[0] if row else None
-        if bot_id is None and not _has_tombstone(conn, "site", site_id):
-            raise RuntimeError(f"Bot counterpart for site#{site_id} does not exist yet")
-        if bot_id is not None and updates:
+        deleted = _has_tombstone(conn, "site", site_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if deleted:
+        conn = get_bot_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _record_inbox(conn, event, "site", None)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
+    if bot_id is None:
+        bot_id = _ensure_bot_counterpart_from_site(site_id, event["event_id"])
+    if bot_id is None:
+        source = get_site_db()
+        try:
+            source_deleted = _has_tombstone(source, "site", site_id)
+        finally:
+            source.close()
+        if source_deleted:
+            conn = get_bot_db()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _record_inbox(conn, event, "site", None)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+            return
+        raise RuntimeError(f"Bot counterpart for site#{site_id} does not exist yet")
+
+    conn = get_bot_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
+        if updates:
             sql = ", ".join(f"{column}=?" for column, _ in updates)
             conn.execute(
                 f"UPDATE signals SET {sql} WHERE id=?",
@@ -357,7 +543,6 @@ def _apply_site_edit_to_bot(event: dict, payload: dict) -> None:
         raise
     finally:
         conn.close()
-
 
 def _apply_site_result_to_bot(event: dict, payload: dict) -> None:
     from signal_bot.db.connection import get_db as get_bot_db
@@ -531,22 +716,66 @@ def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
     bot_id = int(event["signal_id"])
     result_key = payload.get("result_key")
     display, status = RESULT_TO_SITE.get(result_key, (result_key, "open"))
+
     conn = get_site_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
         if _inbox_row(conn, event["event_id"]) is not None:
             conn.commit()
             return
-        if _has_tombstone(conn, "bot", bot_id):
-            _record_inbox(conn, event, "bot", None)
-            conn.commit()
-            return
         row = conn.execute(
             "SELECT id FROM signals WHERE bot_signal_id=?", (bot_id,)
         ).fetchone()
-        if row is None:
-            raise RuntimeError(f"Site counterpart for bot#{bot_id} does not exist yet")
-        site_id = row[0]
+        site_id = row[0] if row else None
+        deleted = _has_tombstone(conn, "bot", bot_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if deleted:
+        conn = get_site_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _record_inbox(conn, event, "bot", None)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
+    if site_id is None:
+        site_id = _ensure_site_counterpart_from_bot(bot_id, event["event_id"])
+    if site_id is None:
+        conn = get_site_db()
+        try:
+            deleted = _has_tombstone(conn, "bot", bot_id)
+        finally:
+            conn.close()
+        if deleted:
+            conn = get_site_db()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _record_inbox(conn, event, "bot", None)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+            return
+        raise RuntimeError(f"Site counterpart for bot#{bot_id} does not exist yet")
+
+    conn = get_site_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _inbox_row(conn, event["event_id"]) is not None:
+            conn.commit()
+            return
         conn.execute(
             "UPDATE signals SET result=?, outcome_status=? WHERE id=?",
             (display, status, site_id),
@@ -564,57 +793,6 @@ def _apply_bot_result_to_site(event: dict, payload: dict) -> None:
     finally:
         conn.close()
 
-
-def _refresh_create_payload(source: str, signal_id: int, payload: dict):
-    """Read the latest source row before delivering create; skip rows already deleted."""
-    conn = _get_db(source)
-    try:
-        if source == "bot":
-            row = conn.execute(
-                """SELECT s.user_id, s.coin, s.direction, s.signal_type, s.description,
-                          s.channel, s.risk_level, s.created_at, u.full_name, s.status
-                   FROM signals s LEFT JOIN users u ON u.user_id=s.user_id
-                   WHERE s.id=?""",
-                (signal_id,),
-            ).fetchone()
-            if row is None or row[9] != "approved":
-                return None
-            refreshed = dict(payload)
-            refreshed.update({
-                "owner_telegram_id": row[0],
-                "coin": row[1] or "",
-                "direction": row[2],
-                "signal_type": row[3] or "full",
-                "note": row[4] or "",
-                "channel": row[5] or "alt",
-                "risk_level": row[6] or "low",
-                "created_at": row[7],
-                "caller_name": row[8],
-            })
-            return refreshed
-
-        row = conn.execute(
-            """SELECT owner_telegram_id, caller_name, coin, direction, note,
-                      channel, risk_level, created_at
-               FROM signals WHERE id=?""",
-            (signal_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        refreshed = dict(payload)
-        refreshed.update({
-            "owner_telegram_id": row[0],
-            "caller_name": row[1],
-            "coin": row[2] or "",
-            "direction": row[3],
-            "note": row[4] or "",
-            "channel": row[5] or "alt",
-            "risk_level": row[6] or "low",
-            "created_at": row[7],
-        })
-        return refreshed
-    finally:
-        conn.close()
 
 
 def _apply_event(source: str, event: dict) -> None:
