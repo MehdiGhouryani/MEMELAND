@@ -134,6 +134,30 @@ async def main():
 
     conn = site_db.get_db()
     try:
+        conn.execute("UPDATE signals SET bot_signal_id=NULL WHERE id=?", (orphan,))
+        conn.commit()
+    finally:
+        conn.close()
+    repaired_site_link = await site_sync.reconcile()
+    check("reconcile لینک معکوسِ خالی در سایت را امن ترمیم می‌کند",
+          repaired_site_link.get("links_repaired") == 1
+          and site_sync.sync_health().get("in_sync") is True,
+          json.dumps(repaired_site_link))
+
+    conn = bot_db.get_db()
+    try:
+        conn.execute("UPDATE signals SET site_signal_id=NULL WHERE id=?", (audit_bot_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    repaired_bot_link = await site_sync.reconcile()
+    check("reconcile لینک معکوسِ خالی در ربات را امن ترمیم می‌کند",
+          repaired_bot_link.get("links_repaired") == 1
+          and site_sync.sync_health().get("in_sync") is True,
+          json.dumps(repaired_bot_link))
+
+    conn = site_db.get_db()
+    try:
         conn.execute("UPDATE signals SET bot_signal_id=? WHERE id=?", (987654321, orphan))
         conn.commit()
     finally:
