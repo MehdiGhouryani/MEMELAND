@@ -247,6 +247,8 @@ def record_ipn_event(payload: dict, *, now: float | None = None) -> dict:
                 outcome = "payment_id_mismatch"
             elif normalized == "unknown":
                 outcome = "unknown_status"
+            elif normalized in ("paid", "failed", "refunded") and not payment_id:
+                outcome = "missing_payment_id"
             elif normalized == "pending":
                 if payment_id and not stored_payment_id:
                     table = "prize_pool" if payment_type == "pool" else "caller_donations"
@@ -300,7 +302,7 @@ def record_ipn_event(payload: dict, *, now: float | None = None) -> dict:
         conn.commit()
         if outcome in (
             "unmatched", "ambiguous_order", "payment_id_mismatch", "unknown_status",
-            "missing_price_amount", "price_amount_mismatch",
+            "missing_payment_id", "missing_price_amount", "price_amount_mismatch",
         ):
             logger.warning(f"PaymentIPNReview: order={order_id} status={raw_status} outcome={outcome}")
         return {"outcome": outcome, "event_key": key}
@@ -480,7 +482,7 @@ def stats(now: float | None = None) -> dict:
         review = conn.execute(
             """SELECT outcome, COUNT(*) FROM payment_ipn_events
                WHERE outcome IN ('unmatched','ambiguous_order','payment_id_mismatch','unknown_status',
-                                 'missing_price_amount','price_amount_mismatch')
+                                 'missing_payment_id','missing_price_amount','price_amount_mismatch')
                GROUP BY outcome"""
         ).fetchall()
         review_counts = dict(review)
