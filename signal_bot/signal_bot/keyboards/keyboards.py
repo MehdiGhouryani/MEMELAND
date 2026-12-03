@@ -124,6 +124,7 @@ def admin_kb():
          btn("📤 خروجی اکسل",         "adm_export",  "primary")],
         [btn("🆕 شروع فصل جدید",      "adm_newseason","primary"),
          btn("❓ راهنما",              "adm_help",    "primary")],
+        [btn("👑 مدیریت اشتراک VIP",  "adm_vip",     "primary")],
         [btn("🔙 برگشت","back_main","primary")],
     ])
 

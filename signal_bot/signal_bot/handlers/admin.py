@@ -32,6 +32,12 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = q.data
     can_review = is_admin or is_vip_helper
 
+    # مدیریت اشتراک VIP در همان سرویس مشترک وب‌اپ؛ callbackهای آن از adm_.* عبور می‌کنند.
+    if data == "adm_vip" or data.startswith("adm_vip_"):
+        from signal_bot.handlers import vip as vip_handlers
+        await vip_handlers.vip_admin_callback(update, context, q, user, data)
+        return
+
     if data == "menu_admin":
         if not is_admin:
             await q.answer("⛔️ دسترسی ندارید!", show_alert=True)
@@ -59,7 +65,8 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"📢 <b>همگانی</b> — پیام به همه‌ی کاربران\n"
             f"📊 <b>آمار</b> — کاربر/سیگنال/جایزه/VIP Helper\n"
             f"🖼 <b>واترمارک</b> — دستور <code>/setwatermark متن</code>\n"
-            f"👥 <b>کاربران</b> — جست‌وجو → بلاک/امتیاز/درجه/پاداش/VIP\n"
+            f"👥 <b>کاربران</b> — جست‌وجو → بلاک/امتیاز/درجه/پاداش/VIP Helper\n"
+            f"👑 <b>مدیریت اشتراک VIP</b> — فهرست، فیلتر، جست‌وجو، تمدید، لغو و تاریخچه\n"
             f"🏆 <b>پایان دوره</b> — تقسیم ۵۰/۳۰/۲۰٪، فصل بعد خودکاره\n"
             f"📤 <b>اکسل</b> — خروجی CSV امتیازها\n"
             f"🆕 <b>فصل جدید</b> — فقط اگه فصلی فعال نبود لازمه\n"
