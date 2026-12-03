@@ -89,6 +89,21 @@ def _json_error(status: int, message: str) -> web.Response:
     return web.json_response({"error": message}, status=status)
 
 
+def _feature_gate_response(feature_key: str):
+    """Server-side gate for public web features; never trust hidden client tabs."""
+    try:
+        state = feature_controls.get_feature_state(feature_key, "all")
+    except feature_controls.FeatureControlUnavailable:
+        logger.exception("FeatureGateReadFailed: key=%s", feature_key)
+        return _json_error(503, "تنظیمات این بخش موقتاً در دسترس نیست")
+    except feature_controls.FeatureControlValidationError:
+        logger.exception("FeatureGateCatalogError: key=%s", feature_key)
+        return _json_error(503, "تعریف این قابلیت در دسترس نیست")
+    if not state.get("enabled", False):
+        return _json_error(404, "این بخش در حال حاضر در دسترس نیست")
+    return None
+
+
 _MAX_DB_INT = 2 ** 63 - 1  # بیشینه‌ی INTEGER در SQLite؛ بزرگ‌تر ⇒ OverflowError (قبلاً ۵۰۰)
 
 
@@ -739,6 +754,29 @@ async def handle_settings_post(request: web.Request) -> web.Response:
 
 # ================= مدیریت قابلیت‌ها و دکمه‌ها =================
 
+async def handle_features_public(_request: web.Request) -> web.Response:
+    """Safe public snapshot used only to render the web navigation."""
+    try:
+        items = feature_controls.list_features("all")
+    except feature_controls.FeatureControlUnavailable:
+        logger.exception("PublicFeatureControlsReadFailed")
+        return _json_error(503, "وضعیت بخش‌های وب‌اپ موقتاً در دسترس نیست")
+
+    features = {
+        item["key"]: {
+            "visible": bool(item["visible"]),
+            "enabled": bool(item["enabled"]),
+        }
+        for item in items
+        if item.get("surface") == "web"
+        and str(item.get("key", "")).startswith("web.nav.")
+    }
+    return web.json_response(
+        {"features": features},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def handle_features_get(request: web.Request) -> web.Response:
     if not _require_super_admin(request):
         return _json_error(403, "مدیریت قابلیت‌ها فقط برای سوپرادمین مجاز است")
@@ -977,6 +1015,9 @@ async def handle_vip_revoke(request: web.Request) -> web.Response:
 # ================= مسیرهای فید سیگنال‌ها =================
 
 async def handle_signals_get(request: web.Request) -> web.Response:
+    blocked = _feature_gate_response("web.nav.signals")
+    if blocked is not None:
+        return blocked
     if not _request_rate_allowed("feed", _client_ip(request)):
         return _rate_limited_response()
 
@@ -1318,6 +1359,9 @@ async def handle_signals_delete(request: web.Request) -> web.Response:
 
 
 async def handle_leaderboard(request: web.Request) -> web.Response:
+    blocked = _feature_gate_response("web.nav.leaderboard")
+    if blocked is not None:
+        return blocked
     from signal_bot.db import signals_repo
 
     period = request.query.get("period", "week")
@@ -1361,6 +1405,9 @@ async def handle_content_get(request: web.Request) -> web.Response:
     key = request.match_info["key"]
     if key not in _ALLOWED_CONTENT_KEYS:
         return _json_error(404, "کلید نامعتبر است")
+    blocked = _feature_gate_response("web.nav.academy")
+    if blocked is not None:
+        return blocked
     return web.json_response(content.list_items(key))
 
 
@@ -1682,6 +1729,7 @@ def register(app: web.Application):
     app.router.add_delete("/site/staff/{user_id}", handle_staff_delete)
     app.router.add_get("/site/settings", handle_settings_get)
     app.router.add_post("/site/settings", handle_settings_post)
+    app.router.add_get("/site/features/public", handle_features_public)
     app.router.add_get("/site/features/history", handle_features_history)
     app.router.add_get("/site/features", handle_features_get)
     app.router.add_post("/site/features", handle_features_post)

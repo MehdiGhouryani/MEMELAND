@@ -387,6 +387,32 @@ def update_feature_control(
             next_version, now, actor,
         )
         after_effective = _effective_state(item, after_records, audience)
+
+        if (
+            audience == "all"
+            and item.get("surface") == "web"
+            and item.get("group") == "نوار پیمایش وب"
+        ):
+            available_tabs = 0
+            for nav_item in FEATURE_CATALOG:
+                if nav_item.get("surface") != "web" or nav_item.get("group") != "نوار پیمایش وب":
+                    continue
+                nav_state = (
+                    after_effective
+                    if nav_item["key"] == item["key"]
+                    else _effective_state(
+                        nav_item,
+                        _read_records(conn, nav_item["key"], "all"),
+                        "all",
+                    )
+                )
+                if nav_state["visible"] and nav_state["enabled"]:
+                    available_tabs += 1
+            if available_tabs == 0:
+                raise FeatureControlValidationError(
+                    "حداقل یک تب وب‌اپ باید هم قابل‌نمایش و هم فعال باقی بماند."
+                )
+
         after = {
             "visible": bool(after_effective["visible"]),
             "enabled": bool(after_effective["enabled"]),
