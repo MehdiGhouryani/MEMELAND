@@ -25,6 +25,7 @@ const App = {
     signalSubTab: 'active',
     searchQuery: '',
     session: null,
+    featureControls: {},
     signalsLoaded: false,   // اولین پاسخ دریافت شد؟ (تا آن زمان: حالت بارگذاری، نه «خالی»)
     signalsError: false,    // آخرین بارگذاری شکست خورد؟ (داده‌ی قبلی حفظ می‌شود)
     signals: [],
@@ -179,10 +180,17 @@ const App = {
         window.logEvent('APP', 'authNotice', { err: e.message || e });
       }
       this.state.session = session;
+      await this.loadFeatureControls();
 
       // حالت بارگذاری قبل از شروع درخواست: تا پاسخ، لیست «در حال بارگذاری» است (نه خالیِ بی‌نشانه)
       if (window.Views && typeof Views.renderSignalsList === 'function') Views.renderSignalsList();
-      await this.loadSignals();
+      if (this.isFeatureEnabled('web.nav.signals')) {
+        await this.loadSignals();
+      } else {
+        this.state.signalsLoaded = true;
+        this.state.signalsError = false;
+        this.state.signals = [];
+      }
       this.updateUserInterface();
 
       if (window.Views) {
@@ -347,7 +355,75 @@ const App = {
     fab.style.display = (adm && this.state.currentTab === 'signals') ? 'flex' : 'none';
   },
 
+  async loadFeatureControls() {
+    try {
+      if (!window.API || typeof API.getPublicFeatureControls !== 'function') {
+        this.state.featureControls = {};
+        return false;
+      }
+      const snapshot = await API.getPublicFeatureControls();
+      if (!snapshot || !snapshot.features || typeof snapshot.features !== 'object') {
+        this.state.featureControls = {};
+        this.applyFeatureControls();
+        return false;
+      }
+      this.state.featureControls = snapshot.features;
+      this.applyFeatureControls();
+      return true;
+    } catch (e) {
+      if (window.MHLog) MHLog.warn('FEATURES', 'navigationLoadFailed', { err: e.message || e });
+      this.state.featureControls = {};
+      this.applyFeatureControls();
+      return false;
+    }
+  },
+
+  isFeatureEnabled(featureKey) {
+    const control = this.state.featureControls?.[featureKey];
+    return !control || control.enabled !== false;
+  },
+
+  isFeatureAvailable(featureKey) {
+    const control = this.state.featureControls?.[featureKey];
+    return !control || (control.visible !== false && control.enabled !== false);
+  },
+
+  applyFeatureControls() {
+    const tabs = ['signals', 'leaderboard', 'academy', 'profile'];
+    const available = [];
+    tabs.forEach((tabName) => {
+      const key = \`web.nav.\${tabName}\`;
+      const control = this.state.featureControls?.[key] || {};
+      const button = document.querySelector(\`.bottom-nav .nav-btn[data-tab-name="\${tabName}"]\`);
+      if (button) {
+        const visible = control.visible !== false;
+        const enabled = control.enabled !== false;
+        button.hidden = !visible;
+        button.disabled = !enabled;
+        button.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+        button.classList.toggle('nav-btn-disabled', !enabled);
+      }
+      if (control.visible !== false && control.enabled !== false) available.push(tabName);
+    });
+
+    // A settings change can invalidate the currently selected tab. Move the
+    // user to the first safe destination rather than leaving a dead view open.
+    if (available.length && !available.includes(this.state.currentTab)) {
+      this.switchTab(available[0]);
+    }
+  },
+
   switchTab(tabName) {
+    const control = this.state.featureControls?.[\`web.nav.\${tabName}\`];
+    if (control && (control.visible === false || control.enabled === false)) {
+      this.haptic('error');
+      if (window.logEvent) {
+        window.logEvent('FEATURES', 'blockedTabSwitch', {
+          tab: tabName, visible: control.visible !== false, enabled: control.enabled !== false
+        });
+      }
+      return false;
+    }
     this.haptic('selection');
     this.state.currentTab = tabName;
     this.syncFab();
@@ -362,14 +438,14 @@ const App = {
     const activeView = document.getElementById(`tab-${tabName}`);
     if (activeView) activeView.classList.add('active');
 
-    const tabMap = { signals: 0, leaderboard: 1, academy: 2, profile: 3 };
-    const navBtn = document.querySelectorAll('.bottom-nav .nav-btn')[tabMap[tabName]];
+    const navBtn = document.querySelector(`.bottom-nav .nav-btn[data-tab-name="${tabName}"]`);
     if (navBtn) navBtn.classList.add('active');
 
     if (window.TGBridge) TGBridge.syncBackButton(tabName !== 'signals');
     if (window.Views && typeof Views.renderCurrent === 'function') {
       Views.renderCurrent();
     }
+    return true;
   },
 
   setSignalSubTab(subTab) {

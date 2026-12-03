@@ -182,6 +182,21 @@ const API = {
     }
   },
 
+  async getPublicFeatureControls() {
+    try {
+      const resp = await fetch(`${this.baseUrl}/features/public`, { headers: this.getHeaders() });
+      if (!resp.ok) {
+        window.logEvent('FEATURES', 'publicHttpFail', { status: resp.status });
+        return null;
+      }
+      const data = await resp.json();
+      return data && data.features && typeof data.features === 'object' ? data : null;
+    } catch (e) {
+      window.logEvent('FEATURES', 'publicFetchErr', { err: e.message || e });
+      return null;
+    }
+  },
+
   async getSignals() {
     const startMs = Date.now();
     try {

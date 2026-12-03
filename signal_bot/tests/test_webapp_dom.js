@@ -24,6 +24,7 @@ function baseRoute(override = {}) {
     }
     if (url.includes('/site/auth')) return { json: { ...SUPER_SESSION, token: 't' } };
     if (url.includes('/site/session')) return { json: SUPER_SESSION };
+    if (url.includes('/site/features/public')) return { json: { features: {} } };
     if (url.includes('/site/signals') && method === 'GET') return { json: [SIG] };
     if (url.includes('/site/content/articles') && method === 'GET') return { json: [] };
     if (url.includes('/site/content/strategies') && method === 'GET') return { json: [] };
@@ -187,6 +188,107 @@ async function t13_fab_follows_tab_and_role() {
   check('روی تب مقالات: دکمه‌ی + پنهان است (قبلاً فرم سیگنال را باز می‌کرد)', fab().style.display === 'none', fab().style.display);
   w.App.switchTab('signals'); await settle(5);
   check('برگشت به تب سیگنال: دکمه دوباره نمایش داده می‌شود', fab().style.display === 'flex', fab().style.display);
+}
+
+async function t28_web_navigation_feature_controls() {
+  console.log('\n=== ۲۸) کنترل تب‌های وب‌اپ: نمایش، وضعیت فعال و جلوگیری از دورزدن UI ===');
+  const features = {
+    'web.nav.signals': { visible: true, enabled: true },
+    'web.nav.leaderboard': { visible: false, enabled: true },
+    'web.nav.academy': { visible: true, enabled: false },
+    'web.nav.profile': { visible: true, enabled: true }
+  };
+  const { w, requests } = await createApp({
+    route: baseRoute({
+      'GET /site/features/public': () => ({ json: { features } })
+    })
+  });
+  await settle();
+  const nav = (tab) => w.document.querySelector(\`.bottom-nav .nav-btn[data-tab-name="\${tab}"]\`);
+  check('snapshot وضعیت تب‌ها از API خوانده می‌شود',
+        requests.some(r => r.method === 'GET' && r.url.includes('/site/features/public')));
+  check('تب مخفی از نوار پایین حذف می‌شود',
+        nav('leaderboard').hidden === true);
+  check('تب غیرفعال نمایش داده می‌شود اما دکمه‌اش disabled است',
+        nav('academy').hidden === false && nav('academy').disabled === true);
+  check('دکمه‌های فعال در دسترس می‌مانند',
+        !nav('signals').disabled && !nav('profile').disabled);
+
+  const before = w.App.state.currentTab;
+  const rejected = w.App.switchTab('academy');
+  check('فراخوانی مستقیم switchTab نمی‌تواند تب غیرفعال را باز کند',
+        rejected === false && w.App.state.currentTab === before);
+  const hiddenRejected = w.App.switchTab('leaderboard');
+  check('تب مخفی نیز با فراخوانی مستقیم باز نمی‌شود',
+        hiddenRejected === false && w.App.state.currentTab === before);
+
+  w.App.switchTab('profile');
+  w.App.state.featureControls['web.nav.profile'].enabled = false;
+  w.App.applyFeatureControls();
+  check('خاموش‌شدن تب جاری کاربر را به یک تب مجاز منتقل می‌کند',
+        w.App.state.currentTab === 'signals');
+  check('API فید همچنان جدا از دکمه‌های مخفی کنترل می‌شود',
+        requests.some(r => r.method === 'GET' && r.url.includes('/site/signals')));
+}
+
+async function t29_superadmin_web_feature_manager() {
+  console.log('\n=== ۲۹) پنل سوپرادمین برای مدیریت تب‌های وب‌اپ ===');
+  let items = [
+    { key: 'web.nav.signals', title: 'سیگنال‌ها', description: 'فید سیگنال‌ها', surface: 'web', visible: true, enabled: true, version: 0 },
+    { key: 'web.nav.leaderboard', title: 'رتبه‌بندی', description: 'جدول رتبه‌بندی', surface: 'web', visible: true, enabled: true, version: 0 },
+    { key: 'web.nav.academy', title: 'آکادمی', description: 'محتوای آموزشی', surface: 'web', visible: true, enabled: true, version: 0 },
+    { key: 'web.nav.profile', title: 'پروفایل', description: 'اطلاعات کاربر', surface: 'web', visible: true, enabled: true, version: 0 }
+  ];
+  const snapshot = () => ({
+    features: Object.fromEntries(items.map(item => [item.key, {
+      visible: item.visible, enabled: item.enabled
+    }]))
+  });
+  let confirmationCalls = 0;
+  const { w, requests } = await createApp({
+    route: baseRoute({
+      'GET /site/settings': () => ({ json: { settings: {} } }),
+      'GET /site/features/public': () => ({ json: snapshot() }),
+      'GET /site/features': () => ({ json: { audience: 'all', features: items } }),
+      'POST /site/features': (_method, _url, body) => {
+        const item = items.find(row => row.key === body.key);
+        if (!item || item.version !== body.expected_version) return { status: 409, json: { error: 'تعارض نسخه' } };
+        if (typeof body.visible === 'boolean') item.visible = body.visible;
+        if (typeof body.enabled === 'boolean') item.enabled = body.enabled;
+        item.version += 1;
+        return { json: { ok: true, feature: item } };
+      }
+    })
+  });
+  await settle();
+  await w.Modals.openSettingsModal();
+  await settle();
+  check('دکمه مدیریت تب‌ها در تنظیمات سوپرادمین دیده می‌شود',
+        !!w.document.getElementById('webFeatureControlsOpen'));
+  await w.Modals.openWebFeatureControls();
+  await settle();
+  check('فهرست چهار تب وب‌اپ در پنل مدیریت نشان داده می‌شود',
+        /سیگنال‌ها/.test(w.document.getElementById('modalBody').textContent)
+        && /رتبه‌بندی/.test(w.document.getElementById('modalBody').textContent)
+        && /آکادمی/.test(w.document.getElementById('modalBody').textContent)
+        && /پروفایل/.test(w.document.getElementById('modalBody').textContent));
+
+  w.Modals.confirmAction = async () => { confirmationCalls++; return true; };
+  const result = await w.Modals.toggleWebFeatureControl('web.nav.academy', 'enabled', false, 0);
+  check('خاموش‌کردن عملکرد تب با تأیید جداگانه ارسال می‌شود',
+        result === true && confirmationCalls === 1
+        && items.find(x => x.key === 'web.nav.academy').enabled === false);
+  const post = requests.find(r => r.method === 'POST' && r.url.includes('/site/features'));
+  check('درخواست ذخیره همراه expected_version ارسال می‌شود',
+        !!post && post.body.key === 'web.nav.academy'
+        && post.body.expected_version === 0 && post.body.enabled === false);
+  check('پس از ذخیره، وضعیت ناوبری در کلاینت تازه‌سازی می‌شود',
+        w.App.state.featureControls['web.nav.academy']?.enabled === false);
+
+  w.App.state.session.is_super_admin = false;
+  w.Modals.renderAppSettings({});
+  check('ادمین غیرارشد دکمه مدیریت تب‌های وب‌اپ را نمی‌بیند',
+        !w.document.getElementById('webFeatureControlsOpen'));
 }
 
 async function t14_card_redesign() {
@@ -436,7 +538,8 @@ function t27_filled_accent_contrast_from_css() {
     t10_viewport_allows_zoom, t11_inputs_16px_on_touch, t12_buttons_44px_touch_target, t13_fab_follows_tab_and_role, t14_card_redesign,
     t15_form_progressive_disclosure, t16_escape_closes_modal, t17_nav_icons_are_svg, t18_contrast_wcag_aa, t19_dialog_semantics,
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
-    t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css];
+    t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
+    t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }

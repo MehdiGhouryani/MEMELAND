@@ -691,6 +691,12 @@ body {
 .btn-secondary { background: var(--bg-surface); color: var(--text); border: 1px solid var(--border); }
 
 /* ================= Navigation & Tabs ================= */
+.bottom-nav .nav-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: saturate(0.55);
+}
+
 .bottom-nav {
   position: fixed;
   bottom: 0;

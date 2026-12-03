@@ -1263,6 +1263,10 @@ const Modals = {
     const telegramId = escapeHtml(values.support_telegram_id || '');
     const message = escapeHtml(values.support_message || '');
     const groupId = escapeHtml(values.vip_group_id || '');
+    const isSuperAdmin = window.App?.state?.session?.is_super_admin === true;
+    const webFeatureButton = isSuperAdmin
+      ? '<button class="btn btn-secondary" id="webFeatureControlsOpen" style="width:100%; min-height:46px; margin-top:10px;" onclick="Modals.openWebFeatureControls()">🧭 مدیریت تب‌های وب‌اپ</button>'
+      : '';
 
     target.style.textAlign = 'right';
     target.style.padding = '0';
@@ -1284,7 +1288,8 @@ const Modals = {
         '<input id="appSettingVipGroupId" dir="ltr" inputmode="numeric" autocomplete="off" value="' + groupId + '" placeholder="-1001234567890">' +
       '</div>' +
       '<div id="appSettingsMessage" role="status" aria-live="polite" style="display:none; font-size:12px; line-height:1.8; margin:8px 0 12px;"></div>' +
-      '<button class="btn btn-primary" id="appSettingsSave" style="width:100%; min-height:46px;" onclick="Modals.saveAppSettings()">ذخیره تنظیمات</button>';
+      '<button class="btn btn-primary" id="appSettingsSave" style="width:100%; min-height:46px;" onclick="Modals.saveAppSettings()">ذخیره تنظیمات</button>' +
+      webFeatureButton;
   },
 
   async saveAppSettings() {
@@ -1366,6 +1371,146 @@ const Modals = {
         button.removeAttribute('aria-busy');
         button.textContent = originalText;
       }
+    }
+  },
+
+  async openWebFeatureControls() {
+    if (window.App?.state?.session?.is_super_admin !== true) {
+      if (window.TGBridge) TGBridge.showAlert('این بخش فقط برای سوپرادمین است.');
+      return false;
+    }
+    this.haptic('selection');
+    document.getElementById('modalTitle').textContent = '🧭 مدیریت تب‌های وب‌اپ';
+    document.getElementById('modalBody').innerHTML =
+      '<div id="webFeatureControlsContainer" style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت وضعیت تب‌ها...</div>';
+    document.getElementById('modalOverlay').classList.add('show');
+    await this.loadWebFeatureControls();
+    return true;
+  },
+
+  async loadWebFeatureControls(notice = '') {
+    const target = document.getElementById('webFeatureControlsContainer');
+    if (!target) return false;
+    target.innerHTML = '<div style="padding:24px; color:var(--text-muted);">در حال دریافت وضعیت تب‌ها...</div>';
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch('/site/features?audience=all', { headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'دریافت تنظیمات تب‌ها ناموفق بود');
+      const items = (Array.isArray(body.features) ? body.features : [])
+        .filter(item => item && item.surface === 'web' && /^web\.nav\.(signals|leaderboard|academy|profile)$/.test(item.key));
+      this.renderWebFeatureControls(items, notice);
+      return true;
+    } catch (e) {
+      target.innerHTML =
+        '<div role="alert" style="color:var(--red); line-height:1.9; padding:8px 0;">' +
+        escapeHtml(e.message || 'خطا در دریافت تنظیمات تب‌ها') +
+        '</div><button class="btn btn-secondary" style="width:100%; margin-top:12px;" onclick="Modals.openSettingsModal()">بازگشت به تنظیمات</button>';
+      return false;
+    }
+  },
+
+  renderWebFeatureControls(items, notice = '') {
+    const target = document.getElementById('webFeatureControlsContainer');
+    if (!target) return;
+    const tabRows = items.map((item) => {
+      const key = String(item.key || '');
+      if (!/^web\.nav\.(signals|leaderboard|academy|profile)$/.test(key)) return '';
+      const safeKey = escapeHtml(key);
+      const title = escapeHtml(item.title || key);
+      const description = escapeHtml(item.description || '');
+      const version = Number.isInteger(item.version) && item.version >= 0 ? item.version : 0;
+      const visible = item.visible !== false;
+      const enabled = item.enabled !== false;
+      return \`
+        <article class="card" style="padding:14px; margin:0 0 10px; text-align:right;">
+          <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
+            <div style="min-width:0;">
+              <div style="font-size:13px; font-weight:700;">\${title}</div>
+              <div style="margin-top:5px; color:var(--text-muted); font-size:11px; line-height:1.8;">\${description}</div>
+            </div>
+            <span style="font-size:10px; color:var(--text-muted); white-space:nowrap;">v\${version}</span>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:7px; margin-top:12px;">
+            <button class="btn btn-secondary" style="flex:1; min-width:112px; min-height:42px;"
+              onclick="Modals.toggleWebFeatureControl('\${safeKey}','visible',\${!visible},\${version})">
+              \${visible ? '👁 مخفی‌کردن تب' : '👁 نمایش تب'}
+            </button>
+            <button class="btn \${enabled ? 'btn-secondary' : 'btn-primary'}" style="flex:1; min-width:112px; min-height:42px;"
+              onclick="Modals.toggleWebFeatureControl('\${safeKey}','enabled',\${!enabled},\${version})">
+              \${enabled ? '⏸ غیرفعال‌کردن' : '▶ فعال‌کردن'}
+            </button>
+          </div>
+          <div style="margin-top:8px; font-size:11px; color:var(--text-muted);">
+            نمایش: \${visible ? '✅ قابل‌مشاهده' : '🚫 پنهان'} · عملکرد: \${enabled ? '🟢 فعال' : '⏸ متوقف'}
+          </div>
+        </article>\`;
+    }).join('');
+
+    target.style.textAlign = 'right';
+    target.style.padding = '0';
+    target.innerHTML =
+      (notice ? '<div role="status" style="padding:9px 11px; margin-bottom:10px; border-radius:var(--radius-md); background:var(--bg); color:var(--text-muted); font-size:11px; line-height:1.8;">' + escapeHtml(notice) + '</div>' : '') +
+      '<div style="padding:10px 12px; margin-bottom:12px; border-radius:var(--radius-md); background:var(--bg); color:var(--text-muted); font-size:11px; line-height:1.9;">' +
+        'مخفی‌کردن فقط تب را از نوار پایین برمی‌دارد. غیرفعال‌کردن، داده‌ی آن بخش را در API سمت سرور هم مسدود می‌کند. حداقل یک تب فعال و قابل‌نمایش باید باقی بماند.' +
+      '</div>' +
+      (tabRows || '<div style="padding:18px; color:var(--text-muted);">تب قابل مدیریتی پیدا نشد.</div>') +
+      '<button class="btn btn-secondary" style="width:100%; min-height:44px; margin-top:6px;" onclick="Modals.openSettingsModal()">🔙 بازگشت به تنظیمات</button>';
+  },
+
+  async toggleWebFeatureControl(featureKey, field, desiredValue, expectedVersion) {
+    const allowedKeys = new Set([
+      'web.nav.signals', 'web.nav.leaderboard', 'web.nav.academy', 'web.nav.profile'
+    ]);
+    if (
+      window.App?.state?.session?.is_super_admin !== true
+      || !allowedKeys.has(featureKey)
+      || !['visible', 'enabled'].includes(field)
+      || typeof desiredValue !== 'boolean'
+      || !Number.isInteger(expectedVersion)
+      || expectedVersion < 0
+    ) {
+      if (window.TGBridge) TGBridge.showAlert('درخواست مدیریت تب نامعتبر است یا دسترسی ندارید.');
+      return false;
+    }
+
+    if (field === 'enabled' && desiredValue === false) {
+      const accepted = await this.confirmAction(
+        'با غیرفعال‌کردن این تب، درخواست مستقیم داده‌های آن نیز در سرور مسدود می‌شود. ادامه می‌دهی؟',
+        { title: 'تأیید توقف تب', confirmText: 'غیرفعال کن', danger: true }
+      );
+      if (!accepted) {
+        await this.loadWebFeatureControls();
+        return false;
+      }
+    }
+
+    const { headers } = this.getAuthContext();
+    try {
+      const payload = { key: featureKey, audience: 'all', expected_version: expectedVersion };
+      payload[field] = desiredValue;
+      const resp = await fetch('/site/features', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        await this.loadWebFeatureControls(body.error || 'ذخیره تنظیمات تب ناموفق بود.');
+        this.haptic('error');
+        return false;
+      }
+
+      if (window.App && typeof App.loadFeatureControls === 'function') {
+        await App.loadFeatureControls();
+      }
+      this.haptic('success');
+      await this.loadWebFeatureControls('تنظیم تب با موفقیت ذخیره شد.');
+      return true;
+    } catch (e) {
+      this.haptic('error');
+      await this.loadWebFeatureControls(e.message || 'ذخیره تنظیمات تب ناموفق بود.');
+      return false;
     }
   },
 
