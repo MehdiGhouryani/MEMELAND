@@ -191,34 +191,52 @@ def _read_records(conn, feature_key: str, audience: str):
 
 
 def _effective_state(item: dict, records: dict, audience: str) -> dict:
-    record = records.get(audience) if audience != "all" else None
-    source_audience = audience if record else "all"
-    if record is None:
-        record = records.get("all")
-    if record is None:
-        return {
-            "visible": bool(item.get("default_visible", True)),
-            "enabled": bool(item.get("default_enabled", True)),
-            "source_audience": "default",
-        }
-    return {
-        "visible": bool(record[2]),
-        "enabled": bool(record[3]),
-        "source_audience": source_audience,
-        "updated_at": record[5],
-        "updated_by": record[6],
-    }
+    """Resolve each field separately so a scoped override does not freeze the other."""
+    scoped = records.get(audience) if audience != "all" else records.get("all")
+    global_record = records.get("all")
 
+    def resolve(column: int, default: bool) -> bool:
+        if scoped is not None and scoped[column] is not None:
+            return bool(scoped[column])
+        if audience != "all" and global_record is not None and global_record[column] is not None:
+            return bool(global_record[column])
+        return bool(default)
+
+    has_scoped_override = bool(
+        scoped is not None and (scoped[2] is not None or scoped[3] is not None)
+    )
+    has_global_override = bool(
+        global_record is not None
+        and (global_record[2] is not None or global_record[3] is not None)
+    )
+    source_audience = (
+        audience if audience != "all" and has_scoped_override
+        else "all" if has_global_override
+        else "default"
+    )
+    metadata_record = scoped if has_scoped_override else global_record if has_global_override else None
+
+    state = {
+        "visible": resolve(2, item.get("default_visible", True)),
+        "enabled": resolve(3, item.get("default_enabled", True)),
+        "source_audience": source_audience,
+    }
+    if metadata_record is not None:
+        state["updated_at"] = metadata_record[5]
+        state["updated_by"] = metadata_record[6]
+    return state
 
 def list_features(audience: str = "all") -> list[dict]:
     """Return catalog metadata and effective settings for one audience.
 
-    Database errors deliberately propagate; callers must not silently fall
-    back to permissive defaults when a persisted kill switch cannot be read.
+    Database errors deliberately propagate as FeatureControlUnavailable;
+    callers must not silently fall back to permissive defaults when a
+    persisted kill switch cannot be read.
     """
     audience = _validate_audience(audience)
-    conn = get_db()
+    conn = None
     try:
+        conn = get_db()
         result = []
         for item in FEATURE_CATALOG:
             records = _read_records(conn, item["key"], audience)
@@ -234,14 +252,15 @@ def list_features(audience: str = "all") -> list[dict]:
     except sqlite3.Error as exc:
         raise FeatureControlUnavailable("خواندن تنظیمات قابلیت‌ها ممکن نیست.") from exc
     finally:
-        conn.close()
-
+        if conn is not None:
+            conn.close()
 
 def get_feature_state(feature_key: str, audience: str = "all") -> dict:
     item = _feature(feature_key)
     audience = _validate_audience(audience)
-    conn = get_db()
+    conn = None
     try:
+        conn = get_db()
         records = _read_records(conn, item["key"], audience)
         effective = _effective_state(item, records, audience)
         scoped = records.get(audience) if audience != "all" else records.get("all")
@@ -254,8 +273,8 @@ def get_feature_state(feature_key: str, audience: str = "all") -> dict:
     except sqlite3.Error as exc:
         raise FeatureControlUnavailable("خواندن وضعیت قابلیت ممکن نیست.") from exc
     finally:
-        conn.close()
-
+        if conn is not None:
+            conn.close()
 
 def is_enabled(feature_key: str, audience: str = "all") -> bool:
     """Fail closed for ordinary features; protected recovery routes stay on."""
@@ -277,7 +296,7 @@ def update_feature_control(
     updated_by: int,
     expected_version: int,
 ) -> dict:
-    """Atomically update a feature and append its before/after audit record."""
+    """Atomically update explicit field overrides and append a before/after audit."""
     item = _feature(feature_key)
     audience = _validate_audience(audience)
     if item.get("protected"):
@@ -288,18 +307,27 @@ def update_feature_control(
         visible = _bool_value(visible, "visible")
     if enabled is not None:
         enabled = _bool_value(enabled, "enabled")
-    if isinstance(updated_by, bool):
+    if isinstance(updated_by, bool) or not isinstance(updated_by, (int, str)):
         raise FeatureControlValidationError("شناسه مدیر نامعتبر است.")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int):
+        raise FeatureControlValidationError("نسخه تنظیم نامعتبر است.")
     try:
         actor = int(updated_by)
-        version_expected = int(expected_version)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise FeatureControlValidationError("شناسه مدیر یا نسخه نامعتبر است.") from exc
-    if actor <= 0 or actor > _MAX_SQLITE_INT or version_expected < 0:
+        raise FeatureControlValidationError("شناسه مدیر نامعتبر است.") from exc
+    if actor <= 0 or actor > _MAX_SQLITE_INT or expected_version < 0:
         raise FeatureControlValidationError("شناسه مدیر یا نسخه خارج از محدوده است.")
+    if isinstance(updated_by, str) and not updated_by.strip().isdecimal():
+        raise FeatureControlValidationError("شناسه مدیر نامعتبر است.")
 
-    conn = get_db()
+    # Defense in depth: direct service callers cannot use an ordinary staff-admin ID.
+    from signal_bot.site.auth import _is_super_admin
+    if not _is_super_admin(actor):
+        raise FeatureControlValidationError("تغییر قابلیت‌ها فقط برای سوپرادمین مجاز است.")
+
+    conn = None
     try:
+        conn = get_db()
         conn.execute("BEGIN IMMEDIATE")
         scoped = conn.execute(
             """
@@ -310,13 +338,15 @@ def update_feature_control(
             (item["key"], audience),
         ).fetchone()
         current_version = int(scoped[2]) if scoped else 0
-        if current_version != version_expected:
+        if current_version != expected_version:
             raise FeatureControlConflict("تنظیم توسط مدیر دیگری تغییر کرده است؛ فهرست را تازه‌سازی کن.")
 
         records = _read_records(conn, item["key"], audience)
         before = _effective_state(item, records, audience)
-        next_visible = before["visible"] if visible is None else visible
-        next_enabled = before["enabled"] if enabled is None else enabled
+        # NULL means "inherit". Updating visibility must not snapshot/freeze
+        # the current enabled value (and vice versa).
+        stored_visible = visible if visible is not None else (scoped[0] if scoped else None)
+        stored_enabled = enabled if enabled is not None else (scoped[1] if scoped else None)
         next_version = current_version + 1
         now = _now()
 
@@ -332,14 +362,22 @@ def update_feature_control(
                 updated_at = excluded.updated_at,
                 updated_by = excluded.updated_by
             """,
-            (item["key"], audience, int(next_visible), int(next_enabled),
+            (item["key"], audience,
+             None if stored_visible is None else int(stored_visible),
+             None if stored_enabled is None else int(stored_enabled),
              next_version, now, actor),
         )
 
+        after_records = dict(records)
+        after_records[audience] = (
+            item["key"], audience, stored_visible, stored_enabled,
+            next_version, now, actor,
+        )
+        after_effective = _effective_state(item, after_records, audience)
         after = {
-            "visible": bool(next_visible),
-            "enabled": bool(next_enabled),
-            "source_audience": audience,
+            "visible": bool(after_effective["visible"]),
+            "enabled": bool(after_effective["enabled"]),
+            "source_audience": after_effective["source_audience"],
             "updated_at": now,
             "updated_by": actor,
         }
@@ -352,6 +390,10 @@ def update_feature_control(
                 "source_audience": before.get("source_audience", "default"),
             },
             "after": after,
+            "overrides": {
+                "visible": stored_visible,
+                "enabled": stored_enabled,
+            },
             "version": next_version,
         }
         conn.execute(
@@ -376,14 +418,59 @@ def update_feature_control(
             "version": next_version,
         }
     except FeatureControlError:
-        conn.rollback()
+        if conn is not None:
+            conn.rollback()
         raise
     except sqlite3.Error as exc:
-        conn.rollback()
+        if conn is not None:
+            conn.rollback()
         raise FeatureControlUnavailable("ذخیره تنظیم قابلیت ناموفق بود؛ هیچ تغییری اعمال نشد.") from exc
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
+def list_feature_history(limit: int = 50) -> list[dict]:
+    if isinstance(limit, bool):
+        raise FeatureControlValidationError("تعداد ردیف‌های تاریخچه نامعتبر است.")
+    try:
+        size = int(limit)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise FeatureControlValidationError("تعداد ردیف‌های تاریخچه نامعتبر است.") from exc
+    if size < 1 or size > 100:
+        raise FeatureControlValidationError("تعداد ردیف‌های تاریخچه باید بین ۱ تا ۱۰۰ باشد.")
+
+    conn = None
+    try:
+        conn = get_db()
+        rows = conn.execute(
+            """
+            SELECT id, admin_telegram_id, target, details, created_at
+              FROM admin_action_log
+             WHERE action = 'feature_control.updated'
+             ORDER BY id DESC
+             LIMIT ?
+            """,
+            (size,),
+        ).fetchall()
+        items = []
+        for row in rows:
+            try:
+                details = json.loads(row[3] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                details = {}
+            items.append({
+                "id": int(row[0]),
+                "updated_by": int(row[1]),
+                "key": row[2],
+                "details": details,
+                "created_at": row[4],
+            })
+        return items
+    except sqlite3.Error as exc:
+        raise FeatureControlUnavailable("خواندن تاریخچه تغییرات ممکن نیست.") from exc
+    finally:
+        if conn is not None:
+            conn.close()
 
 def list_feature_history(limit: int = 50) -> list[dict]:
     if isinstance(limit, bool):

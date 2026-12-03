@@ -212,8 +212,8 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS feature_controls(
         feature_key TEXT NOT NULL,
         audience TEXT NOT NULL DEFAULT 'all',
-        visible INTEGER NOT NULL CHECK(visible IN (0, 1)),
-        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+        visible INTEGER CHECK(visible IS NULL OR visible IN (0, 1)),
+        enabled INTEGER CHECK(enabled IS NULL OR enabled IN (0, 1)),
         version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
         updated_at TEXT NOT NULL,
         updated_by INTEGER NOT NULL,

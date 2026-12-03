@@ -70,17 +70,26 @@ def main() -> None:
         scoped = controls.update_feature_control(
             "bot.main.active_signals",
             audience="member",
-            visible=True,
+            visible=None,
             enabled=False,
             updated_by=ADMIN_ID,
             expected_version=0,
         )
-        check("تنظیم سطح مخاطب مستقل از تنظیم سراسری است",
-              scoped["visible"] is True and scoped["enabled"] is False)
+        check("مخاطب فقط فیلد اجرا را override کرده و نمایش را از سراسری می‌گیرد",
+              scoped["visible"] is False and scoped["enabled"] is False)
         check("غیرفعال‌سازی قابلیت از گیت سرویس قابل‌خواندن است",
               controls.is_enabled("bot.main.active_signals", "member") is False)
-        check("تنظیم سراسری به‌روزرسانی‌شده برای اعضا override می‌شود",
-              controls.get_feature_state("bot.main.active_signals", "all")["visible"] is False)
+        global_update = controls.update_feature_control(
+            "bot.main.active_signals", audience="all", visible=True,
+            updated_by=ADMIN_ID, expected_version=1,
+        )
+        member_after_global_change = controls.get_feature_state(
+            "bot.main.active_signals", "member"
+        )
+        check("تغییر بعدی سراسری به فیلد بدون override مخاطب هم منتقل می‌شود",
+              global_update["visible"] is True
+              and member_after_global_change["visible"] is True
+              and member_after_global_change["enabled"] is False)
 
         expect_error(
             controls.FeatureControlConflict,
@@ -104,6 +113,14 @@ def main() -> None:
               all(controls.is_enabled(k) for k in (
                   "bot.system.start", "bot.system.back", "bot.system.cancel")))
 
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "bot.main.profile", enabled=False,
+                updated_by=990000002, expected_version=0,
+            ),
+            "ادمین دیتابیسی/غیرسوپرادمین اجازه تغییر قابلیت ندارد",
+        )
         expect_error(
             controls.FeatureControlValidationError,
             lambda: controls.update_feature_control(
@@ -131,7 +148,7 @@ def main() -> None:
 
         history = controls.list_feature_history(10)
         check("برای هر تغییر موفق سابقه ثبت شده است",
-              len(history) == 2
+              len(history) == 3
               and history[0]["updated_by"] == ADMIN_ID
               and history[0]["details"]["before"]["enabled"] is True
               and history[0]["details"]["after"]["enabled"] is False)
@@ -160,6 +177,19 @@ def main() -> None:
         controls.get_db = broken_db
         check("در زمان قطعی دیتابیس، قابلیت عادی fail-closed می‌شود",
               controls.is_enabled("bot.main.profile") is False)
+        expect_error(
+            controls.FeatureControlUnavailable,
+            lambda: controls.list_features("all"),
+            "API list به‌جای برگشت پیش‌فرض باز، خطای سرویس در دسترس نیست می‌دهد",
+        )
+        expect_error(
+            controls.FeatureControlUnavailable,
+            lambda: controls.update_feature_control(
+                "bot.main.profile", enabled=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "خطای ایجاد اتصال در مسیر نوشتن هم fail-safe مدیریت می‌شود",
+        )
         check("مسیر بازیابی محافظت‌شده هنگام قطعی دیتابیس روشن می‌ماند",
               controls.is_enabled("bot.system.back") is True)
     finally:
