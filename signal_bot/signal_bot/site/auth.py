@@ -19,22 +19,36 @@ def _utcnow() -> datetime:
 
 
 def get_admin_ids() -> List[int]:
-    """برگرداندن لیست تمام مدیران از جدول staff و تنظیمات برای استفاده در روت‌ها"""
-    admin_ids = [int(x) for x in getattr(settings, "ADMIN_IDS", [])]
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='staff'")
-        if c.fetchone():
-            c.execute("SELECT user_id FROM staff WHERE role = 'admin'")  # VIP Helper عمداً جزو مدیران نیست
+    """فهرست یکتای مدیران واقعی از ENV و هر دو دیتابیس؛ VIP Helper مدیر کامل نیست."""
+    admin_ids = set()
+    for raw_id in getattr(settings, "ADMIN_IDS", []):
+        try:
+            uid = int(raw_id)
+            if uid > 0:
+                admin_ids.add(uid)
+        except (TypeError, ValueError, OverflowError):
+            continue
 
-            db_admins = [r[0] for r in c.fetchall()]
-            admin_ids.extend(db_admins)
-    except Exception as e:
-        logger.warning(f"GetAdminIdsErr: {e}")
-    finally:
-        conn.close()
-    return list(set(admin_ids))
+    # قرارداد مدیریت کادر در وب‌اپ، هر دو دیتابیس را می‌خواند؛ اعلان‌های VIP
+    # نیز باید دقیقاً همان مرجع را دنبال کنند تا مدیر افزوده‌شده از بات جا نماند.
+    factories = [("site", get_db)]
+    try:
+        from signal_bot.db.connection import get_db as get_bot_db
+        factories.append(("bot", get_bot_db))
+    except Exception as error:
+        logger.warning("GetAdminIdsBotDbUnavailable: %s", error)
+
+    for label, factory in factories:
+        for uid, info in _staff_rows_from(factory, label).items():
+            if info.get("role") == "admin":
+                try:
+                    uid = int(uid)
+                    if uid > 0:
+                        admin_ids.add(uid)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+
+    return sorted(admin_ids)
 
 
 def _is_super_admin(telegram_id: Any) -> bool:

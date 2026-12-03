@@ -1068,7 +1068,8 @@ const Modals = {
         group_action_failed: 'خطای عملیات گروه', notify_failed: 'خطای اعلان',
         warn_3d: 'هشدار سه‌روزه', expiry_notification_pending: 'صف اعلان انقضا',
         expired_notified: 'اعلان انقضا ارسال شد',
-        expiry_notifications_complete: 'اعلان‌ها تکمیل شد'
+        expiry_notifications_complete: 'اعلان‌ها تکمیل شد',
+        expiry_notifications_superseded: 'اعلان انقضا به‌دلیل تمدید جدید لغو شد'
       };
       const events = Array.isArray(body.items) ? body.items : [];
       box.innerHTML = events.length ? events.map(event => `

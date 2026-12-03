@@ -104,7 +104,7 @@ def _insert_event(conn, membership_id, telegram_id, event, detail=None, actor=No
 
 
 def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime] = None) -> int:
-    """انقضای قطعی را پس از پایان مهلت grace ثبت و برای اعلان صف می‌کند."""
+    """اعلان را در موعد پایان اشتراک صف می‌کند؛ وضعیت/حذف گروه پس از grace نهایی می‌شود."""
     now = now or _now()
     grace_hours = max(0, int(settings.VIP_GRACE_HOURS))
     sql = (
@@ -117,24 +117,39 @@ def _expire_due(conn, telegram_id: Optional[int] = None, now: Optional[datetime]
         params = (int(telegram_id),)
 
     expired = 0
+    now_text = _iso(now)
     for membership_id, uid, expires_at in conn.execute(sql, params).fetchall():
         end_at = _parse_datetime(expires_at)
-        if end_at and end_at + timedelta(hours=grace_hours) <= now:
+        if end_at is None:
+            continue
+
+        # هشدار پایان اشتراک به grace وابسته نیست؛ حتی اگر سرویس مدتی خاموش
+        # بوده باشد، اولین اجرای بعدی این رویداد را به صف اعلان اضافه می‌کند.
+        if end_at <= now:
+            pending = conn.execute(
+                "SELECT 1 FROM vip_events WHERE membership_id=? "
+                "AND event='expiry_notification_pending' LIMIT 1",
+                (membership_id,),
+            ).fetchone()
+            if not pending:
+                _insert_event(
+                    conn, membership_id, uid, "expiry_notification_pending",
+                    detail=f"expires_at={expires_at}; grace_hours={grace_hours}",
+                    actor=0, created_at=now_text,
+                )
+
+        # grace فقط وضعیت نهایی عضویت و عملیات گروهی را عقب می‌اندازد.
+        if end_at + timedelta(hours=grace_hours) <= now:
             updated = conn.execute(
                 "UPDATE vip_memberships SET status='expired', updated_at=? "
                 "WHERE id=? AND status='active'",
-                (_iso(now), membership_id),
+                (now_text, membership_id),
             )
             if updated.rowcount == 1:
                 _insert_event(
                     conn, membership_id, uid, "expired",
-                    detail=f"expires_at={expires_at}", actor=0, created_at=_iso(now),
-                )
-                # رویداد جداگانه باعث می‌شود lazy-expiry هم از صف اعلان جا نماند.
-                _insert_event(
-                    conn, membership_id, uid, "expiry_notification_pending",
                     detail=f"expires_at={expires_at}; grace_hours={grace_hours}",
-                    actor=0, created_at=_iso(now),
+                    actor=0, created_at=now_text,
                 )
                 expired += 1
     return expired
@@ -278,7 +293,7 @@ def list_pending_expiry_notifications():
         rows = conn.execute(
             f"""SELECT {columns}
                 FROM vip_memberships AS m
-                WHERE m.status='expired'
+                WHERE m.status IN ('active', 'expired')
                   AND EXISTS (
                       SELECT 1 FROM vip_events AS pending
                       WHERE pending.membership_id=m.id
@@ -288,6 +303,11 @@ def list_pending_expiry_notifications():
                       SELECT 1 FROM vip_events AS completed
                       WHERE completed.membership_id=m.id
                         AND completed.event='expiry_notifications_complete'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM vip_events AS superseded
+                      WHERE superseded.membership_id=m.id
+                        AND superseded.event='expiry_notifications_superseded'
                   )
                 ORDER BY m.expires_at ASC, m.id ASC"""
         ).fetchall()
@@ -856,6 +876,12 @@ def extend(telegram_id: int, days: int, granted_by: int):
         _insert_event(conn, current["id"], uid, "renewed",
                       detail=f"new_membership_id={new_id}; {detail}",
                       actor=admin_id, created_at=now_text)
+        # اگر جاب در فاصله‌ی پایان دوره تا تمدید اجرا نشده باشد، اعلان قدیمی
+        # نباید بعد از تمدید موفق برای عضو/مدیر ارسال شود.
+        _insert_event(
+            conn, current["id"], uid, "expiry_notifications_superseded",
+            detail=f"renewed_to={new_id}", actor=admin_id, created_at=now_text,
+        )
         _insert_event(conn, new_id, uid, "granted",
                       detail=f"renewal_of={current['id']}; days={duration_days}",
                       actor=admin_id, created_at=now_text)

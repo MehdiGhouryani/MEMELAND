@@ -14,6 +14,7 @@ from signal_bot.logger import logger
 from signal_bot.services.notify import safe_send_message
 from signal_bot.services.price_feed import get_current_prices
 from signal_bot.site import signals as site_signals
+from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
 from signal_bot.services import vip_group
 
@@ -178,14 +179,18 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
     expired = 0
     failed = 0
 
-    admin_ids = []
-    for raw_id in settings.ADMIN_IDS:
-        try:
-            admin_id = int(raw_id)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if admin_id > 0 and admin_id not in admin_ids:
-            admin_ids.append(admin_id)
+    try:
+        admin_ids = site_auth.get_admin_ids()
+    except Exception as error:
+        logger.error("VipAdminAudienceLoadError: %s", error)
+        admin_ids = []
+        for raw_id in settings.ADMIN_IDS:
+            try:
+                admin_id = int(raw_id)
+                if admin_id > 0 and admin_id not in admin_ids:
+                    admin_ids.append(admin_id)
+            except (TypeError, ValueError, OverflowError):
+                continue
 
     try:
         # lazy-expiry در هر مسیر دیگری هم رویداد pending می‌سازد؛ این فراخوانی
@@ -220,11 +225,19 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
         telegram_id = int(member["telegram_id"])
         display_name = await _vip_display_name(context.bot, telegram_id) if admin_ids else None
 
-        targets = [("user", telegram_id, "اشتراک VIP شما منقضی شد.")]
-        admin_text = f"کاربر {telegram_id}"
+        grace_hours = max(0, int(settings.VIP_GRACE_HOURS))
+        user_text = "اشتراک VIP شما به پایان رسیده است."
+        if grace_hours:
+            user_text += (
+                f"\nمهلت نهایی‌سازی دسترسی گروه: {grace_hours} ساعت."
+            )
+        targets = [("user", telegram_id, user_text)]
+        admin_text = f"اشتراک VIP کاربر {telegram_id}"
         if display_name:
             admin_text += f" ({display_name})"
-        admin_text += " اشتراکش تمام شد."
+        admin_text += " به پایان رسید."
+        if grace_hours:
+            admin_text += f" مهلت نهایی‌سازی گروه: {grace_hours} ساعت."
         targets.extend(
             (f"admin:{admin_id}", admin_id, admin_text)
             for admin_id in admin_ids
@@ -300,8 +313,16 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
             continue
 
         remaining = (expires_at - now).total_seconds() / 86400
-        bucket = math.ceil(remaining)
-        if bucket not in warn_days:
+        if remaining <= 0:
+            continue
+
+        # اگر جاب در روز سوم اجرا نشد، هشدار در اولین اجرای بعدی تا پیش از
+        # انقضا ارسال می‌شود؛ یک رویداد برای هر آستانه جلوی تکرار را می‌گیرد.
+        bucket = next(
+            (days for days in sorted(warn_days) if remaining <= days),
+            None,
+        )
+        if bucket is None:
             continue
 
         event_name = f"warn_{bucket}d"
@@ -310,9 +331,14 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
                 continue
 
             bucket_fa = str(bucket).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
-            message_text = (
-                f"⏳ اشتراک VIP شما تا {bucket_fa} روز دیگر به پایان می‌رسد."
-            )
+            if remaining < bucket:
+                message_text = (
+                    f"⏳ کمتر از {bucket_fa} روز تا پایان اشتراک VIP شما باقی مانده است."
+                )
+            else:
+                message_text = (
+                    f"⏳ اشتراک VIP شما تا {bucket_fa} روز دیگر به پایان می‌رسد."
+                )
             # ترتیب حیاتی: اول پیام، بعد رویداد؛ خطا قفل هشدار ایجاد نمی‌کند.
             await context.bot.send_message(
                 chat_id=telegram_id,
