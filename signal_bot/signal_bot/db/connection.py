@@ -101,6 +101,24 @@ def init_db():
         sent_at    TEXT
     )""")
 
+    # Durable idempotency guard for confirmed Telegram broadcasts.
+    # A request token is claimed before the first recipient send; if the
+    # process restarts mid-delivery, the same confirmation cannot replay it.
+    c.execute("""CREATE TABLE IF NOT EXISTS broadcast_attempts (
+        request_token TEXT PRIMARY KEY,
+        admin_id INTEGER NOT NULL,
+        message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'sending'
+            CHECK(status IN ('sending','completed','interrupted')),
+        recipient_count INTEGER NOT NULL DEFAULT 0,
+        sent_count INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+    )""")
+
     # رول‌های مدیریتی غیر از Admin اصلی (که از ADMIN_IDS در .env میاد).
     # فعلاً فقط VIP Helper، ولی ستون role برای گسترش آینده نگه داشته شده.
     # added_by: کدوم ادمین این دسترسی رو داده (accountability).
