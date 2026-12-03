@@ -26,6 +26,7 @@ from signal_bot.site import auth as site_auth
 from signal_bot.services import access
 from signal_bot.keyboards.keyboards import main_menu_kb
 from signal_bot.handlers.common import guard_callback
+from signal_bot.handlers import vip as vip_handlers
 
 
 ENV_ADMIN = 980000001
@@ -81,6 +82,18 @@ async def main_async():
               site_auth._is_admin(SITE_ADMIN))
         check("ادمین بات ادمین مشترک برای سرویس‌های وب است",
               site_auth._is_admin(BOT_ADMIN))
+        check("ادمین وب می‌تواند وارد پنل محدود VIP بات شود",
+              vip_handlers._admin_id(
+                  SimpleNamespace(effective_user=SimpleNamespace(id=SITE_ADMIN))
+              ) == SITE_ADMIN)
+        check("ادمین بات می‌تواند وارد پنل محدود VIP بات شود",
+              vip_handlers._admin_id(
+                  SimpleNamespace(effective_user=SimpleNamespace(id=BOT_ADMIN))
+              ) == BOT_ADMIN)
+        check("VIP Helper نمی‌تواند وارد پنل اشتراک VIP شود",
+              vip_handlers._admin_id(
+                  SimpleNamespace(effective_user=SimpleNamespace(id=VIP_HELPER))
+              ) is None)
         check("ادمین دیتابیسی به پنل کامل بات ارتقا نمی‌گیرد",
               not access.is_admin(SITE_ADMIN) and not access.is_admin(BOT_ADMIN))
         check("VIP Helper ادمین مشترک یا سوپرادمین نیست",
