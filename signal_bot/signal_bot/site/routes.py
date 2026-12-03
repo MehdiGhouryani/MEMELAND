@@ -20,7 +20,7 @@ from aiohttp import web
 from signal_bot.logger import logger
 from signal_bot.services import image_upload, vip_group
 from signal_bot.services.watermark import ImageRejected
-from signal_bot.site import app_settings, auth, content, ratings, signals, traders, vip as vip_service
+from signal_bot.site import app_settings, auth, content, feature_controls, ratings, signals, traders, vip as vip_service
 from signal_bot.site.upload_limits import UploadLimiter
 from signal_bot.site import validation
 
@@ -253,6 +253,20 @@ def _require_admin(request: web.Request, body_data: dict = None):
         return session
 
     return None
+
+
+def _require_super_admin(request: web.Request, body_data: dict = None):
+    """ادمین ارشد فقط با هویت تأییدشده‌ی تلگرام و عضویت در ADMIN_IDS."""
+    session = _require_admin(request, body_data)
+    if not session:
+        return None
+    if not auth._is_super_admin(session.get("telegram_id")):
+        logger.warning(
+            f"SuperAdminDeny: uid={session.get('telegram_id')} path={request.path}"
+        )
+        return None
+    session["is_super_admin"] = True
+    return session
 
 
 def _require_owner_or_admin(request: web.Request, signal_id: int, body_data: dict = None):
@@ -721,6 +735,77 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         "ok": True,
         "settings": app_settings.get_many(_APP_SETTING_KEYS),
     })
+
+
+# ================= مدیریت قابلیت‌ها و دکمه‌ها =================
+
+async def handle_features_get(request: web.Request) -> web.Response:
+    if not _require_super_admin(request):
+        return _json_error(403, "مدیریت قابلیت‌ها فقط برای سوپرادمین مجاز است")
+    audience = str(request.query.get("audience", "all") or "all").strip().lower()
+    try:
+        items = feature_controls.list_features(audience)
+    except feature_controls.FeatureControlValidationError as exc:
+        return _json_error(400, str(exc))
+    except feature_controls.FeatureControlUnavailable:
+        logger.exception("FeatureControlsReadFailed")
+        return _json_error(503, "تنظیمات قابلیت‌ها موقتاً در دسترس نیست")
+    return web.json_response({"audience": audience, "features": items})
+
+
+async def handle_features_post(request: web.Request) -> web.Response:
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_super_admin(request, body)
+    if not session:
+        return _json_error(403, "مدیریت قابلیت‌ها فقط برای سوپرادمین مجاز است")
+
+    allowed = {"key", "audience", "visible", "enabled", "expected_version"}
+    if set(body) - allowed or not body.get("key"):
+        return _json_error(400, "ساختار درخواست مدیریت قابلیت معتبر نیست")
+    if "expected_version" not in body:
+        return _json_error(400, "نسخه فعلی تنظیم برای جلوگیری از بازنویسی هم‌زمان الزامی است")
+    if "visible" not in body and "enabled" not in body:
+        return _json_error(400, "حداقل یکی از وضعیت‌های نمایش یا اجرا باید ارسال شود")
+    for field in ("visible", "enabled"):
+        if field in body and not isinstance(body[field], bool):
+            return _json_error(400, f"{field} باید true یا false باشد")
+    expected_version = body.get("expected_version")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+        return _json_error(400, "نسخه تنظیم نامعتبر است")
+
+    try:
+        result = feature_controls.update_feature_control(
+            body["key"],
+            audience=body.get("audience", "all"),
+            visible=body.get("visible"),
+            enabled=body.get("enabled"),
+            updated_by=int(session["telegram_id"]),
+            expected_version=expected_version,
+        )
+    except feature_controls.FeatureControlConflict as exc:
+        return _json_error(409, str(exc))
+    except feature_controls.FeatureControlValidationError as exc:
+        return _json_error(400, str(exc))
+    except feature_controls.FeatureControlUnavailable:
+        logger.exception("FeatureControlsWriteFailed")
+        return _json_error(503, "ذخیره تنظیم قابلیت ناموفق بود؛ تغییر اعمال نشد")
+    return web.json_response({"ok": True, "feature": result})
+
+
+async def handle_features_history(request: web.Request) -> web.Response:
+    if not _require_super_admin(request):
+        return _json_error(403, "مشاهده تاریخچه قابلیت‌ها فقط برای سوپرادمین مجاز است")
+    raw_limit = request.query.get("limit", "50")
+    try:
+        items = feature_controls.list_feature_history(raw_limit)
+    except feature_controls.FeatureControlValidationError as exc:
+        return _json_error(400, str(exc))
+    except feature_controls.FeatureControlUnavailable:
+        logger.exception("FeatureControlsHistoryReadFailed")
+        return _json_error(503, "تاریخچه تغییرات موقتاً در دسترس نیست")
+    return web.json_response({"items": items})
 
 
 def _vip_positive_int(value):
@@ -1482,7 +1567,7 @@ def _apply_security_headers(resp, request) -> None:
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         h.setdefault("Referrer-Policy", "no-referrer")
 
-        private_prefixes = ("/site/staff", "/site/settings", "/site/vip")
+        private_prefixes = ("/site/staff", "/site/settings", "/site/features", "/site/vip")
         is_private = (
             request.path in {
                 "/webapp-auth", "/site/auth", "/site/webapp-auth",
@@ -1597,6 +1682,9 @@ def register(app: web.Application):
     app.router.add_delete("/site/staff/{user_id}", handle_staff_delete)
     app.router.add_get("/site/settings", handle_settings_get)
     app.router.add_post("/site/settings", handle_settings_post)
+    app.router.add_get("/site/features/history", handle_features_history)
+    app.router.add_get("/site/features", handle_features_get)
+    app.router.add_post("/site/features", handle_features_post)
     app.router.add_get("/site/vip", handle_vip_list)
     app.router.add_post("/site/vip", handle_vip_grant)
     app.router.add_get("/site/vip/{membership_id}/events", handle_vip_events)

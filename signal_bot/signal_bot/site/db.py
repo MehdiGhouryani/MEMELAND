@@ -207,6 +207,21 @@ def init_db():
         created_at TEXT NOT NULL
     )""")
 
+    # ---------- تنظیمات مرکزی وضعیت/نمایش قابلیت‌ها ----------
+    # مقدارها سراسری یا مختص مخاطب هستند؛ هر تغییر در همان تراکنش audit می‌شود.
+    c.execute("""CREATE TABLE IF NOT EXISTS feature_controls(
+        feature_key TEXT NOT NULL,
+        audience TEXT NOT NULL DEFAULT 'all',
+        visible INTEGER NOT NULL CHECK(visible IN (0, 1)),
+        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+        updated_at TEXT NOT NULL,
+        updated_by INTEGER NOT NULL,
+        PRIMARY KEY(feature_key, audience)
+    )""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_feature_controls_audience ON feature_controls(audience, feature_key)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_admin_action_log_action_created ON admin_action_log(action, created_at)")
+
     # ---------- throttling (تلاش‌های پین/امتیازدهی) ----------
     c.execute("""CREATE TABLE IF NOT EXISTS attempt_log(
         id INTEGER PRIMARY KEY AUTOINCREMENT,

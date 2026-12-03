@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Regression tests for durable, audited, role-scoped feature controls."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+TMP = tempfile.TemporaryDirectory(prefix="memeland-feature-controls-")
+ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("BOT_TOKEN", "123456:FEATURE-CONTROLS-TEST")
+os.environ["ADMIN_IDS"] = "990000001"
+os.environ["SITE_DB_FILE"] = str(Path(TMP.name) / "site.db")
+os.environ["DB_FILE"] = str(Path(TMP.name) / "signals.db")
+sys.path.insert(0, str(ROOT))
+
+from signal_bot.site import db as site_db
+from signal_bot.site import feature_controls as controls
+
+
+ADMIN_ID = 990000001
+
+
+def check(name: str, condition: bool) -> None:
+    if not condition:
+        raise AssertionError(name)
+    print(f"PASS: {name}")
+
+
+def expect_error(error_type, callback, name: str) -> None:
+    try:
+        callback()
+    except error_type:
+        print(f"PASS: {name}")
+        return
+    raise AssertionError(name)
+
+
+def main() -> None:
+    original_get_db = controls.get_db
+    try:
+        site_db.init_db()
+        check("کاتالوگ کلید یکتا دارد",
+              len(controls.FEATURE_BY_KEY) == len(controls.FEATURE_CATALOG))
+
+        defaults = controls.list_features("all")
+        active = next(x for x in defaults if x["key"] == "bot.main.active_signals")
+        check("قابلیت عادی به‌صورت پیش‌فرض فعال و قابل‌نمایش است",
+              active["visible"] is True and active["enabled"] is True and active["version"] == 0)
+
+        updated = controls.update_feature_control(
+            "bot.main.active_signals",
+            audience="all",
+            visible=False,
+            updated_by=ADMIN_ID,
+            expected_version=0,
+        )
+        check("تغییر فقط وضعیت نمایش را تغییر می‌دهد",
+              updated["visible"] is False and updated["enabled"] is True)
+        check("وضعیت بعد از خواندن مجدد از دیتابیس باقی می‌ماند",
+              controls.get_feature_state("bot.main.active_signals")["visible"] is False)
+        check("پنهان‌کردن دکمه مجوز اجرای قابلیت را فعال باقی می‌گذارد",
+              controls.is_enabled("bot.main.active_signals") is True)
+
+        member_state = controls.get_feature_state("bot.main.active_signals", "member")
+        check("مخاطب عضو مقدار سراسری را به ارث می‌برد",
+              member_state["visible"] is False and member_state["version"] == 0)
+        scoped = controls.update_feature_control(
+            "bot.main.active_signals",
+            audience="member",
+            visible=True,
+            enabled=False,
+            updated_by=ADMIN_ID,
+            expected_version=0,
+        )
+        check("تنظیم سطح مخاطب مستقل از تنظیم سراسری است",
+              scoped["visible"] is True and scoped["enabled"] is False)
+        check("غیرفعال‌سازی قابلیت از گیت سرویس قابل‌خواندن است",
+              controls.is_enabled("bot.main.active_signals", "member") is False)
+        check("تنظیم سراسری به‌روزرسانی‌شده برای اعضا override می‌شود",
+              controls.get_feature_state("bot.main.active_signals", "all")["visible"] is False)
+
+        expect_error(
+            controls.FeatureControlConflict,
+            lambda: controls.update_feature_control(
+                "bot.main.active_signals", audience="all", enabled=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "نسخه قدیمی با خطای تعارض رد می‌شود",
+        )
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "bot.main.admin_panel", audience="all", visible=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "ورودی حیاتی پنل ادمین قابل‌غیرفعال‌سازی نیست",
+        )
+        check("مسیر پنل ادمین محافظت‌شده همیشه فعال می‌ماند",
+              controls.is_enabled("bot.main.admin_panel") is True)
+        check("مسیرهای شروع/بازگشت/لغو نیز محافظت‌شده هستند",
+              all(controls.is_enabled(k) for k in (
+                  "bot.system.start", "bot.system.back", "bot.system.cancel")))
+
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "bot.unknown.button", visible=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "کلید دلخواه و خارج از کاتالوگ رد می‌شود",
+        )
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "bot.main.profile", audience="root",
+                visible=False, updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "نقش مخاطب خارج از فهرست مجاز رد می‌شود",
+        )
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "bot.main.profile", visible="false",
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "مقادیر رشته‌ای به‌جای بولین پذیرفته نمی‌شوند",
+        )
+
+        history = controls.list_feature_history(10)
+        check("برای هر تغییر موفق سابقه ثبت شده است",
+              len(history) == 2
+              and history[0]["updated_by"] == ADMIN_ID
+              and history[0]["details"]["before"]["enabled"] is True
+              and history[0]["details"]["after"]["enabled"] is False)
+
+        # The feature write and audit insert must share one transaction.
+        conn = site_db.get_db()
+        try:
+            conn.execute("DROP TABLE admin_action_log")
+            conn.commit()
+        finally:
+            conn.close()
+        expect_error(
+            controls.FeatureControlUnavailable,
+            lambda: controls.update_feature_control(
+                "bot.main.profile", enabled=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "شکست ثبت تاریخچه کل تغییر را rollback می‌کند",
+        )
+        check("در صورت شکست audit هیچ فلگ نیمه‌ثبت‌شده باقی نمی‌ماند",
+              controls.get_feature_state("bot.main.profile")["enabled"] is True)
+
+        # A database outage must never turn an ordinary feature back on.
+        def broken_db():
+            raise sqlite3.OperationalError("database unavailable")
+        controls.get_db = broken_db
+        check("در زمان قطعی دیتابیس، قابلیت عادی fail-closed می‌شود",
+              controls.is_enabled("bot.main.profile") is False)
+        check("مسیر بازیابی محافظت‌شده هنگام قطعی دیتابیس روشن می‌ماند",
+              controls.is_enabled("bot.system.back") is True)
+    finally:
+        controls.get_db = original_get_db
+        TMP.cleanup()
+
+
+if __name__ == "__main__":
+    main()
