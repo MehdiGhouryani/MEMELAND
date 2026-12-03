@@ -77,7 +77,7 @@ def back_main_kb():
 
 
 def cancel_kb():
-    """برای مراحل میانی یک فلو (مثلاً منتظر عکس/متن) — بر خلاف back_main، state رو هم پاک می‌کنه."""
+    """برای مراحل میانی فلو، با برچسب صریح «لغو». هر دو مسیر cancel و back_main state موقت را پاک می‌کنند."""
     return InlineKeyboardMarkup([[btn("🔙  لغو", "cancel", "primary")]])
 
 
