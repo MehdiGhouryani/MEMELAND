@@ -472,7 +472,7 @@ async def cmd_setwatermark(update: Update, context: ContextTypes.DEFAULT_TYPE):
     /setwatermark off   — غیرفعال‌سازی موقت
     """
     user = update.effective_user
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     raw = (update.message.text or "").split(maxsplit=1)
     if len(raw) < 2:
@@ -502,7 +502,7 @@ async def cmd_setwatermark(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     all_users = users_repo.list_unblocked_user_ids()
     sent = 0
@@ -519,7 +519,7 @@ async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def handle_step_find_user(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     if text.isdigit():
         row = users_repo.find_by_id(int(text))
@@ -548,7 +548,7 @@ async def handle_step_find_user(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def handle_step_set_pts(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     target_id = context.chat_data.get("target_user_id")
     try:
@@ -563,7 +563,7 @@ async def handle_step_set_pts(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 async def handle_step_admin_fix_result_id(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     context.chat_data.clear()
     if not text.strip().lstrip("#").isdigit():
@@ -587,7 +587,7 @@ async def handle_step_admin_fix_result_id(update: Update, context: ContextTypes.
 
 
 async def handle_step_grant_reward(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     target_id = context.chat_data.get("reward_target_id")
     parts = text.strip().split(maxsplit=1)
@@ -607,7 +607,7 @@ async def handle_step_grant_reward(update: Update, context: ContextTypes.DEFAULT
 
 
 async def handle_step_endseason_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    if not access.is_admin(user.id):
         return
     if text.strip() == "تأیید":
         total = prize_repo.get_prize_pool_total()

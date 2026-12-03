@@ -9,7 +9,16 @@ from signal_bot.db import staff_repo
 
 
 def is_admin(user_id) -> bool:
-    return user_id in settings.ADMIN_IDS
+    """ادمین مشترک وب و بات؛ VIP Helper عمداً نقش ادمین کامل ندارد."""
+    try:
+        from signal_bot.site import auth as site_auth
+        return site_auth._is_admin(user_id)
+    except Exception:
+        # در صورت در دسترس نبودن لایه‌ی سایت، سوپرادمین‌های ENV همچنان مجازند.
+        try:
+            return int(user_id) in {int(raw) for raw in settings.ADMIN_IDS}
+        except (TypeError, ValueError, OverflowError):
+            return False
 
 
 def is_vip_helper(user_id) -> bool:

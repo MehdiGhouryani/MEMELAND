@@ -375,7 +375,7 @@ async def direction_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # این هندلر با pattern جدا (^dir_) ثبت می‌شه و از common.guard_callback رد نمی‌شه؛
     # پس چک بلاک‌بودن و چک نوع چت رو خودش صریحاً انجام می‌ده (همون دلیل امنیتی
     # guard_callback — این دکمه هم به chat_data مشترکِ گروه وابسته‌ست).
-    if users_repo.is_blocked(user.id) and user.id not in ADMIN_IDS:
+    if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         await q.answer("⛔️ دسترسی شما مسدود شده!", show_alert=True)
         return
     if update.effective_chat.type != "private":
@@ -405,7 +405,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
-    if users_repo.is_blocked(user.id) and user.id not in ADMIN_IDS:
+    if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
     if update.effective_chat.type != "private":
@@ -516,7 +516,12 @@ async def _submit_signal(q_or_msg, context, user, signal_type: str):
 
     # اطلاع به Admin/VIP Helper — برای سیگنال‌های منتشرشده‌ی خودکار فقط جنبه‌ی
     # اطلاع‌رسانیه (بدون دکمه‌ی تأیید/رد، چون از قبل منتشر شده و اقدامی لازم نیست).
-    notify_ids = set(ADMIN_IDS) | {uid for uid, _, _ in staff_repo.list_vip_helpers()}
+    try:
+        from signal_bot.site import auth as site_auth
+        notify_ids = set(site_auth.get_admin_ids())
+    except Exception:
+        notify_ids = {int(uid) for uid in ADMIN_IDS}
+    notify_ids |= {uid for uid, _, _ in staff_repo.list_vip_helpers()}
     header = (f"✅  <b>سیگنال #{signal_id} خودکار منتشر شد</b>  —  {type_label}\n{SEP}\n"
               if auto_published else
               f"🔔  <b>سیگنال جدید #{signal_id}</b>  —  {type_label}\n{SEP}\n")
@@ -572,7 +577,7 @@ async def cmd_fastcall(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/fastcall COIN [long|short] [alt|dex|stock|irbourse] — قابل استفاده در گروه یا دایرکت."""
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
-    if users_repo.is_blocked(user.id) and user.id not in ADMIN_IDS:
+    if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
     ok, msg = await _check_daily_limit(user)
@@ -612,7 +617,7 @@ async def cmd_fullsignal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
-    if users_repo.is_blocked(user.id) and user.id not in ADMIN_IDS:
+    if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
     ok, msg = await _check_daily_limit(user)
