@@ -321,39 +321,27 @@ await bot.unban_chat_member(VIP_GROUP_ID, telegram_id, only_if_banned=True)
 مستقل از موفقیت/شکست عملیات Telegram در دیتابیس ثبت می‌شود و جاب بعداً عملیات
 ناموفق گروهی را دوباره تلاش می‌کند.
 
-## ۹. اتصال به کنترل دسترسی موجود
+## ۹. اتصال به کنترل دسترسی VIP — وضعیت واقعی پیاده‌سازی
 
-`site/signals.py` از قبل این را دارد:
+پی‌وال در مسیر سرور اعمال می‌شود؛ فلگ VIP در دیتابیس sessions ذخیره نمی‌شود و
+نباید از یک هدر شناسه‌ی خام یا داده‌ی کلاینت پذیرفته شود.
 
-```python
-def _viewer_has_vip_access(viewer, owner_telegram_id) -> bool:
-    if viewer and viewer.get("role") in ("admin", "caller", "subscriber", "community"):
-        return True
-    ...
-```
+مسیر فعلی درخواست فید:
 
-مقادیر `subscriber` و `community` بازمانده‌ی سیستم PIN حذف‌شده‌اند و **هیچ‌وقت
-ست نمی‌شوند** — سشن‌ها فقط `admin` یا `member` می‌گیرند. یعنی در عمل محتوای VIP
-فقط برای ادمین باز است.
+1. routes._resolve_user_session هویت را از Bearer معتبر یا Telegram initData تأییدشده به دست می‌آورد. مسیر شناسه‌ی خام، session را با علامت unverified برمی‌گرداند و مجوز VIP نمی‌دهد.
+2. routes.handle_signals_get نتیجه را از routes._with_vip_flags عبور می‌دهد.
+3. _with_vip_flags در آغاز is_vip را false قرار می‌دهد؛ فقط اگر _require_verified(session) موفق باشد، عضویت واقعی را از vip_service.get_active(telegram_id) می‌خواند و در صورت وجود عضویت فعال، is_vip، vip_expires_at و vip_days_remaining را به viewer اضافه می‌کند.
+4. signals._viewer_has_vip_access فقط viewer تأییدشده‌ای را می‌پذیرد که is_vip یا is_admin یا is_super_admin واقعی داشته باشد. نقش عادی و مالکیت سیگنال دسترسی VIP ایجاد نمی‌کند.
+5. signals.get_feed فیلدهای حساس فهرست _VIP_GATED_FIELDS را در سمت سرور خالی می‌کند و locked=true می‌گذارد. پنهان‌سازی فقط در UI انجام نمی‌شود.
 
-تغییر لازم:
+نکته‌ی مهم: auth.get_session و auth.authenticate_webapp به‌تنهایی is_vip تولید نمی‌کنند؛
+این فلگ در لایه‌ی route، پس از اعتبارسنجی هویت، از منبع مرکزی site.vip به دست می‌آید.
+بنابراین افزودن فیلد VIP به session خام یا اعتماد به X-Telegram-User-Id ممنوع است.
 
-```python
-def _viewer_has_vip_access(viewer, owner_telegram_id) -> bool:
-    if not viewer:
-        return False
-    if viewer.get("is_admin") or viewer.get("is_super_admin"):
-        return True
-    if viewer.get("vip_active"):          # ← جدید
-        return True
-    return owner_telegram_id is not None and owner_telegram_id == viewer.get("telegram_id")
-```
-
-`vip_active` در `auth.get_session()` و `authenticate_webapp()` پر می‌شود، با یک
-فراخوانی `vip.is_active(telegram_id)`.
-
-⚠️ **مثل `elevate=False`، این فیلد هرگز نباید در مسیر تأییدنشده ست شود** — وگرنه
-یک هدر جعلی، اشتراک رایگان می‌دهد. همان کلاس باگی که در `quota.is_admin` بسته شد.
+برای بررسی تغییرات این مسیر، تست‌های فید VIP باید دست‌کم مهمان، session تأییدنشده،
+عضو VIP فعال، عضو VIP منقضی/لغوشده و ادمین را جداگانه پوشش دهند.
+این رفتار پیاده‌سازی‌شده است؛ کد پیشنهادی قدیمی مبتنی بر vip_active در متن‌های قبلی
+دیگر مرجع اجرایی نیست.
 
 ---
 
