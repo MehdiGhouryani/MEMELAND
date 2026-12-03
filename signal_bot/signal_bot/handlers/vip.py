@@ -364,6 +364,17 @@ def _vip_cancel_markup():
     return InlineKeyboardMarkup([[btn("لغو و بازگشت", "adm_vip")]])
 
 
+def _parse_vip_callback_int(data, prefix, maximum=2**63 - 1):
+    """خواندن امن شناسه/صفحه از callback_data ورودی تلگرام."""
+    if not isinstance(data, str) or not data.startswith(prefix):
+        return None
+    raw = data[len(prefix):]
+    if not raw or not raw.isdecimal() or len(raw) > 19:
+        return None
+    value = int(raw)
+    return value if 1 <= value <= maximum else None
+
+
 async def _show_admin_vip_list(q, context, *, status=None, query=None, page=None):
     if status is not None:
         context.chat_data["vip_admin_status"] = status
@@ -374,7 +385,15 @@ async def _show_admin_vip_list(q, context, *, status=None, query=None, page=None
     status = context.chat_data.get("vip_admin_status", "all")
     query = context.chat_data.get("vip_admin_query", "")
     page = context.chat_data.get("vip_admin_page", 1)
-    text, keyboard = build_admin_vip_view(status, query, page)
+    try:
+        text, keyboard = build_admin_vip_view(status, query, page)
+    except ValueError as error:
+        await q.answer(str(error), show_alert=True)
+        return
+    except Exception:
+        logger.exception("VipAdminListFailed")
+        await q.answer("❌ دریافت فهرست VIP ناموفق بود.", show_alert=True)
+        return
     await q.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
@@ -385,14 +404,30 @@ async def vip_admin_callback(update, context, q, user, data):
         return
 
     if data == "adm_vip":
+        # دکمه‌ی بازگشت/لغو باید مرحله‌ی ورودی جاری را هم پاک کند؛ وگرنه
+        # متن بعدی ادمین ممکن است ناخواسته به‌عنوان days یا Telegram ID مصرف شود.
+        if context.chat_data.get("step") in {
+            "vip_grant_input", "vip_extend_input", "vip_search_input"
+        }:
+            context.chat_data.pop("step", None)
+            context.chat_data.pop("vip_target_id", None)
         await _show_admin_vip_list(q, context, page=1)
     elif data.startswith("adm_vip_status_"):
         status = data.rsplit("_", 1)[-1]
+        if status not in _VIP_STATUS_LABELS:
+            await q.answer("فیلتر وضعیت نامعتبر است.", show_alert=True)
+            return
+        context.chat_data.pop("step", None)
+        context.chat_data.pop("vip_target_id", None)
         await _show_admin_vip_list(q, context, status=status, page=1)
     elif data == "adm_vip_clear":
         await _show_admin_vip_list(q, context, query="", page=1)
     elif data.startswith("adm_vip_page_"):
-        await _show_admin_vip_list(q, context, page=int(data.rsplit("_", 1)[-1]))
+        page = _parse_vip_callback_int(data, "adm_vip_page_", maximum=2**31 - 1)
+        if page is None:
+            await q.answer("شماره صفحه نامعتبر است.", show_alert=True)
+            return
+        await _show_admin_vip_list(q, context, page=page)
     elif data == "adm_vip_grant":
         context.chat_data["step"] = "vip_grant_input"
         await q.edit_message_text(
@@ -407,7 +442,10 @@ async def vip_admin_callback(update, context, q, user, data):
             reply_markup=_vip_cancel_markup(), parse_mode=ParseMode.HTML,
         )
     elif data.startswith("adm_vip_detail_"):
-        membership_id = int(data.rsplit("_", 1)[-1])
+        membership_id = _parse_vip_callback_int(data, "adm_vip_detail_")
+        if membership_id is None:
+            await q.answer("شناسه‌ی دوره نامعتبر است.", show_alert=True)
+            return
         try:
             text, keyboard = build_admin_vip_detail(membership_id)
         except ValueError as error:
@@ -415,7 +453,10 @@ async def vip_admin_callback(update, context, q, user, data):
             return
         await q.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
     elif data.startswith("adm_vip_extend_"):
-        target_id = int(data.rsplit("_", 1)[-1])
+        target_id = _parse_vip_callback_int(data, "adm_vip_extend_")
+        if target_id is None:
+            await q.answer("شناسه‌ی کاربر نامعتبر است.", show_alert=True)
+            return
         context.chat_data["vip_target_id"] = target_id
         context.chat_data["step"] = "vip_extend_input"
         await q.edit_message_text(
@@ -424,7 +465,10 @@ async def vip_admin_callback(update, context, q, user, data):
             reply_markup=_vip_cancel_markup(), parse_mode=ParseMode.HTML,
         )
     elif data.startswith("adm_vip_revoke_yes_"):
-        target_id = int(data.rsplit("_", 1)[-1])
+        target_id = _parse_vip_callback_int(data, "adm_vip_revoke_yes_")
+        if target_id is None:
+            await q.answer("شناسه‌ی کاربر نامعتبر است.", show_alert=True)
+            return
         try:
             item = vip.revoke(
                 target_id, granted_by=user.id, reason="manual revoke via VIP admin panel"
@@ -445,7 +489,10 @@ async def vip_admin_callback(update, context, q, user, data):
             logger.exception("VipPanelRevokeFailed")
             await q.answer(f"لغو ناموفق بود: {str(error)[:150]}", show_alert=True)
     elif data.startswith("adm_vip_revoke_"):
-        target_id = int(data.rsplit("_", 1)[-1])
+        target_id = _parse_vip_callback_int(data, "adm_vip_revoke_")
+        if target_id is None:
+            await q.answer("شناسه‌ی کاربر نامعتبر است.", show_alert=True)
+            return
         await q.edit_message_text(
             f"⚠️ <b>لغو اشتراک VIP</b>\nمطمئنی اشتراک کاربر <code>{target_id}</code> لغو شود؟",
             reply_markup=InlineKeyboardMarkup([[
@@ -455,7 +502,10 @@ async def vip_admin_callback(update, context, q, user, data):
             parse_mode=ParseMode.HTML,
         )
     elif data.startswith("adm_vip_invite_"):
-        target_id = int(data.rsplit("_", 1)[-1])
+        target_id = _parse_vip_callback_int(data, "adm_vip_invite_")
+        if target_id is None:
+            await q.answer("شناسه‌ی کاربر نامعتبر است.", show_alert=True)
+            return
         try:
             item = vip.get_active(target_id)
             if not item:
