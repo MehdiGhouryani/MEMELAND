@@ -182,9 +182,9 @@ async def main_async():
         dispatched = []
         text_router_handlers.users_repo.is_blocked = lambda _uid: False
         text_router_handlers.site_auth._is_admin = lambda _uid: False
-        text_router_handlers.STEP_HANDLERS["broadcast"] = (
-            lambda *args: dispatched.append(True)
-        )
+        async def should_not_dispatch(*args):
+            dispatched.append(True)
+        text_router_handlers.STEP_HANDLERS["broadcast"] = should_not_dispatch
         try:
             feature_controls.update_feature_control(
                 "bot.admin.broadcast", enabled=False, updated_by=SUPERADMIN,
@@ -201,8 +201,7 @@ async def main_async():
                 message=msg,
             )
             router_context = SimpleNamespace(chat_data={"step": "broadcast"})
-            import asyncio
-            asyncio.run(text_router_handlers.text_handler(router_update, router_context))
+            await text_router_handlers.text_handler(router_update, router_context)
             check("متنِ مرحله‌ی همگانی پس از خاموش‌شدن قابلیت اجرا نمی‌شود",
                   not dispatched and "step" not in router_context.chat_data
                   and msg.replies and "غیرفعال" in msg.replies[-1])
