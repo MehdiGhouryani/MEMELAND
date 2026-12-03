@@ -122,6 +122,7 @@ def admin_kb():
         [btn("👥 کاربران و اشتراک‌ها", "adm_section_members", "primary")],
         [btn("📊 گزارش‌ها و مالی", "adm_section_reports", "primary")],
         [btn("🗓 فصل و اطلاع‌رسانی", "adm_section_operations", "primary")],
+        [btn("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "primary")],
         [btn("❓ راهنمای پنل", "adm_help", "primary")],
         [btn("🔙 برگشت", "back_main", "primary")],
     ])
@@ -145,6 +146,7 @@ def admin_section_kb(section):
             [btn("📤 خروجی اکسل", "adm_export", "primary")],
         ],
         "operations": [
+            [btn("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "primary")],
             [btn("📢 پیام همگانی", "adm_broadcast", "primary")],
             [btn("🏆 پایان دوره و جایزه", "adm_endseason", "danger"),
              btn("🆕 شروع فصل جدید", "adm_newseason", "primary")],
