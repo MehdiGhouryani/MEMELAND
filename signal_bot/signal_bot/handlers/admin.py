@@ -323,10 +323,82 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "adm_broadcast":
         if not is_admin:
             return
+        # Start a fresh draft; never reuse an older preview.
+        context.chat_data.pop("broadcast_draft", None)
+        context.chat_data.pop("broadcast_recipient_count", None)
         context.chat_data["step"] = "broadcast"
         await q.edit_message_text(
-            f"<b>📢  پیام همگانی</b>\n{SEP}\n\nپیامت رو بنویس:\n(به همه کاربران ارسال میشه)",
+            f"<b>📢  پیام همگانی</b>\n{SEP}\n\nمتن پیام رو بفرست.\n"
+            "اول پیش‌نمایش می‌بینی و فقط با تأیید جداگانه ارسال می‌شه.",
             reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
+        )
+
+    elif data == "adm_broadcast_cancel":
+        if not is_admin:
+            return
+        if context.chat_data.get("step") in {"broadcast", "broadcast_confirm"}:
+            context.chat_data.pop("step", None)
+        context.chat_data.pop("broadcast_draft", None)
+        context.chat_data.pop("broadcast_recipient_count", None)
+        from signal_bot.keyboards.keyboards import admin_section_kb
+        await q.edit_message_text(
+            "❌ پیش‌نویس پیام همگانی لغو شد؛ هیچ پیامی ارسال نشد.",
+            reply_markup=admin_section_kb("operations"),
+        )
+
+    elif data == "adm_broadcast_confirm":
+        if not is_admin:
+            return
+        draft = context.chat_data.get("broadcast_draft")
+        if context.chat_data.get("step") != "broadcast_confirm" or not isinstance(draft, str) or not draft:
+            # A stale or repeated confirmation must never trigger another send.
+            return
+
+        # Reserve the action synchronously before the first await. A second
+        # callback sees broadcast_sending and cannot send the same draft twice.
+        context.chat_data["step"] = "broadcast_sending"
+        context.chat_data.pop("broadcast_draft", None)
+        context.chat_data.pop("broadcast_recipient_count", None)
+        await q.edit_message_text("⏳ تأیید دریافت شد؛ ارسال پیام همگانی آغاز شد...")
+
+        all_users = users_repo.list_unblocked_user_ids()
+        sent = 0
+        failed = 0
+        try:
+            for uid in all_users:
+                ok = await safe_send_message(
+                    context.bot,
+                    chat_id=uid,
+                    text=f"📢  <b>پیام از ادمین</b>\n{SEP}\n\n{esc(draft)}",
+                    parse_mode=ParseMode.HTML,
+                )
+                if ok:
+                    sent += 1
+                else:
+                    failed += 1
+            prize_repo.insert_broadcast(user.id, draft, sent)
+            logger.info(f"Broadcast: sent={sent}/{len(all_users)} failed={failed} by={user.id}")
+            result_text = (
+                f"✅ پیام همگانی به <b>{sent}</b> از <b>{len(all_users)}</b> کاربر ارسال شد."
+                + (f"\n⚠️ ناموفق: <b>{failed}</b>" if failed else "")
+            )
+        except Exception:
+            logger.exception("BroadcastSendFailed")
+            result_text = (
+                f"⚠️ ارسال با خطای غیرمنتظره متوقف شد.\n"
+                f"ارسال موفق تا این لحظه: <b>{sent}</b> از <b>{len(all_users)}</b>.\n"
+                "برای جلوگیری از ارسال تکراری، این پیش‌نویس قابل تأیید مجدد نیست."
+            )
+        finally:
+            context.chat_data.pop("step", None)
+            context.chat_data.pop("broadcast_draft", None)
+            context.chat_data.pop("broadcast_recipient_count", None)
+
+        from signal_bot.keyboards.keyboards import admin_section_kb
+        await q.edit_message_text(
+            result_text,
+            reply_markup=admin_section_kb("operations"),
+            parse_mode=ParseMode.HTML,
         )
 
     elif data == "adm_users":
@@ -502,20 +574,42 @@ async def cmd_setwatermark(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
+    """Collect a draft and show it; delivery only happens on explicit confirmation."""
+    if user.id not in ADMIN_IDS or context.chat_data.get("step") != "broadcast":
         return
+
+    draft = str(text or "").strip()
+    if not draft:
+        await update.message.reply_text("متن پیام خالی است؛ یک متن بنویس یا با «بازگشت» خارج شو.")
+        return
+
+    # The delivered body is HTML-escaped. Validate the rendered Telegram
+    # message size before asking for confirmation to avoid late send failures.
+    rendered = f"📢  <b>پیام از ادمین</b>\n{SEP}\n\n{esc(draft)}"
+    if len(rendered) > 4096:
+        await update.message.reply_text(
+            "متن پس از آماده‌سازی از محدودیت تلگرام طولانی‌تر می‌شود. کوتاه‌ترش کن؛ هنوز چیزی ارسال نشده."
+        )
+        return
+
     all_users = users_repo.list_unblocked_user_ids()
-    sent = 0
-    for uid in all_users:
-        ok = await safe_send_message(context.bot, chat_id=uid,
-                                     text=f"📢  <b>پیام از ادمین</b>\n{SEP}\n\n{esc(text)}",
-                                     parse_mode=ParseMode.HTML)
-        if ok:
-            sent += 1
-    prize_repo.insert_broadcast(user.id, text, sent)
-    logger.info(f"Broadcast: sent={sent}/{len(all_users)}")
-    await update.message.reply_html(f"✅  پیام به <b>{sent}</b> کاربر ارسال شد.")
-    context.chat_data.clear()
+    context.chat_data["broadcast_draft"] = draft
+    context.chat_data["broadcast_recipient_count"] = len(all_users)
+    context.chat_data["step"] = "broadcast_confirm"
+
+    preview = (
+        "👀 پیش‌نمایش پیام همگانی\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"{draft}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"گیرندگان فعلی: {len(all_users)} کاربر\n"
+        "هنوز هیچ پیامی ارسال نشده است. برای ارسال، «تأیید و ارسال» را بزن."
+    )
+    keyboard = InlineKeyboardMarkup([
+        [btn("✅ تأیید و ارسال", "adm_broadcast_confirm", "success")],
+        [btn("❌ لغو پیش‌نویس", "adm_broadcast_cancel", "danger")],
+    ])
+    await update.message.reply_text(preview, reply_markup=keyboard)
 
 
 async def handle_step_find_user(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
