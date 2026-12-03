@@ -359,6 +359,16 @@ def _schedule_monitored_job(job_queue, name, callback, *, interval, first, requi
         interval=interval, first=first, name=name,
     )
 
+def _schedule_monitored_daily_job(job_queue, name, callback, *, time):
+    worker_monitor.register_worker(
+        name, interval_sec=86400, first_delay_sec=0, required=False
+    )
+    job_queue.run_daily(
+        worker_monitor.wrap_job(name, callback),
+        time=time, name=name,
+    )
+
+
 def main():
     settings.setup_logging()
     settings.validate()
@@ -464,11 +474,14 @@ def main():
     jq = app.job_queue
     worker_monitor.set_scheduler_available(jq is not None)
     if jq is not None:
-        jq.run_daily(
-            daily_leaderboard_post,
+        _schedule_monitored_daily_job(
+            jq, "daily_leaderboard", daily_leaderboard_post,
             time=datetime.strptime("22:00", "%H:%M").time(),
         )
-        jq.run_repeating(notify_rank_changes, interval=21600, first=60)
+        _schedule_monitored_job(
+            jq, "rank_changes", notify_rank_changes,
+            interval=21600, first=60, required=False,
+        )
 
         _schedule_monitored_job(
             jq, "notification_outbox", outbox.outbox_job,
@@ -499,8 +512,14 @@ def main():
             jq, "worker_health_watchdog", worker_monitor.watchdog_job,
             interval=30, first=65,
         )
-        jq.run_repeating(_purge_sessions_job, interval=86400, first=300)
-        jq.run_repeating(vip_expiry_job, interval=3600, first=60)
+        _schedule_monitored_job(
+            jq, "purge_sessions", _purge_sessions_job,
+            interval=86400, first=300, required=False,
+        )
+        _schedule_monitored_job(
+            jq, "vip_expiry", vip_expiry_job,
+            interval=3600, first=60, required=False,
+        )
     else:
         logging.error("WorkerSchedulerUnavailable: python-telegram-bot JobQueue is missing")
 

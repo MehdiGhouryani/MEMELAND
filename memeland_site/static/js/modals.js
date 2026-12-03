@@ -1264,6 +1264,9 @@ const Modals = {
     const message = escapeHtml(values.support_message || '');
     const groupId = escapeHtml(values.vip_group_id || '');
     const isSuperAdmin = window.App?.state?.session?.is_super_admin === true;
+    const operationsButton = isSuperAdmin
+      ? '<button class="btn btn-secondary" id="operationsDashboardOpen" style="width:100%; min-height:46px; margin-top:10px;" onclick="Modals.openOperationsDashboard()">📊 وضعیت عملیاتی سیستم</button>'
+      : '';
     const webFeatureButton = isSuperAdmin
       ? '<button class="btn btn-secondary" id="webFeatureControlsOpen" style="width:100%; min-height:46px; margin-top:10px;" onclick="Modals.openWebFeatureControls()">🧭 مدیریت تب‌های وب‌اپ</button>'
       : '';
@@ -1289,6 +1292,7 @@ const Modals = {
       '</div>' +
       '<div id="appSettingsMessage" role="status" aria-live="polite" style="display:none; font-size:12px; line-height:1.8; margin:8px 0 12px;"></div>' +
       '<button class="btn btn-primary" id="appSettingsSave" style="width:100%; min-height:46px;" onclick="Modals.saveAppSettings()">ذخیره تنظیمات</button>' +
+      operationsButton +
       webFeatureButton;
   },
 
@@ -1372,6 +1376,194 @@ const Modals = {
         button.textContent = originalText;
       }
     }
+  },
+
+
+  async openOperationsDashboard() {
+    if (window.App?.state?.session?.is_super_admin !== true) {
+      if (window.TGBridge) TGBridge.showAlert('این بخش فقط برای سوپرادمین است.');
+      return false;
+    }
+    this.haptic('selection');
+    document.getElementById('modalTitle').textContent = '📊 وضعیت عملیاتی سیستم';
+    document.getElementById('modalBody').innerHTML =
+      '<div id="operationsDashboardContainer" style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">در حال دریافت وضعیت سرویس‌ها...</div>';
+    document.getElementById('modalOverlay').classList.add('show');
+    await this.loadOperationsDashboard();
+    return true;
+  },
+
+  async loadOperationsDashboard(notice = '') {
+    if (window.App?.state?.session?.is_super_admin !== true) return false;
+    const target = document.getElementById('operationsDashboardContainer');
+    if (!target) return false;
+    target.innerHTML = '<div style="padding:24px; color:var(--text-muted);">در حال بررسی دیتابیس‌ها، Workerها و صف‌ها...</div>';
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch('/site/operations/health', { headers });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || 'دریافت وضعیت عملیاتی ناموفق بود');
+      this.renderOperationsDashboard(body, notice);
+      return true;
+    } catch (e) {
+      target.innerHTML =
+        '<div role="alert" style="color:var(--red); line-height:1.9; padding:8px 0;">' +
+        escapeHtml(e.message || 'خطا در دریافت وضعیت عملیاتی') +
+        '</div><button class="btn btn-secondary" style="width:100%; min-height:44px; margin-top:12px;" onclick="Modals.loadOperationsDashboard()">تلاش دوباره</button>' +
+        '<button class="btn btn-secondary" style="width:100%; min-height:44px; margin-top:8px;" onclick="Modals.openSettingsModal()">بازگشت به تنظیمات</button>';
+      return false;
+    }
+  },
+
+  renderOperationsDashboard(data, notice = '') {
+    const target = document.getElementById('operationsDashboardContainer');
+    if (!target) return;
+    const number = (value) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed.toLocaleString('fa-IR') : '—';
+    };
+    const age = (value) => value === null || value === undefined ? '—' : number(value) + ' ثانیه';
+    const statusLabel = (value) => ({
+      ok: 'سالم',
+      starting: 'در انتظار اولین اجرا',
+      stale: 'Heartbeat قدیمی',
+      degraded: 'مختل',
+      unavailable: 'در دسترس نیست',
+      unconfigured: 'پیکربندی نشده',
+      error: 'خطا',
+    }[value] || 'نامشخص');
+    const statusColor = (value) => value === 'ok'
+      ? 'var(--green)'
+      : ['stale', 'degraded', 'unavailable', 'error'].includes(value)
+        ? 'var(--red)' : 'var(--gold)';
+    const metric = (label, value) =>
+      '<span style="display:inline-flex; gap:4px; padding:5px 8px; border-radius:8px; background:var(--bg); font-size:11px;">' +
+      escapeHtml(label) + ': <b>' + escapeHtml(String(value === null || value === undefined ? '—' : value)) + '</b></span>';
+    const card = (title, inner) =>
+      '<section class="card" style="padding:13px; margin:0 0 10px; text-align:right;">' +
+      '<h3 style="font-size:13px; margin-bottom:10px;">' + escapeHtml(title) + '</h3>' +
+      inner + '</section>';
+
+    const dbLabels = [
+      ['bot_db', 'دیتابیس ربات'],
+      ['site_db', 'دیتابیس وب‌اپ'],
+      ['notify_db', 'دیتابیس اعلان‌ها'],
+    ];
+    const databases = data.databases || {};
+    const dbHtml = dbLabels.map(([key, label]) => {
+      const state = databases[key] || 'error';
+      return '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 0; border-bottom:1px solid var(--border);">' +
+        '<span style="font-size:12px;">' + label + '</span>' +
+        '<b style="font-size:11px; color:' + statusColor(state) + ';">' + statusLabel(state) + '</b></div>';
+    }).join('');
+
+    const workerData = data.workers || {};
+    const workers = Array.isArray(workerData.workers) ? workerData.workers : [];
+    const workerRows = workers.map((worker) => {
+      const workerName = escapeHtml(String(worker.name || 'worker'));
+      const workerState = worker.status || 'unavailable';
+      const importance = worker.required ? 'حیاتی' : 'پشتیبان';
+      const lastSuccess = worker.last_success_age_sec === null || worker.last_success_age_sec === undefined
+        ? 'هنوز اجرای موفق ثبت نشده' : 'آخرین موفق: ' + age(worker.last_success_age_sec) + ' قبل';
+      const failure = Number(worker.consecutive_failures || 0);
+      return '<article style="padding:9px 0; border-bottom:1px solid var(--border);">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">' +
+          '<b style="font-size:12px; direction:ltr; text-align:left;">' + workerName + '</b>' +
+          '<span style="font-size:10px; color:' + statusColor(workerState) + ';">' + statusLabel(workerState) + '</span>' +
+        '</div>' +
+        '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:7px;">' +
+          metric(importance, worker.required ? 'بله' : 'خیر') +
+          metric('اجرا', number(worker.run_count)) +
+          metric('شکست پیاپی', number(failure)) +
+          metric('فاصله اجرا', number(worker.interval_sec) + ' ثانیه') +
+        '</div>' +
+        '<div style="margin-top:5px; font-size:10px; color:var(--text-muted);">' + escapeHtml(lastSuccess) +
+          (worker.running ? ' · در حال اجرا' : '') +
+          (worker.has_last_error ? ' · آخرین اجرا خطا داشته' : '') +
+        '</div></article>';
+    }).join('') || '<div style="color:var(--text-muted); font-size:12px;">Worker ثبت‌شده‌ای موجود نیست.</div>';
+
+    const queues = data.queues || {};
+    const renderQueue = (title, key, fields) => {
+      const item = queues[key] || { status: 'error' };
+      const body = item.status !== 'ok'
+        ? '<div role="alert" style="color:var(--red); font-size:11px;">آمار این صف قابل‌خواندن نیست.</div>'
+        : '<div style="display:flex; flex-wrap:wrap; gap:6px;">' +
+          fields.map(([label, field]) => metric(label, number(item[field]))).join('') +
+          '</div>';
+      return card(title, body);
+    };
+    const durable = queues.durable_sync || { status: 'error' };
+    const durableBody = durable.status !== 'ok'
+      ? '<div role="alert" style="color:var(--red); font-size:11px;">آمار صف همگام‌سازی قابل‌خواندن نیست.</div>'
+      : ['bot', 'site'].map((source) => {
+          const item = durable[source] || {};
+          const label = source === 'bot' ? 'سمت ربات' : 'سمت وب‌اپ';
+          return '<div style="padding:7px 0; border-bottom:1px solid var(--border);">' +
+            '<b style="font-size:11px;">' + label + '</b>' +
+            '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:7px;">' +
+              metric('منتظر', number(item.pending)) +
+              metric('درحال پردازش', number(item.processing)) +
+              metric('Retry', number(item.retrying)) +
+              metric('قدیمی‌ترین', age(item.oldest_active_age_sec)) +
+              metric('آخرین خطا ثبت شده', item.has_last_error ? 'بله' : 'خیر') +
+            '</div></div>';
+        }).join('');
+    const logData = data.logs || { status: 'error' };
+    const logBody = logData.status !== 'ok'
+      ? '<div style="color:var(--red); font-size:11px;">آمار لاگ در دسترس نیست.</div>'
+      : '<div style="display:flex; flex-wrap:wrap; gap:6px;">' +
+        metric('حجم (KB)', number(logData.size_kb)) +
+        metric('خطاها', number(logData.errors)) +
+        metric('هشدارها', number(logData.warnings)) + '</div>';
+
+    const backups = data.backups || {};
+    const backupBody =
+      '<div style="font-size:11px; line-height:2; color:var(--text-muted);">' +
+      '<div>پشتیبان‌گیری دوره‌ای خودکار: <b style="color:var(--gold);">زمان‌بندی نشده</b></div>' +
+      '<div>پیش از انتشار نسخه: <b style="color:var(--green);">' +
+        (backups.pre_release_backup ? 'Backup در اسکریپت انتشار فعال است' : 'تأیید نشده') + '</b></div>' +
+      '<div>انتقال Offsite: <b>' + (backups.offsite_publish === 'manual' ? 'دستی' : 'نامشخص') + '</b></div>' +
+      '<div>Retention: <b>' + (backups.retention === 'manual' ? 'دستی' : 'نامشخص') + '</b></div>' +
+      '<div>زمان آخرین Backup از این داشبورد قابل‌تأیید نیست.</div></div>';
+
+    const overall = data.status || 'unavailable';
+    let generated = 'نامشخص';
+    try {
+      if (data.generated_at) generated = new Date(data.generated_at).toLocaleString('fa-IR');
+    } catch (e) {}
+    target.style.textAlign = 'right';
+    target.style.padding = '0';
+    target.innerHTML =
+      (notice ? '<div role="status" style="padding:9px 11px; margin-bottom:10px; border-radius:var(--radius-md); background:var(--bg); color:var(--text-muted); font-size:11px;">' + escapeHtml(notice) + '</div>' : '') +
+      '<section class="card" style="padding:13px; margin:0 0 10px; text-align:right;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
+          '<b style="font-size:14px;">' + (overall === 'ok' ? 'وضعیت کلی: سالم' : 'وضعیت کلی: نیازمند بررسی') + '</b>' +
+          '<span style="font-size:11px; color:' + statusColor(overall) + ';">' + statusLabel(overall) + '</span>' +
+        '</div><div style="margin-top:6px; color:var(--text-muted); font-size:10px;">آخرین به‌روزرسانی: ' + escapeHtml(generated) + '</div>' +
+      '</section>' +
+      card('دیتابیس‌ها', dbHtml) +
+      card('Workerهای زمان‌بندی‌شده', '<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">Worker حیاتی سالم: ' +
+        number(workerData.required_healthy) + ' از ' + number(workerData.required_total) +
+        ' · شکست Workerهای اختیاری readiness را از کار نمی‌اندازد.</div>' + workerRows) +
+      renderQueue('صف اعلان‌ها', 'notification_outbox', [
+        ['منتظر', 'pending'], ['ارسال', 'sending'], ['Retry', 'retrying'],
+        ['شکست نهایی', 'dead'], ['ارسال موفق ۲۴ساعت', 'sent_24h'],
+        ['قدیمی‌ترین فعال', 'oldest_active_age_sec'],
+      ]) +
+      card('صف همگام‌سازی ربات و وب‌اپ', durableBody) +
+      renderQueue('صف قیمت ورود', 'entry_price', [
+        ['منتظر', 'pending'], ['درحال پردازش', 'processing'], ['تکمیل', 'done'],
+        ['شکست نهایی', 'dead'], ['قدیمی‌ترین فعال', 'oldest_active_age_sec'],
+      ]) +
+      renderQueue('دفتر اعلان پرداخت', 'payment_ipn', [
+        ['رویدادها', 'events'], ['منتظر', 'pending'], ['درحال ارسال', 'sending'],
+        ['ارسال موفق', 'sent'], ['شکست نهایی', 'dead'], ['نیازمند بررسی', 'review'],
+      ]) +
+      card('لاگ سیستم', logBody) +
+      card('وضعیت پشتیبان‌گیری', backupBody) +
+      '<button class="btn btn-primary" style="width:100%; min-height:46px; margin-top:4px;" onclick="Modals.loadOperationsDashboard()">↻ تازه‌سازی وضعیت</button>' +
+      '<button class="btn btn-secondary" style="width:100%; min-height:44px; margin-top:8px;" onclick="Modals.openSettingsModal()">بازگشت به تنظیمات</button>';
   },
 
   async openWebFeatureControls() {

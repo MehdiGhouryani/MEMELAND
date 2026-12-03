@@ -1556,6 +1556,160 @@ async def handle_diag(request: web.Request) -> web.Response:
     })
 
 
+
+async def _read_operations_component(name: str, callback):
+    """Run an operational stats reader off-loop and fail closed without leaking internals."""
+    try:
+        value = await asyncio.to_thread(callback)
+    except Exception:
+        logger.exception("OperationsHealthReadFailed: component=%s", name)
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _project_operations_metrics(value: dict | None, fields: tuple[str, ...]) -> dict:
+    if not isinstance(value, dict):
+        return {"status": "error"}
+    result = {"status": "ok"}
+    for field in fields:
+        result[field] = value.get(field)
+    result["has_last_error"] = bool(value.get("last_error"))
+    return result
+
+
+async def handle_operations_health(request: web.Request) -> web.Response:
+    """Read-only operations snapshot. It is intentionally restricted to verified superadmins."""
+    session = _require_admin(request)
+    if not session or session.get("is_super_admin") is not True:
+        return _json_error(403, "دسترسی فقط برای سوپرادمین")
+
+    from signal_bot.config import settings
+    from signal_bot.logger import log_stats
+    from signal_bot.services import (
+        durable_sync, entry_price_queue, outbox, payment_ipn, worker_monitor,
+    )
+
+    database_paths = {
+        "bot_db": settings.DB_FILE,
+        "site_db": settings.SITE_DB_FILE,
+        "notify_db": settings.NOTIFY_DB_FILE,
+    }
+    database_results = await asyncio.gather(*(
+        asyncio.to_thread(_sqlite_read_check, path)
+        for path in database_paths.values()
+    ))
+    databases = {
+        name: ("ok" if healthy else "error")
+        for name, healthy in zip(database_paths, database_results)
+    }
+
+    try:
+        raw_workers = worker_monitor.health_snapshot()
+        worker_snapshot = {
+            "status": raw_workers.get("status", "unavailable"),
+            "required_healthy": raw_workers.get("required_healthy", 0),
+            "required_total": raw_workers.get("required_total", 0),
+            "missing_workers": list(raw_workers.get("missing_workers") or []),
+            "workers": [
+                {
+                    "name": worker.get("name"),
+                    "required": bool(worker.get("required")),
+                    "status": worker.get("status", "unavailable"),
+                    "interval_sec": worker.get("interval_sec"),
+                    "run_count": worker.get("run_count", 0),
+                    "failure_count": worker.get("failure_count", 0),
+                    "consecutive_failures": worker.get("consecutive_failures", 0),
+                    "running": bool(worker.get("running")),
+                    "last_success_age_sec": worker.get("last_success_age_sec"),
+                    "last_started_age_sec": worker.get("last_started_age_sec"),
+                    "duration_ms": worker.get("duration_ms"),
+                    "has_last_error": bool(worker.get("last_error")),
+                }
+                for worker in raw_workers.get("workers", [])
+            ],
+        }
+    except Exception:
+        logger.exception("OperationsHealthReadFailed: component=workers")
+        worker_snapshot = {
+            "status": "unavailable",
+            "required_healthy": 0,
+            "required_total": 0,
+            "missing_workers": [],
+            "workers": [],
+        }
+
+    raw_outbox, raw_durable, raw_entry, raw_payment, raw_logs = await asyncio.gather(
+        _read_operations_component("notification_outbox", outbox.stats),
+        _read_operations_component("durable_sync", durable_sync.pending_health),
+        _read_operations_component("entry_price", entry_price_queue.stats),
+        _read_operations_component("payment_ipn", payment_ipn.stats),
+        _read_operations_component("logs", log_stats),
+    )
+    queues = {
+        "notification_outbox": _project_operations_metrics(
+            raw_outbox,
+            ("pending", "sending", "dead", "sent_24h", "blocked_users",
+             "recovered_24h", "recovered_total", "retrying", "oldest_active_age_sec",
+             "enabled", "dry_run"),
+        ),
+        "entry_price": _project_operations_metrics(
+            raw_entry,
+            ("pending", "processing", "done", "dead", "recovered_24h",
+             "recovered_total", "oldest_active_age_sec"),
+        ),
+        "payment_ipn": _project_operations_metrics(
+            raw_payment,
+            ("events", "pending", "sending", "sent", "dead", "review",
+             "oldest_active_age_sec"),
+        ),
+    }
+    durable_ok = isinstance(raw_durable, dict) and all(
+        isinstance(raw_durable.get(source), dict) for source in ("bot", "site")
+    )
+    durable = {"status": "ok" if durable_ok else "error"}
+    for source in ("bot", "site"):
+        raw_source = raw_durable.get(source) if durable_ok else None
+        if not isinstance(raw_source, dict):
+            durable[source] = {"status": "error"}
+            continue
+        durable[source] = {
+            "status": "ok",
+            "pending": raw_source.get("pending"),
+            "processing": raw_source.get("processing"),
+            "active": raw_source.get("active"),
+            "retrying": raw_source.get("retrying"),
+            "max_attempts": raw_source.get("max_attempts"),
+            "oldest_active_age_sec": raw_source.get("oldest_active_age_sec"),
+            "has_last_error": bool(raw_source.get("last_error")),
+        }
+    queues["durable_sync"] = durable
+
+    logs = _project_operations_metrics(raw_logs, ("size_kb", "errors", "warnings"))
+    components_ok = (
+        all(value == "ok" for value in databases.values())
+        and worker_snapshot["status"] == "ok"
+        and all(value.get("status") == "ok" for value in queues.values())
+        and logs.get("status") == "ok"
+    )
+    return web.json_response(
+        {
+            "status": "ok" if components_ok else "degraded",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "databases": databases,
+            "workers": worker_snapshot,
+            "queues": queues,
+            "logs": logs,
+            "backups": {
+                "schedule_status": "not_configured",
+                "pre_release_backup": True,
+                "offsite_publish": "manual",
+                "retention": "manual",
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 _CSP_POLICY = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -1614,7 +1768,7 @@ def _apply_security_headers(resp, request) -> None:
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         h.setdefault("Referrer-Policy", "no-referrer")
 
-        private_prefixes = ("/site/staff", "/site/settings", "/site/features", "/site/vip")
+        private_prefixes = ("/site/staff", "/site/settings", "/site/features", "/site/vip", "/site/operations")
         is_private = (
             request.path in {
                 "/webapp-auth", "/site/auth", "/site/webapp-auth",
@@ -1723,6 +1877,7 @@ def register(app: web.Application):
     app.router.add_post("/site/webapp-auth", handle_webapp_auth)
     app.router.add_get("/site/session", handle_session)
     app.router.add_get("/site/diag", handle_diag)
+    app.router.add_get("/site/operations/health", handle_operations_health)
     app.router.add_get("/site/traders/{user_id}", handle_trader_dossier)
     app.router.add_get("/site/staff", handle_staff_list)
     app.router.add_post("/site/staff", handle_staff_add)

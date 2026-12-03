@@ -47,6 +47,18 @@ async def main() -> int:
           healthy["status"] == "ok"
           and healthy["required_healthy"] == healthy["required_total"])
 
+
+    worker_monitor.register_worker("vip_expiry", interval_sec=3600, first_delay_sec=60, required=False)
+    worker_monitor.record_failure("vip_expiry", RuntimeError("optional job probe"))
+    with_optional_failure = worker_monitor.health_snapshot()
+    optional_worker = next(
+        w for w in with_optional_failure["workers"] if w["name"] == "vip_expiry"
+    )
+    check("optional scheduled jobs are visible without weakening core readiness",
+          with_optional_failure["status"] == "ok"
+          and optional_worker["required"] is False
+          and optional_worker["failure_count"] == 1)
+
     for _ in range(3):
         worker_monitor.record_failure("durable_sync", RuntimeError("simulated failure"))
     degraded = worker_monitor.health_snapshot()

@@ -291,6 +291,71 @@ async function t29_superadmin_web_feature_manager() {
         !w.document.getElementById('webFeatureControlsOpen'));
 }
 
+
+async function t30_superadmin_operations_dashboard() {
+  console.log('\n=== ۳۰) داشبورد عملیاتی سوپرادمین: دیتابیس، Worker، صف و Backup ===');
+  const health = {
+    status: 'ok',
+    generated_at: '2026-12-03T18:00:00Z',
+    databases: { bot_db: 'ok', site_db: 'ok', notify_db: 'ok' },
+    workers: {
+      status: 'ok', required_healthy: 4, required_total: 4, missing_workers: [],
+      workers: [{
+        name: 'vip_expiry', required: false, status: 'ok', interval_sec: 3600,
+        run_count: 7, failure_count: 1, consecutive_failures: 0, running: false,
+        last_success_age_sec: 12, last_started_age_sec: 12, duration_ms: 18,
+        has_last_error: false
+      }]
+    },
+    queues: {
+      notification_outbox: { status: 'ok', pending: 2, sending: 1, dead: 0, retrying: 1, sent_24h: 8, oldest_active_age_sec: 5 },
+      durable_sync: {
+        status: 'ok',
+        bot: { status: 'ok', pending: 2, processing: 0, retrying: 1, oldest_active_age_sec: 8, has_last_error: false },
+        site: { status: 'ok', pending: 1, processing: 1, retrying: 0, oldest_active_age_sec: 3, has_last_error: false }
+      },
+      entry_price: { status: 'ok', pending: 4, processing: 1, done: 50, dead: 0, oldest_active_age_sec: 10 },
+      payment_ipn: { status: 'ok', events: 21, pending: 1, sending: 0, sent: 20, dead: 0, review: 0 }
+    },
+    logs: { status: 'ok', size_kb: 64, errors: 1, warnings: 2 },
+    backups: { schedule_status: 'not_configured', pre_release_backup: true, offsite_publish: 'manual', retention: 'manual' }
+  };
+  let reads = 0;
+  const { w, requests } = await createApp({
+    route: baseRoute({
+      'GET /site/settings': () => ({ json: { settings: {} } }),
+      'GET /site/operations/health': () => { reads++; return { json: health }; }
+    })
+  });
+  await settle();
+  await w.Modals.openSettingsModal(); await settle();
+  check('دکمه داشبورد فقط در تنظیمات سوپرادمین نمایش داده می‌شود',
+        !!w.document.getElementById('operationsDashboardOpen'));
+  await w.Modals.openOperationsDashboard(); await settle();
+  const body = w.document.getElementById('modalBody').textContent;
+  check('وضعیت دیتابیس‌ها نمایش داده می‌شود', /دیتابیس‌ها/.test(body) && /دیتابیس ربات/.test(body));
+  check('جزئیات Worker و وضعیت حیاتی‌ها نمایش داده می‌شود',
+        /Workerهای زمان‌بندی‌شده/.test(body) && /vip_expiry/.test(body) && /۴/.test(body));
+  check('صف اعلان، سینک، قیمت و پرداخت نمایش داده می‌شوند',
+        /صف اعلان‌ها/.test(body) && /صف همگام‌سازی/.test(body)
+        && /صف قیمت ورود/.test(body) && /دفتر اعلان پرداخت/.test(body));
+  check('نبود Backup دوره‌ای و Backup قبل از انتشار شفاف اعلام می‌شود',
+        /زمان‌بندی نشده/.test(body) && /Backup در اسکریپت انتشار فعال است/.test(body));
+  check('داده از endpoint محافظت‌شده خوانده می‌شود',
+        requests.some(r => r.method === 'GET' && r.url.includes('/site/operations/health')));
+  await w.Modals.loadOperationsDashboard(); await settle();
+  check('تازه‌سازی وضعیت دوباره snapshot می‌خواند', reads === 2);
+  const priorReads = reads;
+  w.Modals.closeModal();
+  w.App.state.session.is_super_admin = false;
+  const denied = await w.Modals.openOperationsDashboard();
+  check('کلاینت غیرسوپرادمین حتی با فراخوانی مستقیم پنل را باز نمی‌کند',
+        denied === false && reads === priorReads);
+  w.Modals.renderAppSettings({});
+  check('دکمه داشبورد بعد از حذف نقش سوپرادمین مخفی می‌شود',
+        !w.document.getElementById('operationsDashboardOpen'));
+}
+
 async function t14_card_redesign() {
   console.log('\n=== ۱۴) کارت سیگنال: وضعیت‌های ساده، ریسک، زمان، قیمت ورود/فعلی، نماد LTR ===');
   const now = Date.now();
@@ -539,7 +604,8 @@ function t27_filled_accent_contrast_from_css() {
     t15_form_progressive_disclosure, t16_escape_closes_modal, t17_nav_icons_are_svg, t18_contrast_wcag_aa, t19_dialog_semantics,
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
-    t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager];
+    t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
+    t30_superadmin_operations_dashboard];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
