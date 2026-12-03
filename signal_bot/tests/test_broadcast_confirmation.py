@@ -17,6 +17,7 @@ os.environ["SITE_DB_FILE"] = str(Path(TMP.name) / "site.db")
 sys.path.insert(0, str(ROOT))
 
 from signal_bot.handlers import admin as admin_handlers
+from signal_bot.db import connection as bot_db, broadcast_repo
 
 
 SUPERADMIN_ID = 981000001
@@ -96,6 +97,7 @@ async def main_async() -> None:
         broadcast_rows.append((user_id, text, sent))
 
     try:
+        bot_db.init_db()
         admin_handlers.ADMIN_IDS = [SUPERADMIN_ID]
         admin_handlers.guard_callback = fake_guard
         admin_handlers.users_repo.list_unblocked_user_ids = list_recipients
@@ -138,12 +140,17 @@ async def main_async() -> None:
             for row in preview_markup.inline_keyboard
             for button in row
         ]
-        check("پیش‌نمایش دکمه تأیید و لغو جداگانه دارد",
-              preview_callbacks == ["adm_broadcast_confirm", "adm_broadcast_cancel"])
+        first_preview_token = context.chat_data.get("broadcast_token")
+        check("پیش‌نمایش دکمه تأیید و لغو توکن‌دار و جداگانه دارد",
+              bool(first_preview_token)
+              and preview_callbacks == [
+                  f"adm_broadcast_confirm_{first_preview_token}",
+                  f"adm_broadcast_cancel_{first_preview_token}",
+              ])
         check("ساخت پیش‌نمایش به هیچ کاربری پیام نمی‌فرستد", not sent_messages)
 
         # Cancel discards the draft and cannot send it.
-        q = FakeQuery("adm_broadcast_cancel")
+        q = FakeQuery(f"adm_broadcast_cancel_{first_preview_token}")
         await admin_handlers.admin_callback(callback_update(q), context)
         check("لغو پیش‌نویس state و متن را پاک می‌کند",
               "step" not in context.chat_data
@@ -159,7 +166,18 @@ async def main_async() -> None:
             update, context, SimpleNamespace(id=SUPERADMIN_ID), draft
         )
 
-        q = FakeQuery("adm_broadcast_confirm")
+        confirm_token = context.chat_data.get("broadcast_token")
+        check("هر پیش‌نویس توکن متفاوت از پیش‌نویس قبلی دارد",
+              bool(confirm_token) and confirm_token != first_preview_token)
+
+        stale = FakeQuery(f"adm_broadcast_confirm_{first_preview_token}")
+        await admin_handlers.admin_callback(callback_update(stale), context)
+        check("دکمه قدیمی نمی‌تواند پیش‌نویس جدید را تأیید کند",
+              context.chat_data.get("step") == "broadcast_confirm"
+              and context.chat_data.get("broadcast_draft") == draft
+              and not sent_messages)
+
+        q = FakeQuery(f"adm_broadcast_confirm_{confirm_token}")
         await admin_handlers.admin_callback(callback_update(q), context)
         check("تأیید صریح پیام را به همه گیرندگان واجدشرایط می‌فرستد",
               [item["chat_id"] for item in sent_messages] == RECIPIENTS)
@@ -168,16 +186,47 @@ async def main_async() -> None:
               and "&lt;نسخه آزمایشی&gt;" in sent_messages[0]["text"])
         check("ارسال موفق در تاریخچه broadcast ثبت می‌شود",
               broadcast_rows == [(SUPERADMIN_ID, draft, len(RECIPIENTS))])
+        attempt = broadcast_repo.get_attempt(confirm_token)
+        check("توکن تأیید پیش از ارسال در SQLite به‌صورت durable قفل و تکمیل شده است",
+              attempt is not None
+              and attempt["status"] == "completed"
+              and attempt["recipient_count"] == len(RECIPIENTS)
+              and attempt["sent_count"] == len(RECIPIENTS))
         check("پس از تکمیل ارسال، state موقت پاک می‌شود",
               "step" not in context.chat_data
               and "broadcast_draft" not in context.chat_data)
 
         # A repeated callback is stale and must be idempotently ignored.
-        duplicate = FakeQuery("adm_broadcast_confirm")
+        duplicate = FakeQuery(f"adm_broadcast_confirm_{confirm_token}")
         await admin_handlers.admin_callback(callback_update(duplicate), context)
-        check("تأیید تکراری دوباره پیام ارسال نمی‌کند",
+        check("callback تکراری پس از پایان، دوباره ارسال نمی‌کند",
               len(sent_messages) == len(RECIPIENTS)
               and len(broadcast_rows) == 1)
+
+        # Simulate stale PicklePersistence state after a process restart.
+        context.chat_data.update({
+            "step": "broadcast_confirm",
+            "broadcast_draft": draft,
+            "broadcast_token": confirm_token,
+        })
+        replay = FakeQuery(f"adm_broadcast_confirm_{confirm_token}")
+        await admin_handlers.admin_callback(callback_update(replay), context)
+        check("قفل SQLite حتی با state قدیمی پس از ری‌استارت از ارسال دوباره جلوگیری می‌کند",
+              len(sent_messages) == len(RECIPIENTS)
+              and len(broadcast_rows) == 1
+              and "step" not in context.chat_data)
+
+        # The preview itself must fit Telegram's message length ceiling.
+        context.chat_data["step"] = "broadcast"
+        update, message = text_update()
+        await admin_handlers.handle_step_broadcast(
+            update, context, SimpleNamespace(id=SUPERADMIN_ID), "x" * 4000
+        )
+        check("پیش‌نمایش طولانی قبل از ذخیره state رد می‌شود",
+              len(message.replies) == 1
+              and "پیش‌نمایش طولانی" in message.replies[0][0]
+              and context.chat_data.get("step") == "broadcast"
+              and "broadcast_draft" not in context.chat_data)
 
         # HTML expansion is validated before a preview can be confirmed.
         context.chat_data["step"] = "broadcast"
