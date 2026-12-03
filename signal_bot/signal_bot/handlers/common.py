@@ -150,6 +150,10 @@ async def common_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = q.data
 
     if data == "back_main":
+        # بازگشت باید هر فرم نیمه‌کاره را ببندد؛ در غیر این صورت متن بعدی
+        # ممکن است ناخواسته به broadcast، اعطای پاداش یا تأیید پایان فصل برسد.
+        # chat_data فقط state موقت همان چت خصوصی را نگه می‌دارد.
+        context.chat_data.clear()
         is_signal_giver = signals_repo.has_any_signal(user.id)
         is_vip_admin = site_auth._is_staff_admin(user.id)
         await q.edit_message_text(
