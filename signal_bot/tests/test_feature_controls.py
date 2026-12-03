@@ -190,6 +190,11 @@ def main() -> None:
             ),
             "خطای ایجاد اتصال در مسیر نوشتن هم fail-safe مدیریت می‌شود",
         )
+        expect_error(
+            controls.FeatureControlUnavailable,
+            lambda: controls.list_feature_history(10),
+            "خطای ایجاد اتصال در تاریخچه نیز به FeatureControlUnavailable تبدیل می‌شود",
+        )
         check("مسیر بازیابی محافظت‌شده هنگام قطعی دیتابیس روشن می‌ماند",
               controls.is_enabled("bot.system.back") is True)
     finally:
