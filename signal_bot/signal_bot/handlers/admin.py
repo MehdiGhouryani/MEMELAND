@@ -594,10 +594,6 @@ async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     all_users = users_repo.list_unblocked_user_ids()
-    context.chat_data["broadcast_draft"] = draft
-    context.chat_data["broadcast_recipient_count"] = len(all_users)
-    context.chat_data["step"] = "broadcast_confirm"
-
     preview = (
         "👀 پیش‌نمایش پیام همگانی\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
@@ -606,6 +602,15 @@ async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TY
         f"گیرندگان فعلی: {len(all_users)} کاربر\n"
         "هنوز هیچ پیامی ارسال نشده است. برای ارسال، «تأیید و ارسال» را بزن."
     )
+    if len(preview) > 4096:
+        await update.message.reply_text(
+            "متن برای نمایش پیش‌نمایش طولانی است. کوتاه‌ترش کن؛ هنوز چیزی ارسال نشده."
+        )
+        return
+
+    context.chat_data["broadcast_draft"] = draft
+    context.chat_data["broadcast_recipient_count"] = len(all_users)
+    context.chat_data["step"] = "broadcast_confirm"
     keyboard = InlineKeyboardMarkup([
         [btn("✅ تأیید و ارسال", "adm_broadcast_confirm", "success")],
         [btn("❌ لغو پیش‌نویس", "adm_broadcast_cancel", "danger")],
