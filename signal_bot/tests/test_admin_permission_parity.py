@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that site staff admins receive the same bot admin permissions as ENV admins."""
+"""Verify the two-tier admin model and limited VIP entry for database admins."""
 from __future__ import annotations
 
 import os
@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from signal_bot.config import settings
 from signal_bot.db import connection as bot_db
 from signal_bot.site import db as site_db
+from signal_bot.site import auth as site_auth
 from signal_bot.services import access
 from signal_bot.keyboards.keyboards import main_menu_kb
 from signal_bot.handlers.common import guard_callback
@@ -42,7 +43,7 @@ def check(name: str, condition: bool) -> None:
 class FakeQuery:
     def __init__(self, user_id):
         self.from_user = SimpleNamespace(id=user_id)
-        self.data = "menu_admin"
+        self.data = "adm_vip"
         self.answered = 0
 
     async def answer(self, *args, **kwargs):
@@ -75,20 +76,33 @@ async def main_async():
         insert_staff(bot_db.get_db, BOT_ADMIN, "admin")
         insert_staff(bot_db.get_db, VIP_HELPER, "vip_helper")
 
-        check("سوپرادمین ENV در بات ادمین است", access.is_admin(ENV_ADMIN))
-        check("مدیر ثبت‌شده در دیتابیس وب در بات ادمین است", access.is_admin(SITE_ADMIN))
-        check("مدیر ثبت‌شده در دیتابیس بات در بات ادمین است", access.is_admin(BOT_ADMIN))
-        check("VIP Helper ادمین کامل محسوب نمی‌شود", not access.is_admin(VIP_HELPER))
+        check("سوپرادمین ENV در بات ادمین کامل است", access.is_admin(ENV_ADMIN))
+        check("ادمین سایت ادمین مشترک برای سرویس‌های وب است",
+              site_auth._is_admin(SITE_ADMIN))
+        check("ادمین بات ادمین مشترک برای سرویس‌های وب است",
+              site_auth._is_admin(BOT_ADMIN))
+        check("ادمین دیتابیسی به پنل کامل بات ارتقا نمی‌گیرد",
+              not access.is_admin(SITE_ADMIN) and not access.is_admin(BOT_ADMIN))
+        check("VIP Helper ادمین مشترک یا سوپرادمین نیست",
+              not site_auth._is_admin(VIP_HELPER) and not access.is_admin(VIP_HELPER))
         check("VIP Helper همچنان نقش دستیار بررسی سیگنال دارد",
               access.is_vip_helper(VIP_HELPER))
 
-        for uid in (ENV_ADMIN, SITE_ADMIN, BOT_ADMIN):
+        root_callbacks = [
+            button.callback_data
+            for row in main_menu_kb(is_admin=True).inline_keyboard
+            for button in row
+        ]
+        check("سوپرادمین منوی کامل را می‌بیند", "menu_admin" in root_callbacks)
+
+        for uid in (SITE_ADMIN, BOT_ADMIN):
             callbacks = [
                 button.callback_data
-                for row in main_menu_kb(is_admin=access.is_admin(uid)).inline_keyboard
+                for row in main_menu_kb(is_vip_admin=site_auth._is_staff_admin(uid)).inline_keyboard
                 for button in row
             ]
-            check(f"منوی ادمین برای مدیر {uid} نمایش داده می‌شود", "menu_admin" in callbacks)
+            check(f"ادمین دیتابیسی فقط ورودی مدیریت VIP را می‌بیند: {uid}",
+                  "adm_vip" in callbacks and "menu_admin" not in callbacks)
 
         q = FakeQuery(SITE_ADMIN)
         update = SimpleNamespace(
@@ -96,16 +110,17 @@ async def main_async():
             effective_chat=SimpleNamespace(type="private"),
         )
         guarded = await guard_callback(update, SimpleNamespace())
-        check("guard_callback مدیر وب را با is_admin=True تحویل می‌دهد",
-              guarded is not None and guarded[2] is True)
+        check("ادمین سایت برای پنل محدود VIP از guard عبور می‌کند",
+              guarded is not None and guarded[2] is False)
 
         helper_callbacks = [
             button.callback_data
             for row in main_menu_kb(is_vip_helper=True).inline_keyboard
             for button in row
         ]
-        check("VIP Helper منوی کامل ادمین را نمی‌گیرد",
+        check("VIP Helper فقط دکمه‌ی بررسی سیگنال را می‌بیند",
               "menu_admin" not in helper_callbacks
+              and "adm_vip" not in helper_callbacks
               and "adm_pending" in helper_callbacks)
     finally:
         settings.ADMIN_IDS = original_ids

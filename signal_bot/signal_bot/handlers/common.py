@@ -13,7 +13,7 @@ from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from signal_bot.config.settings import SEP
-from signal_bot.site import app_settings
+from signal_bot.site import app_settings, auth as site_auth
 from signal_bot.db import users_repo, signals_repo
 from signal_bot.services import scoring, access
 from signal_bot.keyboards.keyboards import main_menu_kb, caller_menu_kb, back_main_kb, support_kb
@@ -23,7 +23,7 @@ from signal_bot.utils import esc
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
-    if users_repo.is_blocked(user.id):
+    if users_repo.is_blocked(user.id) and not site_auth._is_admin(user.id):
         await update.message.reply_text("⛔️  دسترسی شما مسدود شده.")
         return
     # کاربری که بات را بلاک کرده بود و حالا /start زده، دوباره مخاطب اعلان‌هاست.
@@ -52,6 +52,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     is_admin      = access.is_admin(user.id)
+    is_vip_admin  = site_auth._is_staff_admin(user.id)
     is_vip_helper = access.is_vip_helper(user.id)
     is_signal_giver = signals_repo.has_any_signal(user.id)
     pts   = users_repo.get_total_pts(user.id)
@@ -69,7 +70,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"🔥  استریک بساز — بونوس بگیر\n"
         f"{SEP}\n\n"
         f"از منو زیر شروع کن 👇",
-        reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver)
+        reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver, is_vip_admin)
     )
 
 
@@ -130,7 +131,7 @@ async def guard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = q.from_user
     is_admin      = access.is_admin(user.id)
     is_vip_helper = access.is_vip_helper(user.id)
-    if users_repo.is_blocked(user.id) and not is_admin:
+    if users_repo.is_blocked(user.id) and not site_auth._is_admin(user.id):
         await q.answer("⛔️ دسترسی شما مسدود شده!", show_alert=True)
         return None
     if update.effective_chat.type != "private":
@@ -150,9 +151,10 @@ async def common_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "back_main":
         is_signal_giver = signals_repo.has_any_signal(user.id)
+        is_vip_admin = site_auth._is_staff_admin(user.id)
         await q.edit_message_text(
             "🏠  <b>منوی اصلی</b>\n\nیه گزینه انتخاب کن 👇",
-            reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver), parse_mode=ParseMode.HTML
+            reply_markup=main_menu_kb(is_admin, is_vip_helper, is_signal_giver, is_vip_admin), parse_mode=ParseMode.HTML
         )
     elif data == "menu_support":
         support_url = app_settings.get_support_url()

@@ -12,7 +12,7 @@ def btn(text, cb, style=None):
     return InlineKeyboardButton(text, callback_data=cb)
 
 
-def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False):
+def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_vip_admin=False):
     """⚠️ فاز ۲: استخر جایزه/سیگنال‌هام/ثبت‌نتیجه از این منو به caller_menu_kb
     منتقل شدن — طبق گفته‌ی شریک، اینا فقط برای کسی معنی دارن که سیگنال
     می‌ده، و منوی اصلی باید رو «استفاده از سیگنال‌های موجود» تمرکز کنه، نه
@@ -52,6 +52,9 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False):
         kb.append([btn("🎙️  منوی سیگنال‌دهنده", "menu_caller_hub", "primary")])
     if is_admin:
         kb.append([btn("⚙️  پنل ادمین", "menu_admin", "danger")])
+    elif is_vip_admin:
+        # ادمین دیتابیسی فقط به بخش VIP دسترسی دارد؛ پنل کامل سطح سوپرادمین نیست.
+        kb.append([btn("👑  مدیریت اشتراک VIP", "adm_vip", "primary")])
     elif is_vip_helper:
         kb.append([btn("📋  بررسی سیگنال‌ها (VIP Helper)", "adm_pending", "primary")])
     return InlineKeyboardMarkup(kb)
