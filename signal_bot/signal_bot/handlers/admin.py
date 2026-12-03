@@ -234,7 +234,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 await q.answer("وضعیت نمایش ذخیره شد.")
             else:
-                target_enabled = True if is_confirm else not state["enabled"]
+                target_enabled = False if is_confirm else not state["enabled"]
                 feature_controls.update_feature_control(
                     feature_key,
                     audience="all",
