@@ -4,6 +4,27 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from signal_bot.config.settings import RESULT_LABEL, POINT_TABLE, ROLES, SITE_URL, CHANNELS, RISK_LEVELS
 
 
+def _feature_snapshot():
+    """Load controls once per rendered keyboard; keep navigation usable on read errors."""
+    try:
+        from signal_bot.site.feature_controls import list_features
+        return {item["key"]: item for item in list_features("all")}
+    except Exception:
+        return {}
+
+
+def _feature_visible(snapshot, key):
+    state = snapshot.get(key)
+    return True if state is None else bool(state["visible"])
+
+
+def _feature_label(snapshot, key, label):
+    state = snapshot.get(key)
+    if state is not None and not state["enabled"]:
+        return f"{label} · ⏸"
+    return label
+
+
 def btn(text, cb, style=None):
     # نکته: تلگرام از رنگی‌کردن دکمه‌های inline پشتیبانی نمی‌کنه.
     # پارامتر style قبلاً مستقیم به InlineKeyboardButton پاس داده می‌شد
@@ -13,63 +34,80 @@ def btn(text, cb, style=None):
 
 
 def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_vip_admin=False):
-    """⚠️ فاز ۲: استخر جایزه/سیگنال‌هام/ثبت‌نتیجه از این منو به caller_menu_kb
-    منتقل شدن — طبق گفته‌ی شریک، اینا فقط برای کسی معنی دارن که سیگنال
-    می‌ده، و منوی اصلی باید رو «استفاده از سیگنال‌های موجود» تمرکز کنه، نه
-    «تو هم می‌تونی سیگنال بدی». callback_data هرکدوم دست‌نخورده مونده، پس
-    هندلرهای موجودشون بدون تغییر کار می‌کنن.
-    is_signal_giver: هر کاربری که حداقل یه سیگنال ثبت کرده (یا ادمینه) —
-    فقط اونا دکمه‌ی «منوی سیگنال‌دهنده» رو می‌بینن."""
-    # فاز ۰ (بازبینی UX): «ثبت سیگنال» از اولین/برجسته‌ترین دکمه به ردیف
-    # پایین‌تر منتقل شد — چون این دکمه برای همه (حتی کسی که فقط مصرف‌کننده‌ی
-    # سیگنالِ دیگرانه) نمایش داده می‌شه، و اولین برخورد کاربر با منو باید
-    # «مصرف سیگنال‌های موجود» باشه نه «تو هم سیگنال بده» (طبق همون فلسفه‌ای
-    # که فاز ۲ برای جدا کردن caller_menu_kb ازش استفاده کرد).
-    # فاز ۱ (بازبینی UX): «لیدربورد» به یه هاب مشترک تبدیل شد که تابلوی
-    # افتخار/پاداش‌های من/استخر جایزه رو هم به‌صورت تب زیر خودش داره
-    # (رجوع کن به ranking_hub_kb) — پس دیگه لازم نیست این‌ها ردیف‌های
-    # جدا و غیرمجاور تو منوی اصلی باشن.
-    kb = [
-        [btn("📶  سیگنال‌های فعال","menu_activesignals","success"),
-         btn("🏆  رتبه‌بندی و جوایز",   "menu_leader", "primary")],
-    ]
-    # دکمه‌ی WebApp فقط تو چت خصوصی کار می‌کنه (محدودیت خودِ تلگرام) — مشکلی
-    # نیست چون main_menu_kb از قبل فقط تو DM صدا زده می‌شه (رجوع کن به
-    # guard_callback). اگه SITE_URL خالی باشه (تنظیم نشده)، دکمه اصلاً نشون
-    # داده نمی‌شه، نه این‌که با URL خالی کرش کنه.
-    # عمداً InlineKeyboardButton مستقیم، نه btn() — چون btn() همیشه callback_data
-    # ست می‌کنه و تلگرام اجازه نمی‌ده یه دکمه هم callback_data هم web_app داشته باشه.
-    if SITE_URL:
-        kb.append([InlineKeyboardButton("🌐  ورود به Memeland Hub", web_app=WebAppInfo(url=SITE_URL))])
-    kb += [
-        # هر دو callback قدیمی در profile_callback پشتیبانی می‌شوند؛
-        # منوی اصلی فقط یک ورودی یکتا برای همین نمای مشترک نشان می‌دهد.
-        [btn("👤  پروفایل و آمار", "menu_profile", "primary")],
-        [btn("📡  ثبت سیگنال", "menu_signal", "success")],
-        [btn("💬  پشتیبانی", "menu_support", "primary")],
-        [btn("🔔  اعلان‌ها", "menu_notifications", "primary")],
-    ]
-    if is_signal_giver or is_admin:
-        kb.append([btn("🎙️  منوی سیگنال‌دهنده", "menu_caller_hub", "primary")])
+    """منوی اصلی پویا؛ دکمه‌های پنهان‌شده از رجیستری مرکزی حذف می‌شوند."""
+    snapshot = _feature_snapshot()
+    rows = []
+    if _feature_visible(snapshot, "bot.main.active_signals"):
+        rows.append([btn(
+            _feature_label(snapshot, "bot.main.active_signals", "📶  سیگنال‌های فعال"),
+            "menu_activesignals", "success"
+        )])
+    if _feature_visible(snapshot, "bot.main.ranking"):
+        if rows:
+            rows[-1].append(btn(
+                _feature_label(snapshot, "bot.main.ranking", "🏆  رتبه‌بندی و جوایز"),
+                "menu_leader", "primary"
+            ))
+        else:
+            rows.append([btn(
+                _feature_label(snapshot, "bot.main.ranking", "🏆  رتبه‌بندی و جوایز"),
+                "menu_leader", "primary"
+            )])
+
+    if SITE_URL and _feature_visible(snapshot, "bot.main.webapp"):
+        label = _feature_label(snapshot, "bot.main.webapp", "🌐  ورود به Memeland Hub")
+        rows.append([InlineKeyboardButton(label, web_app=WebAppInfo(url=SITE_URL))])
+
+    ordinary = (
+        ("bot.main.profile", "👤  پروفایل و آمار", "menu_profile", "primary"),
+        ("bot.main.submit_signal", "📡  ثبت سیگنال", "menu_signal", "success"),
+        ("bot.main.support", "💬  پشتیبانی", "menu_support", "primary"),
+        ("bot.main.notifications", "🔔  اعلان‌ها", "menu_notifications", "primary"),
+    )
+    for key, label, callback, style in ordinary:
+        if _feature_visible(snapshot, key):
+            rows.append([btn(_feature_label(snapshot, key, label), callback, style)])
+
+    if (is_signal_giver or is_admin) and _feature_visible(snapshot, "bot.main.caller_hub"):
+        rows.append([btn(
+            _feature_label(snapshot, "bot.main.caller_hub", "🎙️  منوی سیگنال‌دهنده"),
+            "menu_caller_hub", "primary"
+        )])
     if is_admin:
-        kb.append([btn("⚙️  پنل ادمین", "menu_admin", "danger")])
+        # مسیر دسترسی مدیریت هرگز از رجیستری غیرفعال نمی‌شود.
+        rows.append([btn("⚙️  پنل ادمین", "menu_admin", "danger")])
     elif is_vip_admin:
-        # ادمین دیتابیسی فقط به بخش VIP دسترسی دارد؛ پنل کامل سطح سوپرادمین نیست.
-        kb.append([btn("👑  مدیریت اشتراک VIP", "adm_vip", "primary")])
+        rows.append([btn("👑  مدیریت اشتراک VIP", "adm_vip", "primary")])
     elif is_vip_helper:
-        kb.append([btn("📋  بررسی سیگنال‌ها (VIP Helper)", "adm_pending", "primary")])
-    return InlineKeyboardMarkup(kb)
+        rows.append([btn("📋  بررسی سیگنال‌ها (VIP Helper)", "adm_pending", "primary")])
+    rows.append([btn("🔙  بازگشت/بازیابی", "back_main", "primary")])
+    return InlineKeyboardMarkup(rows)
 
 
 def caller_menu_kb():
-    """فاز ۲: منوی مخصوص کسی که سیگنال می‌ده — استخر جایزه/سیگنال‌هام/
-    ثبت‌نتیجه که قبلاً تو منوی اصلی بودن، الان اینجان."""
-    return InlineKeyboardMarkup([
-        [btn("📜  سیگنال‌هام", "menu_mysignals", "primary"),
-         btn("🎯  ثبت نتیجه سیگنالم","menu_myresults","success")],
-        [btn("💎  استخر جایزه","menu_prize",  "primary")],
-        [btn("🔙  بازگشت", "back_main", "secondary")],
-    ])
+    """منوی سیگنال‌دهنده با کنترل نمایش مستقل برای هر گزینه."""
+    snapshot = _feature_snapshot()
+    rows = []
+    my_signals = []
+    if _feature_visible(snapshot, "bot.caller.my_signals"):
+        my_signals.append(btn(
+            _feature_label(snapshot, "bot.caller.my_signals", "📜  سیگنال‌هام"),
+            "menu_mysignals", "primary"
+        ))
+    if _feature_visible(snapshot, "bot.caller.report_result"):
+        my_signals.append(btn(
+            _feature_label(snapshot, "bot.caller.report_result", "🎯  ثبت نتیجه سیگنالم"),
+            "menu_myresults", "success"
+        ))
+    if my_signals:
+        rows.append(my_signals)
+    if _feature_visible(snapshot, "bot.caller.prize_pool"):
+        rows.append([btn(
+            _feature_label(snapshot, "bot.caller.prize_pool", "💎  استخر جایزه"),
+            "menu_prize", "primary"
+        )])
+    rows.append([btn("🔙  بازگشت", "back_main", "secondary")])
+    return InlineKeyboardMarkup(rows)
 
 
 def back_main_kb():
@@ -116,47 +154,62 @@ def direction_kb():
 
 
 def admin_kb():
-    """پنل سطح اول ادمین؛ عملیات حذف نشده‌اند و در چهار بخش موضوعی قرار دارند."""
-    return InlineKeyboardMarkup([
-        [btn("📡 مدیریت سیگنال‌ها", "adm_section_signals", "primary")],
-        [btn("👥 کاربران و اشتراک‌ها", "adm_section_members", "primary")],
-        [btn("📊 گزارش‌ها و مالی", "adm_section_reports", "primary")],
-        [btn("🗓 فصل و اطلاع‌رسانی", "adm_section_operations", "primary")],
-        [btn("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "primary")],
-        [btn("❓ راهنمای پنل", "adm_help", "primary")],
-        [btn("🔙 برگشت", "back_main", "primary")],
-    ])
+    """پنل ادمین؛ دسته‌های بدون عملیات قابل‌نمایش از منو حذف می‌شوند."""
+    snapshot = _feature_snapshot()
+    sections = (
+        ("📡 مدیریت سیگنال‌ها", "signals", ("bot.admin.pending_signals", "bot.admin.signal_results", "bot.admin.fix_signal_results")),
+        ("👥 کاربران و اشتراک‌ها", "members", ("bot.admin.manage_users", "bot.admin.vip")),
+        ("📊 گزارش‌ها و مالی", "reports", ("bot.admin.reports", "bot.admin.donations", "bot.admin.export")),
+        ("🗓 فصل و اطلاع‌رسانی", "operations", ("bot.admin.broadcast", "bot.admin.season_controls")),
+    )
+    rows = [
+        [btn(label, f"adm_section_{section}", "primary")]
+        for label, section, keys in sections
+        if any(_feature_visible(snapshot, key) for key in keys)
+    ]
+    rows.append([btn("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "primary")])
+    if _feature_visible(snapshot, "bot.admin.help"):
+        rows.append([btn("❓ راهنمای پنل", "adm_help", "primary")])
+    rows.append([btn("🔙 برگشت", "back_main", "primary")])
+    return InlineKeyboardMarkup(rows)
 
 
 def admin_section_kb(section):
-    """زیرمنوهای موضوعی؛ callbackهای قدیمی و رفتار عملیات بدون تغییر حفظ می‌شوند."""
-    sections = {
-        "signals": [
-            [btn("📋 سیگنال‌های در انتظار", "adm_pending", "primary")],
-            [btn("🎯 ثبت نتیجه", "adm_result", "success"),
-             btn("🔧 اصلاح نتیجه", "adm_fixresult", "primary")],
-        ],
-        "members": [
-            [btn("👥 مدیریت کاربران", "adm_users", "primary")],
-            [btn("👑 مدیریت اشتراک VIP", "adm_vip", "primary")],
-        ],
-        "reports": [
-            [btn("📊 آمار کلی", "adm_stats", "primary"),
-             btn("💰 واریزهای اخیر", "adm_donations", "primary")],
-            [btn("📤 خروجی اکسل", "adm_export", "primary")],
-        ],
-        "operations": [
-            [btn("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "primary")],
-            [btn("📢 پیام همگانی", "adm_broadcast", "primary")],
-            [btn("🏆 پایان دوره و جایزه", "adm_endseason", "danger"),
-             btn("🆕 شروع فصل جدید", "adm_newseason", "primary")],
-        ],
+    """زیرمنوها، فقط اکشن‌های قابل‌نمایش را نشان می‌دهند."""
+    snapshot = _feature_snapshot()
+    actions = {
+        "signals": (
+            ("📋 سیگنال‌های در انتظار", "adm_pending", "bot.admin.pending_signals"),
+            ("🎯 ثبت نتیجه", "adm_result", "bot.admin.signal_results"),
+            ("🔧 اصلاح نتیجه", "adm_fixresult", "bot.admin.fix_signal_results"),
+        ),
+        "members": (
+            ("👥 مدیریت کاربران", "adm_users", "bot.admin.manage_users"),
+            ("👑 مدیریت اشتراک VIP", "adm_vip", "bot.admin.vip"),
+        ),
+        "reports": (
+            ("📊 آمار کلی", "adm_stats", "bot.admin.reports"),
+            ("💰 واریزهای اخیر", "adm_donations", "bot.admin.donations"),
+            ("📤 خروجی اکسل", "adm_export", "bot.admin.export"),
+        ),
+        "operations": (
+            ("📢 پیام همگانی", "adm_broadcast", "bot.admin.broadcast"),
+            ("🏆 پایان دوره و جایزه", "adm_endseason", "bot.admin.season_controls"),
+            ("🆕 شروع فصل جدید", "adm_newseason", "bot.admin.season_controls"),
+            ("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "bot.admin.feature_controls"),
+        ),
     }
-    if section not in sections:
+    if section not in actions:
         raise ValueError("بخش پنل ادمین نامعتبر است.")
-    return InlineKeyboardMarkup(
-        sections[section] + [[btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")]]
-    )
+    rows = [
+        [btn(_feature_label(snapshot, key, label), callback, "primary")]
+        for label, callback, key in actions[section]
+        if _feature_visible(snapshot, key)
+    ]
+    if not rows:
+        rows.append([btn("فعلاً عملیاتی در این بخش فعال نیست", "adm_section_back_noop", "primary")])
+    rows.append([btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")])
+    return InlineKeyboardMarkup(rows)
 
 
 def approve_reject_kb(sid):
@@ -221,33 +274,35 @@ def profile_headline_kb():
 
 
 def ranking_hub_kb(active_tab="leader", period="week"):
-    """
-    فاز ۱ (بازبینی UX): قبلاً «لیدربورد»، «تابلوی افتخار» و «پاداش‌های من»
-    سه دکمه‌ی جدا و غیرمجاور تو منوی اصلی بودن با هم‌پوشانی مفهومی زیاد.
-    الان زیر یه هاب مشترک با تب جمع شدن. «استخر جایزه» هم تب چهارم است تا
-    وضعیت استخر و سوابق فصل برای همه‌ی کاربران، حتی بدون ثبت سیگنال، قابل مشاهده باشد.
-
-    callback_data هرکدوم دست‌نخورده مونده (menu_leader/menu_halloffame/
-    menu_myrewards/menu_prize) — پس هندلرهای موجودشون بدون تغییر routing
-    کار می‌کنن؛ فقط کیبورد خروجی‌شون یکی شده.
-    """
-    tabs = [
-        [btn(f"🏆 لیدربورد{' ✓' if active_tab=='leader' else ''}", "menu_leader",
-             "success" if active_tab=="leader" else "primary"),
-         btn(f"🎖 افتخار{' ✓' if active_tab=='halloffame' else ''}", "menu_halloffame",
-             "success" if active_tab=="halloffame" else "primary")],
-        [btn(f"🎁 پاداش من{' ✓' if active_tab=='myrewards' else ''}", "menu_myrewards",
-             "success" if active_tab=="myrewards" else "primary"),
-         btn(f"💎 استخر جایزه{' ✓' if active_tab=='prize' else ''}", "menu_prize",
-             "success" if active_tab=="prize" else "primary")],
-    ]
-    if active_tab == "leader":
-        tabs.append(
-            [btn(f"📅 هفتگی{'✓' if period=='week' else ''}",  "leader_week",  "success" if period=="week"  else "primary"),
-             btn(f"🗓 ماهانه{'✓' if period=='month' else ''}", "leader_month", "success" if period=="month" else "primary"),
-             btn(f"🌟 همه وقت{'✓' if period=='all' else ''}",  "leader_all",   "success" if period=="all"   else "primary")]
-        )
-    tabs.append([btn("🔙  برگشت به منو","back_main","primary")])
+    """هاب رتبه‌بندی؛ تب‌های مخفی‌شده در رجیستری نمایش داده نمی‌شوند."""
+    snapshot = _feature_snapshot()
+    tabs = []
+    row_one = []
+    for key, label, callback in (
+        ("bot.ranking.leaderboard", "🏆 لیدربورد", "menu_leader"),
+        ("bot.ranking.hall_of_fame", "🎖 افتخار", "menu_halloffame"),
+        ("bot.ranking.my_rewards", "🎁 پاداش من", "menu_myrewards"),
+        ("bot.ranking.prize_pool", "💎 استخر جایزه", "menu_prize"),
+    ):
+        if not _feature_visible(snapshot, key):
+            continue
+        text = _feature_label(snapshot, key, label)
+        row_one.append(btn(f"{text}{' ✓' if active_tab == callback.removeprefix('menu_') else ''}",
+                           callback, "success" if active_tab == callback.removeprefix("menu_") else "primary"))
+    if row_one:
+        tabs.append(row_one[:2])
+        if len(row_one) > 2:
+            tabs.append(row_one[2:4])
+    if active_tab == "leader" and _feature_visible(snapshot, "bot.ranking.leaderboard"):
+        tabs.append([
+            btn(f"📅 هفتگی{'✓' if period=='week' else ''}", "leader_week",
+                "success" if period=="week" else "primary"),
+            btn(f"🗓 ماهانه{'✓' if period=='month' else ''}", "leader_month",
+                "success" if period=="month" else "primary"),
+            btn(f"🌟 همه وقت{'✓' if period=='all' else ''}", "leader_all",
+                "success" if period=="all" else "primary"),
+        ])
+    tabs.append([btn("🔙  برگشت به منو", "back_main", "primary")])
     return InlineKeyboardMarkup(tabs)
 
 

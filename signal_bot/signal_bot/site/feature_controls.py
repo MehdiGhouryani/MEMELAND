@@ -100,6 +100,19 @@ FEATURE_CATALOG = (
     {"key": "bot.admin.season_controls", "title": "مدیریت فصل و جوایز", "surface": "bot",
      "group": "پنل ادمین", "callback": "adm_endseason", "default_visible": True,
      "default_enabled": True, "description": "کنترل دوره‌ها و تقسیم جوایز."},
+    {"key": "bot.admin.signal_results", "title": "ثبت نتیجه سیگنال", "surface": "bot",
+     "group": "پنل ادمین", "callback": "adm_result", "default_visible": True,
+     "default_enabled": True, "description": "ثبت نتیجه و اصلاح نتایج سیگنال‌ها."},
+    {"key": "bot.admin.fix_signal_results", "title": "اصلاح نتیجه سیگنال", "surface": "bot",
+     "group": "پنل ادمین", "callback": "adm_fixresult", "default_visible": True,
+     "default_enabled": True, "description": "اصلاح نتیجه ثبت‌شده‌ی سیگنال."},
+    {"key": "bot.admin.donations", "title": "واریزهای اخیر", "surface": "bot",
+     "group": "پنل ادمین", "callback": "adm_donations", "default_visible": True,
+     "default_enabled": True, "description": "نمایش فهرست واریزهای اخیر."},
+    {"key": "bot.admin.feature_controls", "title": "مدیریت قابلیت‌ها", "surface": "bot",
+     "group": "مسیرهای محافظت‌شده", "callback": "adm_features", "default_visible": True,
+     "default_enabled": True, "protected": True,
+     "description": "مسیر نجات برای مدیریت و فعال‌سازی دوباره‌ی قابلیت‌ها."},
     {"key": "bot.admin.help", "title": "راهنمای پنل", "surface": "bot",
      "group": "پنل ادمین", "callback": "adm_help", "default_visible": True,
      "default_enabled": True, "description": "راهنمای ابزارهای مدیریتی."},
@@ -471,3 +484,56 @@ def list_feature_history(limit: int = 50) -> list[dict]:
     finally:
         if conn is not None:
             conn.close()
+
+
+# Callback entrypoints are checked centrally by guard_callback. Keep this map
+# explicit: visibility is presentation, while this map enforces stale/manual
+# callback invocations even when the original menu has already been removed.
+CALLBACK_FEATURE_MAP = {
+    "menu_activesignals": "bot.main.active_signals",
+    "menu_leader": "bot.main.ranking",
+    "menu_profile": "bot.main.profile",
+    "menu_stats": "bot.main.profile",
+    "menu_signal": "bot.main.submit_signal",
+    "sigtype_full": "bot.main.submit_signal",
+    "sigtype_fast": "bot.main.submit_signal",
+    "menu_support": "bot.main.support",
+    "menu_notifications": "bot.main.notifications",
+    "menu_caller_hub": "bot.main.caller_hub",
+    "menu_mysignals": "bot.caller.my_signals",
+    "menu_myresults": "bot.caller.report_result",
+    "menu_prize": "bot.caller.prize_pool",
+    "menu_halloffame": "bot.ranking.hall_of_fame",
+    "menu_myrewards": "bot.ranking.my_rewards",
+    "adm_pending": "bot.admin.pending_signals",
+    "adm_users": "bot.admin.manage_users",
+    "adm_vip": "bot.admin.vip",
+    "adm_stats": "bot.admin.reports",
+    "adm_donations": "bot.admin.donations",
+    "adm_export": "bot.admin.export",
+    "adm_broadcast": "bot.admin.broadcast",
+    "adm_endseason": "bot.admin.season_controls",
+    "adm_newseason": "bot.admin.season_controls",
+    "adm_help": "bot.admin.help",
+    "adm_features": "bot.admin.feature_controls",
+    "menu_admin": "bot.main.admin_panel",
+}
+CALLBACK_FEATURE_PREFIXES = (
+    ("adm_vip_", "bot.admin.vip"),
+    ("approve_", "bot.admin.pending_signals"),
+    ("reject_", "bot.admin.pending_signals"),
+    ("setresult_", "bot.admin.signal_results"),
+    ("fixresult_", "bot.admin.fix_signal_results"),
+)
+
+
+def feature_key_for_callback(callback_data: str | None) -> str | None:
+    """Return the capability protecting a known callback entrypoint."""
+    data = str(callback_data or "")
+    exact = CALLBACK_FEATURE_MAP.get(data)
+    if exact:
+        return exact
+    for prefix, feature_key in CALLBACK_FEATURE_PREFIXES:
+        if data.startswith(prefix):
+            return feature_key
+    return None

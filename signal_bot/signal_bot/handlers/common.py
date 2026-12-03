@@ -131,7 +131,6 @@ async def guard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     اصلاً ندارن.
     """
     q    = update.callback_query
-    await q.answer()
     user = q.from_user
     is_admin      = access.is_admin(user.id)
     is_vip_helper = access.is_vip_helper(user.id)
@@ -142,6 +141,19 @@ async def guard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer("💬  این منو فقط تو دایرکت کار می‌کنه — بهم پیام بده: /start",
                        show_alert=True)
         return None
+
+    # گیت مرکزی اجرای قابلیت‌ها: callback قدیمی یا دست‌کاری‌شده نیز باید رد شود.
+    from signal_bot.site import feature_controls
+    feature_key = feature_controls.feature_key_for_callback(q.data)
+    if feature_key and not feature_controls.is_enabled(feature_key):
+        await q.answer(
+            "⏸ این قابلیت در حال حاضر توسط مدیر غیرفعال شده است.",
+            show_alert=True,
+        )
+        return None
+
+    # فقط پس از عبور از تمام گیت‌ها spinner را پاسخ می‌دهیم.
+    await q.answer()
     return q, user, is_admin, is_vip_helper
 
 

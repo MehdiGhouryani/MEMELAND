@@ -127,10 +127,46 @@ async def main_async():
               feature_controls.is_enabled("bot.main.active_signals") is True
               and "عملکرد: 🟢 فعال" in activated.last_text)
 
-        hidden = await _call("adm_ft_v_bot.main.active_signals_2")
-        check("پنهان‌سازی فقط وضعیت نمایش را عوض می‌کند",
-              feature_controls.get_feature_state("bot.main.active_signals")["visible"] is False
-              and feature_controls.is_enabled("bot.main.active_signals") is True)
+        # A hidden button disappears from the actual generated menu.
+        from signal_bot.keyboards.keyboards import main_menu_kb
+        visible_callbacks = _callbacks(main_menu_kb())
+        check("دکمه مخفی‌شده از منوی اصلی حذف می‌شود",
+              "menu_activesignals" not in visible_callbacks)
+
+        # Re-enable visibility but disable execution, then prove the shared guard blocks old callbacks.
+        feature_controls.update_feature_control(
+            "bot.main.active_signals", visible=True, updated_by=SUPERADMIN,
+            expected_version=3,
+        )
+        feature_controls.update_feature_control(
+            "bot.main.active_signals", enabled=False, updated_by=SUPERADMIN,
+            expected_version=4,
+        )
+        from signal_bot.handlers import common as common_handlers
+        old_is_blocked = common_handlers.users_repo.is_blocked
+        old_is_admin = common_handlers.site_auth._is_admin
+        old_admin_check = common_handlers.access.is_admin
+        old_helper_check = common_handlers.access.is_vip_helper
+        common_handlers.users_repo.is_blocked = lambda _uid: False
+        common_handlers.site_auth._is_admin = lambda _uid: False
+        common_handlers.access.is_admin = lambda _uid: False
+        common_handlers.access.is_vip_helper = lambda _uid: False
+        try:
+            blocked_query = FakeQuery("menu_activesignals", SUPERADMIN)
+            guarded = await common_handlers.guard_callback(
+                SimpleNamespace(
+                    callback_query=blocked_query,
+                    effective_chat=SimpleNamespace(type="private"),
+                ),
+                SimpleNamespace(),
+            )
+            check("callback قدیمی یا دست‌کاری‌شده برای قابلیت خاموش‌شده متوقف می‌شود",
+                  guarded is None and blocked_query.answers[-1][1] is True)
+        finally:
+            common_handlers.users_repo.is_blocked = old_is_blocked
+            common_handlers.site_auth._is_admin = old_is_admin
+            common_handlers.access.is_admin = old_admin_check
+            common_handlers.access.is_vip_helper = old_helper_check
 
         staff_view = await _call("adm_features", user_id=STAFF_ADMIN, forced_admin=True)
         check("حتی با ورود به مسیر callback، ادمین دیتابیسی به مدیریت قابلیت‌ها دسترسی ندارد",
