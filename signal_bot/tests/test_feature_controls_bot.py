@@ -103,16 +103,6 @@ async def main_async():
                   "adm_features_group_ranking", "adm_features_group_admin",
               })
 
-        history_view = await _call("adm_features_history")
-        check("تاریخچه تغییرات از داخل تلگرام قابل مشاهده است",
-              "تاریخچه تغییرات قابلیت‌ها" in history_view.last_text
-              and "سیگنال‌های فعال" in history_view.last_text
-              and str(SUPERADMIN) in history_view.last_text)
-        history_staff = await _call("adm_features_history", user_id=STAFF_ADMIN)
-        check("مشاهده تاریخچه نیز فقط برای سوپرادمین مجاز است",
-              len(history_staff.edits) == 1
-              and "فقط برای سوپرادمین" in history_staff.last_text)
-
         group_view = await _call("adm_features_group_main")
         callbacks = _callbacks(group_view.last_markup)
         check("گروه منوی اصلی دکمه‌های نمایش و اجرا را جدا دارد",
@@ -152,6 +142,16 @@ async def main_async():
         visible_callbacks = _callbacks(main_menu_kb())
         check("دکمه مخفی‌شده از منوی اصلی حذف می‌شود",
               "menu_activesignals" not in visible_callbacks)
+
+        history_view = await _call("adm_features_history")
+        check("تاریخچه تغییرات از داخل تلگرام قابل مشاهده است",
+              "تاریخچه تغییرات قابلیت‌ها" in history_view.last_text
+              and "سیگنال‌های فعال" in history_view.last_text
+              and str(SUPERADMIN) in history_view.last_text)
+        history_staff = await _call("adm_features_history", user_id=STAFF_ADMIN)
+        check("مشاهده تاریخچه نیز فقط برای سوپرادمین مجاز است",
+              len(history_staff.edits) == 1
+              and "فقط برای سوپرادمین" in history_staff.last_text)
 
         feature_controls.update_feature_control(
             "bot.admin.vip", visible=False, updated_by=SUPERADMIN,
