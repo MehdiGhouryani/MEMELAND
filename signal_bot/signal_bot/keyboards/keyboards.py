@@ -42,8 +42,9 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
     if SITE_URL:
         kb.append([InlineKeyboardButton("🌐  ورود به Memeland Hub", web_app=WebAppInfo(url=SITE_URL))])
     kb += [
-        [btn("📊  آمار من",    "menu_stats",  "primary"),
-         btn("👤  پروفایل",    "menu_profile","primary")],
+        # هر دو callback قدیمی در profile_callback پشتیبانی می‌شوند؛
+        # منوی اصلی فقط یک ورودی یکتا برای همین نمای مشترک نشان می‌دهد.
+        [btn("👤  پروفایل و آمار", "menu_profile", "primary")],
         [btn("📡  ثبت سیگنال", "menu_signal", "success")],
         [btn("💬  پشتیبانی", "menu_support", "primary")],
         [btn("🔔  اعلان‌ها", "menu_notifications", "primary")],
