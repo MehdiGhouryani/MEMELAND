@@ -91,10 +91,14 @@ async def main_async() -> None:
             check(f"درخواست مستقیم {name} هنگام غیرفعال‌بودن رد می‌شود",
                   response.status == 404)
 
-        previous = feature_controls.get_feature_state
+        previous_state_reader = feature_controls.get_feature_state
+        previous_list_reader = feature_controls.list_features
         def unavailable(_key, _audience="all"):
             raise feature_controls.FeatureControlUnavailable("offline")
+        def unavailable_list(_audience="all"):
+            raise feature_controls.FeatureControlUnavailable("offline")
         feature_controls.get_feature_state = unavailable
+        feature_controls.list_features = unavailable_list
         try:
             blocked = routes._feature_gate_response("web.nav.signals")
             check("اختلال دیتابیس به‌جای بازکردن دسترسی، پاسخ ۵۰۳ می‌دهد",
@@ -103,7 +107,8 @@ async def main_async() -> None:
             check("snapshot عمومی هنگام اختلال دیتابیس fail-closed است",
                   public_unavailable.status == 503)
         finally:
-            feature_controls.get_feature_state = previous
+            feature_controls.get_feature_state = previous_state_reader
+            feature_controls.list_features = previous_list_reader
 
         # Route registration: the public snapshot must be reachable at its exact path.
         app = web.Application()
