@@ -77,8 +77,12 @@ def main() -> None:
               and "adm_vip_extend_940000001" in callback_data
               and "adm_vip_invite_940000001" in callback_data
               and "adm_vip_revoke_940000001" in callback_data)
-        check("فیلتر و جست‌وجو در کیبورد هستند",
-              "adm_vip_status_active" in callback_data
+        check("فیلتر همه‌ی وضعیت‌ها و جست‌وجو در کیبورد هستند",
+              "adm_vip_status_all" in callback_data
+              and "adm_vip_status_active" in callback_data
+              and "adm_vip_status_expired" in callback_data
+              and "adm_vip_status_revoked" in callback_data
+              and "adm_vip_status_pending" in callback_data
               and "adm_vip_search" in callback_data
               and "adm_vip_grant" in callback_data)
 

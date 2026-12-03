@@ -288,8 +288,11 @@ def build_admin_vip_view(status="all", query="", page=1):
     rows.append([
         btn("همه", "adm_vip_status_all"),
         btn("فعال", "adm_vip_status_active"),
+    ])
+    rows.append([
         btn("منقضی", "adm_vip_status_expired"),
         btn("لغوشده", "adm_vip_status_revoked"),
+        btn("در انتظار", "adm_vip_status_pending"),
     ])
     rows.append([
         btn("➕ اعطای VIP", "adm_vip_grant"),

@@ -229,15 +229,18 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
         user_text = "زمان پایان اشتراک VIP شما فرا رسیده است."
         if grace_hours:
             user_text += (
-                f"\nمهلت نهایی‌سازی دسترسی گروه: {grace_hours} ساعت."
+                f"\nدسترسی VIP شما تا {grace_hours} ساعت آینده در مهلت ارفاق باقی می‌ماند "
+                "و پس از آن غیرفعال می‌شود."
             )
         targets = [("user", telegram_id, user_text)]
         admin_text = f"اشتراک VIP کاربر {telegram_id}"
         if display_name:
             admin_text += f" ({display_name})"
-        admin_text += " به پایان رسید."
+        admin_text += " به زمان پایان رسید."
         if grace_hours:
-            admin_text += f" مهلت نهایی‌سازی گروه: {grace_hours} ساعت."
+            admin_text += (
+                f" مهلت ارفاق دسترسی: {grace_hours} ساعت؛ پس از آن وضعیت غیرفعال می‌شود."
+            )
         targets.extend(
             (f"admin:{admin_id}", admin_id, admin_text)
             for admin_id in admin_ids
