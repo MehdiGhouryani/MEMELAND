@@ -106,10 +106,81 @@ async def main_async() -> None:
         common.main_menu_kb = old_main_menu
 
 
+async def start_private_chat_resets_pending_state() -> None:
+    from signal_bot.db import notify_repo
+
+    class FakeMessage:
+        def __init__(self):
+            self.replies = []
+
+        async def reply_html(self, text, **kwargs):
+            self.replies.append((text, kwargs))
+
+        async def reply_text(self, text, **kwargs):
+            self.replies.append((text, kwargs))
+
+    user = SimpleNamespace(
+        id=123456789,
+        username="test_user",
+        full_name="Test User",
+        first_name="Test",
+    )
+    message = FakeMessage()
+    update = SimpleNamespace(
+        effective_user=user,
+        effective_chat=SimpleNamespace(type="private"),
+        message=message,
+    )
+    context = SimpleNamespace(
+        chat_data={
+            "step": "broadcast",
+            "signal_step": "fast_coin",
+            "pending_type": "fast",
+            "target_user_id": 910000005,
+        }
+    )
+
+    patches = [
+        (common.users_repo, "register_user", lambda *args: None),
+        (common.users_repo, "is_blocked", lambda _uid: False),
+        (common.users_repo, "get_total_pts", lambda _uid: 0),
+        (common.users_repo, "get_role", lambda _uid: "rookie"),
+        (common.site_auth, "_is_admin", lambda _uid: False),
+        (common.site_auth, "_is_staff_admin", lambda _uid: False),
+        (common.access, "is_admin", lambda _uid: False),
+        (common.access, "is_vip_helper", lambda _uid: False),
+        (common.access, "get_role_label", lambda _role: "Rookie"),
+        (common.signals_repo, "has_any_signal", lambda _uid: False),
+        (common.scoring, "get_level", lambda _points: "1"),
+        (common, "main_menu_kb", lambda *args: "main-menu-keyboard"),
+        (notify_repo, "get_prefs", lambda _uid: {"bot_blocked": False}),
+    ]
+    originals = [(obj, attr, getattr(obj, attr)) for obj, attr, _ in patches]
+    try:
+        for obj, attr, value in patches:
+            setattr(obj, attr, value)
+
+        await common.start(update, SimpleNamespace())
+
+        check(
+            "دستور /start در دایرکت تمام state نیمه‌کاره را پاک می‌کند",
+            context.chat_data == {},
+        )
+        check(
+            "دستور /start پس از پاک‌سازی منوی اصلی را نمایش می‌دهد",
+            len(message.replies) == 1
+            and message.replies[0][1].get("reply_markup") == "main-menu-keyboard",
+        )
+    finally:
+        for obj, attr, original in originals:
+            setattr(obj, attr, original)
+
+
 def main() -> None:
     import asyncio
     try:
         asyncio.run(main_async())
+        asyncio.run(start_private_chat_resets_pending_state())
     finally:
         TMP.cleanup()
 
