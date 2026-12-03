@@ -676,12 +676,14 @@ async def handle_step_broadcast(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return
 
+    token = secrets.token_hex(8)
     context.chat_data["broadcast_draft"] = draft
     context.chat_data["broadcast_recipient_count"] = len(all_users)
+    context.chat_data["broadcast_token"] = token
     context.chat_data["step"] = "broadcast_confirm"
     keyboard = InlineKeyboardMarkup([
-        [btn("✅ تأیید و ارسال", "adm_broadcast_confirm", "success")],
-        [btn("❌ لغو پیش‌نویس", "adm_broadcast_cancel", "danger")],
+        [btn("✅ تأیید و ارسال", f"adm_broadcast_confirm_{token}", "success")],
+        [btn("❌ لغو پیش‌نویس", f"adm_broadcast_cancel_{token}", "danger")],
     ])
     await update.message.reply_text(preview, reply_markup=keyboard)
 
