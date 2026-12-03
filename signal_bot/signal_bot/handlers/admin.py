@@ -90,7 +90,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"📋 <b>در انتظار</b> — تأیید/رد سیگنال (Admin + VIP Helper)\n"
             f"🎯 <b>ثبت نتیجه</b> — برد/باخت سیگنال‌های تأییدشده\n"
             f"💰 <b>واریزها</b> — استخر جایزه و سوابق واریز\n"
-            f"📢 <b>همگانی</b> — پیام به همه‌ی کاربران\n"
+            f"📢 <b>همگانی</b> — پیش‌نمایش و تأیید صریح قبل از ارسال به کاربران\n"
             f"📊 <b>آمار</b> — کاربر/سیگنال/جایزه/VIP Helper\n"
             f"🖼 <b>واترمارک</b> — دستور <code>/setwatermark متن</code>\n"
             f"👥 <b>کاربران</b> — جست‌وجو → بلاک/امتیاز/درجه/پاداش/VIP Helper\n"
@@ -361,10 +361,11 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.chat_data.pop("broadcast_recipient_count", None)
         await q.edit_message_text("⏳ تأیید دریافت شد؛ ارسال پیام همگانی آغاز شد...")
 
-        all_users = users_repo.list_unblocked_user_ids()
+        all_users = []
         sent = 0
         failed = 0
         try:
+            all_users = users_repo.list_unblocked_user_ids()
             for uid in all_users:
                 ok = await safe_send_message(
                     context.bot,
