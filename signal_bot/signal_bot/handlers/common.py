@@ -26,6 +26,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if users_repo.is_blocked(user.id) and not site_auth._is_admin(user.id):
         await update.message.reply_text("⛔️  دسترسی شما مسدود شده.")
         return
+    # /start در دایرکت یک شروع مجدد واقعی است؛ فرم نیمه‌کاره‌ای نباید
+    # بعد از نمایش منوی اصلی با پیام بعدی کاربر ادامه پیدا کند.
+    if update.effective_chat.type == "private":
+        context.chat_data.clear()
     # کاربری که بات را بلاک کرده بود و حالا /start زده، دوباره مخاطب اعلان‌هاست.
     # ⚠️ هرگز نباید /start را بشکند — اعلان‌ها یک قابلیت جانبی‌اند.
     try:
