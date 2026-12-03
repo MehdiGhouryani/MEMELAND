@@ -139,6 +139,25 @@ async def main_async():
         check("دکمه مخفی‌شده از منوی اصلی حذف می‌شود",
               "menu_activesignals" not in visible_callbacks)
 
+        feature_controls.update_feature_control(
+            "bot.admin.vip", visible=False, updated_by=SUPERADMIN,
+            expected_version=0,
+        )
+        vip_menu = _callbacks(main_menu_kb(is_vip_admin=True))
+        check("دکمه مدیریت VIP برای ادمین دیتابیسی هم از وضعیت نمایش تبعیت می‌کند",
+              "adm_vip" not in vip_menu)
+        feature_controls.update_feature_control(
+            "bot.admin.vip", visible=True, updated_by=SUPERADMIN,
+            expected_version=1,
+        )
+        feature_controls.update_feature_control(
+            "bot.admin.pending_signals", visible=False, updated_by=SUPERADMIN,
+            expected_version=0,
+        )
+        helper_menu = _callbacks(main_menu_kb(is_vip_helper=True))
+        check("دکمه VIP Helper هم با کنترل نمایش قابل‌پنهان‌سازی است",
+              "adm_pending" not in helper_menu)
+
         # Re-enable visibility but disable execution, then prove the shared guard blocks old callbacks.
         feature_controls.update_feature_control(
             "bot.main.active_signals", visible=True, updated_by=SUPERADMIN,

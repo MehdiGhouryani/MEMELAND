@@ -76,10 +76,16 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
     if is_admin:
         # مسیر دسترسی مدیریت هرگز از رجیستری غیرفعال نمی‌شود.
         rows.append([btn("⚙️  پنل ادمین", "menu_admin", "danger")])
-    elif is_vip_admin:
-        rows.append([btn("👑  مدیریت اشتراک VIP", "adm_vip", "primary")])
-    elif is_vip_helper:
-        rows.append([btn("📋  بررسی سیگنال‌ها (VIP Helper)", "adm_pending", "primary")])
+    elif is_vip_admin and _feature_visible(snapshot, "bot.admin.vip"):
+        rows.append([btn(
+            _feature_label(snapshot, "bot.admin.vip", "👑  مدیریت اشتراک VIP"),
+            "adm_vip", "primary"
+        )])
+    elif is_vip_helper and _feature_visible(snapshot, "bot.admin.pending_signals"):
+        rows.append([btn(
+            _feature_label(snapshot, "bot.admin.pending_signals", "📋  بررسی سیگنال‌ها (VIP Helper)"),
+            "adm_pending", "primary"
+        )])
     return InlineKeyboardMarkup(rows)
 
 
