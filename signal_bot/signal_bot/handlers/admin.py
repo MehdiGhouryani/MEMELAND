@@ -3,6 +3,7 @@
 """
 import csv
 import io
+import secrets
 from datetime import datetime, timedelta
 
 from telegram import Update, InlineKeyboardMarkup, InputFile
@@ -12,7 +13,7 @@ from telegram.constants import ParseMode
 from signal_bot.config.settings import (
     SEP, ADMIN_IDS, RESULT_LABEL, CHANNEL_ID, ROLE_LABELS, SIGNAL_TYPE_LABELS
 )
-from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, rewards_repo, caller_donations_repo
+from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, rewards_repo, caller_donations_repo, broadcast_repo
 from signal_bot.services import scoring, access, results, site_sync, image_upload
 from signal_bot.site import auth as site_auth
 from signal_bot.services.notify import safe_send_message, safe_send_photo, safe_send_document
@@ -323,9 +324,9 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "adm_broadcast":
         if not is_admin:
             return
-        # Start a fresh draft; never reuse an older preview.
-        context.chat_data.pop("broadcast_draft", None)
-        context.chat_data.pop("broadcast_recipient_count", None)
+        # Start a fresh draft; never reuse an older preview or its token.
+        for key in ("broadcast_draft", "broadcast_recipient_count", "broadcast_token"):
+            context.chat_data.pop(key, None)
         context.chat_data["step"] = "broadcast"
         await q.edit_message_text(
             f"<b>📢  پیام همگانی</b>\n{SEP}\n\nمتن پیام رو بفرست.\n"
@@ -333,67 +334,134 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
         )
 
-    elif data == "adm_broadcast_cancel":
+    elif data.startswith("adm_broadcast_cancel_"):
         if not is_admin:
             return
-        if context.chat_data.get("step") in {"broadcast", "broadcast_confirm"}:
-            context.chat_data.pop("step", None)
-        context.chat_data.pop("broadcast_draft", None)
-        context.chat_data.pop("broadcast_recipient_count", None)
+        token = data[len("adm_broadcast_cancel_"):]
+        stored_token = context.chat_data.get("broadcast_token")
+        if (
+            context.chat_data.get("step") not in {"broadcast", "broadcast_confirm"}
+            or not isinstance(stored_token, str)
+            or not token
+            or not secrets.compare_digest(token, stored_token)
+        ):
+            return
+        for key in ("step", "broadcast_draft", "broadcast_recipient_count", "broadcast_token"):
+            context.chat_data.pop(key, None)
         from signal_bot.keyboards.keyboards import admin_section_kb
         await q.edit_message_text(
             "❌ پیش‌نویس پیام همگانی لغو شد؛ هیچ پیامی ارسال نشد.",
             reply_markup=admin_section_kb("operations"),
         )
 
-    elif data == "adm_broadcast_confirm":
+    elif data.startswith("adm_broadcast_confirm_"):
         if not is_admin:
             return
+        token = data[len("adm_broadcast_confirm_"):]
+        stored_token = context.chat_data.get("broadcast_token")
         draft = context.chat_data.get("broadcast_draft")
-        if context.chat_data.get("step") != "broadcast_confirm" or not isinstance(draft, str) or not draft:
-            # A stale or repeated confirmation must never trigger another send.
+        if (
+            context.chat_data.get("step") != "broadcast_confirm"
+            or not isinstance(draft, str)
+            or not draft
+            or not isinstance(stored_token, str)
+            or not token
+            or not secrets.compare_digest(token, stored_token)
+        ):
+            # Stale buttons from older previews can never confirm a newer draft.
             return
 
-        # Reserve the action synchronously before the first await. A second
-        # callback sees broadcast_sending and cannot send the same draft twice.
+        # Reserve in-memory state synchronously, then claim the token in SQLite
+        # before any recipient send. The DB primary key prevents replay after
+        # process restarts as well as duplicate callback delivery.
         context.chat_data["step"] = "broadcast_sending"
-        context.chat_data.pop("broadcast_draft", None)
-        context.chat_data.pop("broadcast_recipient_count", None)
-        await q.edit_message_text("⏳ تأیید دریافت شد؛ ارسال پیام همگانی آغاز شد...")
+        for key in ("broadcast_draft", "broadcast_recipient_count", "broadcast_token"):
+            context.chat_data.pop(key, None)
 
         all_users = []
         sent = 0
         failed = 0
+        attempt_claimed = False
+        result_text = ""
         try:
             all_users = users_repo.list_unblocked_user_ids()
-            for uid in all_users:
-                ok = await safe_send_message(
-                    context.bot,
-                    chat_id=uid,
-                    text=f"📢  <b>پیام از ادمین</b>\n{SEP}\n\n{esc(draft)}",
-                    parse_mode=ParseMode.HTML,
-                )
-                if ok:
-                    sent += 1
-                else:
-                    failed += 1
-            prize_repo.insert_broadcast(user.id, draft, sent)
-            logger.info(f"Broadcast: sent={sent}/{len(all_users)} failed={failed} by={user.id}")
-            result_text = (
-                f"✅ پیام همگانی به <b>{sent}</b> از <b>{len(all_users)}</b> کاربر ارسال شد."
-                + (f"\n⚠️ ناموفق: <b>{failed}</b>" if failed else "")
+            attempt_claimed = broadcast_repo.start_attempt(
+                token, user.id, draft, len(all_users)
             )
-        except Exception:
-            logger.exception("BroadcastSendFailed")
+            if not attempt_claimed:
+                result_text = (
+                    "⚠️ این پیش‌نویس قبلاً ثبت یا تأیید شده است؛ "
+                    "برای جلوگیری از ارسال تکراری دوباره اجرا نمی‌شود."
+                )
+            else:
+                await q.edit_message_text("⏳ تأیید ثبت شد؛ ارسال پیام همگانی آغاز شد...")
+                try:
+                    for uid in all_users:
+                        ok = await safe_send_message(
+                            context.bot,
+                            chat_id=uid,
+                            text=f"📢  <b>پیام از ادمین</b>\n{SEP}\n\n{esc(draft)}",
+                            parse_mode=ParseMode.HTML,
+                        )
+                        if ok:
+                            sent += 1
+                        else:
+                            failed += 1
+                except Exception as error:
+                    logger.exception("BroadcastSendFailed")
+                    broadcast_repo.finish_attempt(
+                        token,
+                        status="interrupted",
+                        sent_count=sent,
+                        failed_count=failed,
+                        error=str(error),
+                    )
+                    result_text = (
+                        f"⚠️ ارسال با خطای غیرمنتظره متوقف شد.\n"
+                        f"ارسال موفق تا این لحظه: <b>{sent}</b> از <b>{len(all_users)}</b>.\n"
+                        "این درخواست دوباره اجرا نمی‌شود؛ برای ارسال تازه، پیش‌نویس جدید بساز."
+                    )
+                else:
+                    broadcast_repo.finish_attempt(
+                        token,
+                        status="completed",
+                        sent_count=sent,
+                        failed_count=failed,
+                    )
+                    try:
+                        prize_repo.insert_broadcast(user.id, draft, sent)
+                    except Exception:
+                        # Delivery is complete even if the legacy history insert fails.
+                        logger.exception("BroadcastHistoryInsertFailed")
+                    logger.info(
+                        f"Broadcast: sent={sent}/{len(all_users)} failed={failed} by={user.id}"
+                    )
+                    result_text = (
+                        f"✅ پیام همگانی به <b>{sent}</b> از <b>{len(all_users)}</b> کاربر ارسال شد."
+                        + (f"\n⚠️ ناموفق: <b>{failed}</b>" if failed else "")
+                    )
+        except Exception as error:
+            logger.exception("BroadcastAttemptFailed")
+            if attempt_claimed:
+                try:
+                    broadcast_repo.finish_attempt(
+                        token,
+                        status="interrupted",
+                        sent_count=sent,
+                        failed_count=failed,
+                        error=str(error),
+                    )
+                except Exception:
+                    logger.exception("BroadcastAttemptFinalizeFailed")
             result_text = (
-                f"⚠️ ارسال با خطای غیرمنتظره متوقف شد.\n"
-                f"ارسال موفق تا این لحظه: <b>{sent}</b> از <b>{len(all_users)}</b>.\n"
-                "برای جلوگیری از ارسال تکراری، این پیش‌نویس قابل تأیید مجدد نیست."
+                f"⚠️ اجرای پیام همگانی کامل نشد.\n"
+                f"ارسال موفق ثبت‌شده در این اجرا: <b>{sent}</b> از <b>{len(all_users)}</b>.\n"
+                "برای جلوگیری از ارسال تکراری، این درخواست دوباره اجرا نمی‌شود."
             )
         finally:
             context.chat_data.pop("step", None)
-            context.chat_data.pop("broadcast_draft", None)
-            context.chat_data.pop("broadcast_recipient_count", None)
+            for key in ("broadcast_draft", "broadcast_recipient_count", "broadcast_token"):
+                context.chat_data.pop(key, None)
 
         from signal_bot.keyboards.keyboards import admin_section_kb
         await q.edit_message_text(
