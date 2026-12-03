@@ -39,6 +39,7 @@ def _feature_group_keyboard():
         [btn("🎙️ منوی سیگنال‌دهنده", "adm_features_group_caller", "primary")],
         [btn("🏆 هاب رتبه‌بندی", "adm_features_group_ranking", "primary")],
         [btn("⚙️ ابزارهای پنل ادمین", "adm_features_group_admin", "primary")],
+        [btn("🧾 تاریخچه تغییرات", "adm_features_history", "primary")],
         [btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")],
     ]
     return InlineKeyboardMarkup(rows)
@@ -166,6 +167,60 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "یک بخش را انتخاب کن. می‌توانی نمایش یک دکمه را مخفی کنی یا عملکرد آن را جداگانه متوقف کنی.\n\n"
             "این تنظیم‌ها در دیتابیس مشترک بات و وب‌اپ ذخیره می‌شوند.",
             reply_markup=_feature_group_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data == "adm_features_history":
+        if not _superadmin_feature_access(user):
+            await q.edit_message_text("⛔️ مشاهده تاریخچه فقط برای سوپرادمین مجاز است.")
+            return
+        from signal_bot.site import feature_controls
+        try:
+            items = feature_controls.list_feature_history(20)
+        except feature_controls.FeatureControlUnavailable:
+            logger.exception("FeatureControlHistoryBotViewFailed")
+            await q.edit_message_text(
+                "تاریخچه تغییرات فعلاً در دسترس نیست؛ تنظیمات فعلی دست‌نخورده باقی مانده‌اند.",
+                reply_markup=_feature_group_keyboard(),
+            )
+            return
+
+        lines = [
+            "<b>🧾 تاریخچه تغییرات قابلیت‌ها</b>",
+            "آخرین ۲۰ تغییر ثبت‌شده — اطلاعات از گزارش ممیزی دیتابیس خوانده شده است.",
+            "",
+        ]
+        if not items:
+            lines.append("هنوز تغییری در قابلیت‌ها ثبت نشده است.")
+        else:
+            for entry in items:
+                details = entry.get("details") or {}
+                before = details.get("before") or {}
+                after = details.get("after") or {}
+                item = feature_controls.FEATURE_BY_KEY.get(entry.get("key"), {})
+                title = item.get("title") or entry.get("key") or "قابلیت نامشخص"
+                audience = details.get("audience") or "all"
+                before_text = (
+                    f"نمایش {'روشن' if before.get('visible') else 'خاموش'} / "
+                    f"اجرا {'روشن' if before.get('enabled') else 'خاموش'}"
+                )
+                after_text = (
+                    f"نمایش {'روشن' if after.get('visible') else 'خاموش'} / "
+                    f"اجرا {'روشن' if after.get('enabled') else 'خاموش'}"
+                )
+                lines.append(
+                    f"<b>{esc(title)}</b>\n"
+                    f"مخاطب: <code>{esc(audience)}</code> · مدیر: <code>{int(entry.get('updated_by') or 0)}</code>\n"
+                    f"{esc(before_text)} ← {esc(after_text)}\n"
+                    f"<i>{esc(entry.get('created_at') or '')}</i>"
+                )
+                lines.append("")
+        await q.edit_message_text(
+            "\n".join(lines),
+            reply_markup=InlineKeyboardMarkup([[
+                btn("🔙 بازگشت به مدیریت قابلیت‌ها", "adm_features", "primary")
+            ]]),
             parse_mode=ParseMode.HTML,
         )
         return

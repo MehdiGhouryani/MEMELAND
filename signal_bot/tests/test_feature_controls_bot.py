@@ -90,6 +90,13 @@ async def main_async():
         check("ورودی مدیریت قابلیت‌ها در بخش عملیات هم در دسترس است",
               "adm_features" in _callbacks(operations))
 
+        history_button = _callbacks(
+            admin_handlers.InlineKeyboardMarkup([]) if False else
+            admin_handlers._feature_group_keyboard()
+        )
+        check("دکمه تاریخچه در پنل مدیریت قابلیت‌ها وجود دارد",
+              "adm_features_history" in history_button)
+
         home_view = await _call("adm_features")
         check("سوپرادمین دسته‌بندی‌های قابلیت را می‌بیند",
               len(home_view.edits) == 1
@@ -98,6 +105,12 @@ async def main_async():
                   "adm_features_group_main", "adm_features_group_caller",
                   "adm_features_group_ranking", "adm_features_group_admin",
               })
+
+        history_view = await _call("adm_features_history")
+        check("تاریخچه تغییرات از داخل تلگرام قابل مشاهده است",
+              "تاریخچه تغییرات قابلیت‌ها" in history_view.last_text
+              and "سیگنال‌های فعال" in history_view.last_text
+              and str(SUPERADMIN) in history_view.last_text)
 
         group_view = await _call("adm_features_group_main")
         callbacks = _callbacks(group_view.last_markup)

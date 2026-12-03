@@ -519,6 +519,7 @@ CALLBACK_FEATURE_MAP = {
     "adm_newseason": "bot.admin.season_controls",
     "adm_help": "bot.admin.help",
     "adm_features": "bot.admin.feature_controls",
+    "adm_features_history": "bot.admin.feature_controls",
     "menu_admin": "bot.main.admin_panel",
 }
 CALLBACK_FEATURE_PREFIXES = (
