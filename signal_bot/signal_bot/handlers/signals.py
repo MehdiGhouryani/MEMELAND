@@ -408,13 +408,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
-    from signal_bot.site.feature_controls import is_enabled
-    if not is_enabled("bot.main.submit_signal"):
-        context.chat_data.pop("signal_step", None)
-        context.chat_data.pop("step", None)
-        await update.message.reply_text("⏸ ثبت سیگنال در حال حاضر توسط مدیر غیرفعال شده است.")
-        return
-
     if update.effective_chat.type != "private":
         # فلوی دکمه‌محور Full Signal دیگه تو گروه اصلاً فعال نمی‌شه (منو فقط
         # دایرکته)، پس یه عکسِ بی‌ربط تو گروه (بدون کپشن /fullsignal) فقط
@@ -423,6 +416,13 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if context.chat_data.get("signal_step") != "full_content":
         await update.message.reply_text("برای ثبت سیگنال، اول از منو «📡 ثبت سیگنال» رو بزن.")
+        return
+
+    from signal_bot.site.feature_controls import is_enabled
+    if not is_enabled("bot.main.submit_signal"):
+        context.chat_data.pop("signal_step", None)
+        context.chat_data.pop("step", None)
+        await update.message.reply_text("⏸ ثبت سیگنال در حال حاضر توسط مدیر غیرفعال شده است.")
         return
 
     try:

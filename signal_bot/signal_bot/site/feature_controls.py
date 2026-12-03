@@ -521,6 +521,7 @@ CALLBACK_FEATURE_MAP = {
     "adm_features": "bot.admin.feature_controls",
     "adm_features_history": "bot.admin.feature_controls",
     "menu_admin": "bot.main.admin_panel",
+    "feature_disabled_bot_main_webapp": "bot.main.webapp",
 }
 CALLBACK_FEATURE_PREFIXES = (
     ("adm_vip_", "bot.admin.vip"),

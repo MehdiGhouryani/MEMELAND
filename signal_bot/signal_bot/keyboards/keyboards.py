@@ -54,9 +54,17 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
                 "menu_leader", "primary"
             )])
 
+    webapp_state = snapshot.get("bot.main.webapp")
     if SITE_URL and _feature_visible(snapshot, "bot.main.webapp"):
-        label = _feature_label(snapshot, "bot.main.webapp", "🌐  ورود به Memeland Hub")
-        rows.append([InlineKeyboardButton(label, web_app=WebAppInfo(url=SITE_URL))])
+        if webapp_state is not None and not webapp_state["enabled"]:
+            rows.append([btn(
+                "⏸  ورود به Memeland Hub (موقتاً غیرفعال)",
+                "feature_disabled_bot_main_webapp",
+                "primary",
+            )])
+        else:
+            label = "🌐  ورود به Memeland Hub"
+            rows.append([InlineKeyboardButton(label, web_app=WebAppInfo(url=SITE_URL))])
 
     ordinary = (
         ("bot.main.profile", "👤  پروفایل و آمار", "menu_profile", "primary"),

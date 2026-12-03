@@ -172,6 +172,29 @@ async def main_async():
         check("دکمه VIP Helper هم با کنترل نمایش قابل‌پنهان‌سازی است",
               "adm_pending" not in helper_menu)
 
+        from signal_bot.keyboards import keyboards as keyboard_module
+        old_site_url = keyboard_module.SITE_URL
+        keyboard_module.SITE_URL = "https://example.com"
+        try:
+            feature_controls.update_feature_control(
+                "bot.main.webapp", enabled=False, updated_by=SUPERADMIN,
+                expected_version=0,
+            )
+            disabled_web_menu = main_menu_kb()
+            web_buttons = [
+                button for row in disabled_web_menu.inline_keyboard for button in row
+            ]
+            check("خاموش‌کردن WebApp، دکمه را به مسیر بی‌اثر تبدیل می‌کند",
+                  any(getattr(button, "callback_data", None) == "feature_disabled_bot_main_webapp"
+                      for button in web_buttons)
+                  and not any(getattr(button, "web_app", None) for button in web_buttons))
+            feature_controls.update_feature_control(
+                "bot.main.webapp", enabled=True, updated_by=SUPERADMIN,
+                expected_version=1,
+            )
+        finally:
+            keyboard_module.SITE_URL = old_site_url
+
         # Re-enable visibility but disable execution, then prove the shared guard blocks old callbacks.
         feature_controls.update_feature_control(
             "bot.main.active_signals", visible=True, updated_by=SUPERADMIN,
