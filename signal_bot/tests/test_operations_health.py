@@ -93,8 +93,10 @@ async def main_async() -> None:
             body = await response.json()
             serialized = json.dumps(body, ensure_ascii=False)
             check("verified superadmin receives HTTP 200", response.status == 200)
-            check("response is private and not cacheable",
-                  response.headers.get("Cache-Control") == "no-store")
+            cache_control = response.headers.get("Cache-Control", "").lower()
+            check("response uses private no-store cache policy",
+                  "no-store" in cache_control and "private" in cache_control
+                  and "no-cache" in cache_control)
             check("all SQLite components are represented without file paths",
                   set(body.get("databases", {})) == {"bot_db", "site_db", "notify_db"}
                   and all(value == "ok" for value in body["databases"].values())
