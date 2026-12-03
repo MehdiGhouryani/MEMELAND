@@ -90,10 +90,7 @@ async def main_async():
         check("ورودی مدیریت قابلیت‌ها در بخش عملیات هم در دسترس است",
               "adm_features" in _callbacks(operations))
 
-        history_button = _callbacks(
-            admin_handlers.InlineKeyboardMarkup([]) if False else
-            admin_handlers._feature_group_keyboard()
-        )
+        history_button = _callbacks(admin_handlers._feature_group_keyboard())
         check("دکمه تاریخچه در پنل مدیریت قابلیت‌ها وجود دارد",
               "adm_features_history" in history_button)
 
@@ -111,6 +108,10 @@ async def main_async():
               "تاریخچه تغییرات قابلیت‌ها" in history_view.last_text
               and "سیگنال‌های فعال" in history_view.last_text
               and str(SUPERADMIN) in history_view.last_text)
+        history_staff = await _call("adm_features_history", user_id=STAFF_ADMIN)
+        check("مشاهده تاریخچه نیز فقط برای سوپرادمین مجاز است",
+              len(history_staff.edits) == 1
+              and "فقط برای سوپرادمین" in history_staff.last_text)
 
         group_view = await _call("adm_features_group_main")
         callbacks = _callbacks(group_view.last_markup)
