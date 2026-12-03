@@ -392,9 +392,9 @@ const App = {
     const tabs = ['signals', 'leaderboard', 'academy', 'profile'];
     const available = [];
     tabs.forEach((tabName) => {
-      const key = \`web.nav.\${tabName}\`;
+      const key = `web.nav.${tabName}`;
       const control = this.state.featureControls?.[key] || {};
-      const button = document.querySelector(\`.bottom-nav .nav-btn[data-tab-name="\${tabName}"]\`);
+      const button = document.querySelector(`.bottom-nav .nav-btn[data-tab-name="${tabName}"]`);
       if (button) {
         const visible = control.visible !== false;
         const enabled = control.enabled !== false;
@@ -414,7 +414,7 @@ const App = {
   },
 
   switchTab(tabName) {
-    const control = this.state.featureControls?.[\`web.nav.\${tabName}\`];
+    const control = this.state.featureControls?.[`web.nav.${tabName}`];
     if (control && (control.visible === false || control.enabled === false)) {
       this.haptic('error');
       if (window.logEvent) {

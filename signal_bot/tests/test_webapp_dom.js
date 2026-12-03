@@ -204,7 +204,7 @@ async function t28_web_navigation_feature_controls() {
     })
   });
   await settle();
-  const nav = (tab) => w.document.querySelector(\`.bottom-nav .nav-btn[data-tab-name="\${tab}"]\`);
+  const nav = (tab) => w.document.querySelector(`.bottom-nav .nav-btn[data-tab-name="${tab}"]`);
   check('snapshot وضعیت تب‌ها از API خوانده می‌شود',
         requests.some(r => r.method === 'GET' && r.url.includes('/site/features/public')));
   check('تب مخفی از نوار پایین حذف می‌شود',

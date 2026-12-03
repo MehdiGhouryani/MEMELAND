@@ -201,6 +201,32 @@ def main() -> None:
               and member_history.get("details", {}).get("before", {}).get("enabled") is True
               and member_history.get("details", {}).get("after", {}).get("enabled") is False)
 
+        # The web navigation must always retain at least one reachable destination.
+        controls.update_feature_control(
+            "web.nav.leaderboard", visible=False, updated_by=ADMIN_ID,
+            expected_version=0,
+        )
+        controls.update_feature_control(
+            "web.nav.academy", enabled=False, updated_by=ADMIN_ID,
+            expected_version=0,
+        )
+        controls.update_feature_control(
+            "web.nav.profile", enabled=False, updated_by=ADMIN_ID,
+            expected_version=1,
+        )
+        check("پنهان‌کردن تب لیدربورد، API آن را فعال باقی می‌گذارد",
+              controls.is_enabled("web.nav.leaderboard") is True)
+        expect_error(
+            controls.FeatureControlValidationError,
+            lambda: controls.update_feature_control(
+                "web.nav.signals", enabled=False,
+                updated_by=ADMIN_ID, expected_version=0,
+            ),
+            "آخرین تب قابل‌دسترسی وب‌اپ قابل‌غیرفعال‌سازی نیست",
+        )
+        check("پس از رد تغییر، آخرین تب همچنان فعال است",
+              controls.is_enabled("web.nav.signals") is True)
+
         # The feature write and audit insert must share one transaction.
         conn = site_db.get_db()
         try:

@@ -1422,29 +1422,29 @@ const Modals = {
       const version = Number.isInteger(item.version) && item.version >= 0 ? item.version : 0;
       const visible = item.visible !== false;
       const enabled = item.enabled !== false;
-      return \`
+      return `
         <article class="card" style="padding:14px; margin:0 0 10px; text-align:right;">
           <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
             <div style="min-width:0;">
-              <div style="font-size:13px; font-weight:700;">\${title}</div>
-              <div style="margin-top:5px; color:var(--text-muted); font-size:11px; line-height:1.8;">\${description}</div>
+              <div style="font-size:13px; font-weight:700;">${title}</div>
+              <div style="margin-top:5px; color:var(--text-muted); font-size:11px; line-height:1.8;">${description}</div>
             </div>
-            <span style="font-size:10px; color:var(--text-muted); white-space:nowrap;">v\${version}</span>
+            <span style="font-size:10px; color:var(--text-muted); white-space:nowrap;">v${version}</span>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:7px; margin-top:12px;">
             <button class="btn btn-secondary" style="flex:1; min-width:112px; min-height:42px;"
-              onclick="Modals.toggleWebFeatureControl('\${safeKey}','visible',\${!visible},\${version})">
-              \${visible ? '👁 مخفی‌کردن تب' : '👁 نمایش تب'}
+              onclick="Modals.toggleWebFeatureControl('${safeKey}','visible',${!visible},${version})">
+              ${visible ? '👁 مخفی‌کردن تب' : '👁 نمایش تب'}
             </button>
-            <button class="btn \${enabled ? 'btn-secondary' : 'btn-primary'}" style="flex:1; min-width:112px; min-height:42px;"
-              onclick="Modals.toggleWebFeatureControl('\${safeKey}','enabled',\${!enabled},\${version})">
-              \${enabled ? '⏸ غیرفعال‌کردن' : '▶ فعال‌کردن'}
+            <button class="btn ${enabled ? 'btn-secondary' : 'btn-primary'}" style="flex:1; min-width:112px; min-height:42px;"
+              onclick="Modals.toggleWebFeatureControl('${safeKey}','enabled',${!enabled},${version})">
+              ${enabled ? '⏸ غیرفعال‌کردن' : '▶ فعال‌کردن'}
             </button>
           </div>
           <div style="margin-top:8px; font-size:11px; color:var(--text-muted);">
-            نمایش: \${visible ? '✅ قابل‌مشاهده' : '🚫 پنهان'} · عملکرد: \${enabled ? '🟢 فعال' : '⏸ متوقف'}
+            نمایش: ${visible ? '✅ قابل‌مشاهده' : '🚫 پنهان'} · عملکرد: ${enabled ? '🟢 فعال' : '⏸ متوقف'}
           </div>
-        </article>\`;
+        </article>`;
     }).join('');
 
     target.style.textAlign = 'right';
