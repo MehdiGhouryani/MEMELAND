@@ -41,7 +41,40 @@ def expect_error(error_type, callback, name: str) -> None:
 def main() -> None:
     original_get_db = controls.get_db
     try:
+        # Simulate the first registry schema so the in-place upgrade is covered.
+        conn = site_db.get_db()
+        try:
+            conn.execute("""CREATE TABLE feature_controls(
+                feature_key TEXT NOT NULL,
+                audience TEXT NOT NULL DEFAULT 'all',
+                visible INTEGER NOT NULL CHECK(visible IN (0, 1)),
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+                updated_at TEXT NOT NULL,
+                updated_by INTEGER NOT NULL,
+                PRIMARY KEY(feature_key, audience)
+            )""")
+            conn.execute(
+                "INSERT INTO feature_controls VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("web.nav.profile", "all", 0, 1, 1, "2026-12-03T00:00:00+00:00", ADMIN_ID),
+            )
+            conn.commit()
+        finally:
+            conn.close()
         site_db.init_db()
+        conn = site_db.get_db()
+        try:
+            columns = {
+                row[1]: row for row in conn.execute("PRAGMA table_info(feature_controls)")
+            }
+            preserved = conn.execute(
+                "SELECT visible, enabled FROM feature_controls WHERE feature_key='web.nav.profile'"
+            ).fetchone()
+            check("مهاجرت جدول قدیمی ستون‌های قابل‌ارث‌بری را فعال می‌کند",
+                  columns["visible"][3] == 0 and columns["enabled"][3] == 0)
+            check("مهاجرت مقادیر موجود را حفظ می‌کند", preserved == (0, 1))
+        finally:
+            conn.close()
         check("کاتالوگ کلید یکتا دارد",
               len(controls.FEATURE_BY_KEY) == len(controls.FEATURE_CATALOG))
 
@@ -147,11 +180,15 @@ def main() -> None:
         )
 
         history = controls.list_feature_history(10)
-        check("برای هر تغییر موفق سابقه ثبت شده است",
+        member_history = next(
+            (item for item in history if item["details"].get("audience") == "member"),
+            {},
+        )
+        check("برای هر تغییر موفق سابقه با actor و before/after ذخیره می‌شود",
               len(history) == 3
-              and history[0]["updated_by"] == ADMIN_ID
-              and history[0]["details"]["before"]["enabled"] is True
-              and history[0]["details"]["after"]["enabled"] is False)
+              and member_history.get("updated_by") == ADMIN_ID
+              and member_history.get("details", {}).get("before", {}).get("enabled") is True
+              and member_history.get("details", {}).get("after", {}).get("enabled") is False)
 
         # The feature write and audit insert must share one transaction.
         conn = site_db.get_db()

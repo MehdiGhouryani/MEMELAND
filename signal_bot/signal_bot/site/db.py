@@ -219,6 +219,35 @@ def init_db():
         updated_by INTEGER NOT NULL,
         PRIMARY KEY(feature_key, audience)
     )""")
+    # Upgrade the short-lived initial schema from early rollout revisions:
+    # NULL is required to represent "inherit this field from the global scope".
+    feature_columns = {
+        row[1]: row for row in c.execute("PRAGMA table_info(feature_controls)").fetchall()
+    }
+    if (
+        feature_columns.get("visible", (None, None, None, 0))[3]
+        or feature_columns.get("enabled", (None, None, None, 0))[3]
+    ):
+        c.execute("DROP INDEX IF EXISTS idx_feature_controls_audience")
+        c.execute("ALTER TABLE feature_controls RENAME TO feature_controls_legacy_notnull")
+        c.execute("""CREATE TABLE feature_controls(
+            feature_key TEXT NOT NULL,
+            audience TEXT NOT NULL DEFAULT 'all',
+            visible INTEGER CHECK(visible IS NULL OR visible IN (0, 1)),
+            enabled INTEGER CHECK(enabled IS NULL OR enabled IN (0, 1)),
+            version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+            updated_at TEXT NOT NULL,
+            updated_by INTEGER NOT NULL,
+            PRIMARY KEY(feature_key, audience)
+        )""")
+        c.execute("""
+            INSERT INTO feature_controls(
+                feature_key, audience, visible, enabled, version, updated_at, updated_by
+            )
+            SELECT feature_key, audience, visible, enabled, version, updated_at, updated_by
+              FROM feature_controls_legacy_notnull
+        """)
+        c.execute("DROP TABLE feature_controls_legacy_notnull")
     c.execute("CREATE INDEX IF NOT EXISTS idx_feature_controls_audience ON feature_controls(audience, feature_key)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_admin_action_log_action_created ON admin_action_log(action, created_at)")
 
