@@ -174,6 +174,43 @@ async def main_async():
             common_handlers.access.is_admin = old_admin_check
             common_handlers.access.is_vip_helper = old_helper_check
 
+        # A pending text step must not continue after its feature is disabled.
+        from signal_bot.handlers import text_router as text_router_handlers
+        old_blocked_router = text_router_handlers.users_repo.is_blocked
+        old_admin_router = text_router_handlers.site_auth._is_admin
+        old_handler = text_router_handlers.STEP_HANDLERS["broadcast"]
+        dispatched = []
+        text_router_handlers.users_repo.is_blocked = lambda _uid: False
+        text_router_handlers.site_auth._is_admin = lambda _uid: False
+        text_router_handlers.STEP_HANDLERS["broadcast"] = (
+            lambda *args: dispatched.append(True)
+        )
+        try:
+            feature_controls.update_feature_control(
+                "bot.admin.broadcast", enabled=False, updated_by=SUPERADMIN,
+                expected_version=0,
+            )
+            class FakeMessage:
+                text = "confirm"
+                replies = []
+                async def reply_text(self, text):
+                    self.replies.append(text)
+            msg = FakeMessage()
+            router_update = SimpleNamespace(
+                effective_user=SimpleNamespace(id=1234, username="member", full_name="Member"),
+                message=msg,
+            )
+            router_context = SimpleNamespace(chat_data={"step": "broadcast"})
+            import asyncio
+            asyncio.run(text_router_handlers.text_handler(router_update, router_context))
+            check("متنِ مرحله‌ی همگانی پس از خاموش‌شدن قابلیت اجرا نمی‌شود",
+                  not dispatched and "step" not in router_context.chat_data
+                  and msg.replies and "غیرفعال" in msg.replies[-1])
+        finally:
+            text_router_handlers.users_repo.is_blocked = old_blocked_router
+            text_router_handlers.site_auth._is_admin = old_admin_router
+            text_router_handlers.STEP_HANDLERS["broadcast"] = old_handler
+
         staff_view = await _call("adm_features", user_id=STAFF_ADMIN, forced_admin=True)
         check("حتی با ورود به مسیر callback، ادمین دیتابیسی به مدیریت قابلیت‌ها دسترسی ندارد",
               len(staff_view.edits) == 1

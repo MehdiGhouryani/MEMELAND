@@ -50,6 +50,16 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     step = context.chat_data.get("signal_step") or context.chat_data.get("step")
     text = update.message.text.strip()
 
+    from signal_bot.site import feature_controls
+    feature_key = feature_controls.feature_key_for_step(step)
+    if feature_key and not feature_controls.is_enabled(feature_key):
+        context.chat_data.pop("signal_step", None)
+        context.chat_data.pop("step", None)
+        await update.message.reply_text(
+            "⏸ این عملیات توسط مدیر غیرفعال شده است. مرحله‌ی نیمه‌تمام بسته شد."
+        )
+        return
+
     handler_fn = STEP_HANDLERS.get(step)
     if handler_fn:
         await handler_fn(update, context, user, text)

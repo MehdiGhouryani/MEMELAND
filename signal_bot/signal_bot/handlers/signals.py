@@ -435,8 +435,19 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _submit_signal(q_or_msg, context, user, signal_type: str):
     """ثبت نهایی سیگنال (Full یا Fast) در دیتابیس + اطلاع به کاربر و Admin/VIP Helper."""
+    from signal_bot.site import feature_controls
     d     = context.chat_data
     is_cb = hasattr(q_or_msg, "edit_message_text")
+
+    if not feature_controls.is_enabled("bot.main.submit_signal"):
+        context.chat_data.pop("signal_step", None)
+        context.chat_data.pop("step", None)
+        rejection = "⏸ ثبت سیگنال در حال حاضر توسط مدیر غیرفعال شده است."
+        if is_cb:
+            await q_or_msg.edit_message_text(rejection)
+        else:
+            await q_or_msg.reply_text(rejection)
+        return
 
     try:
         signal_id = signals_repo.insert_signal(

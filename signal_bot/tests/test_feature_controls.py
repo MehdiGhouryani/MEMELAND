@@ -77,6 +77,14 @@ def main() -> None:
             conn.close()
         check("کاتالوگ کلید یکتا دارد",
               len(controls.FEATURE_BY_KEY) == len(controls.FEATURE_CATALOG))
+        check("callbackهای زیرمنو هم به قابلیت صحیح وصل هستند",
+              controls.feature_key_for_callback("myresult_123") == "bot.caller.report_result"
+              and controls.feature_key_for_callback("notif_email") == "bot.main.notifications"
+              and controls.feature_key_for_callback("role_1_vip") == "bot.admin.manage_users")
+        check("فرم‌های متنی و دستورهای مستقیم به قابلیت متصل هستند",
+              controls.feature_key_for_step("broadcast_confirm") == "bot.admin.broadcast"
+              and controls.feature_key_for_step("full_content") == "bot.main.submit_signal"
+              and controls.feature_key_for_command("/fastcall@MemelandBot") == "bot.main.submit_signal")
 
         defaults = controls.list_features("all")
         active = next(x for x in defaults if x["key"] == "bot.main.active_signals")

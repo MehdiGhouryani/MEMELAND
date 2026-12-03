@@ -493,6 +493,7 @@ CALLBACK_FEATURE_MAP = {
     "menu_activesignals": "bot.main.active_signals",
     "menu_leader": "bot.main.ranking",
     "menu_profile": "bot.main.profile",
+    "menu_profile_details": "bot.main.profile",
     "menu_stats": "bot.main.profile",
     "menu_signal": "bot.main.submit_signal",
     "sigtype_full": "bot.main.submit_signal",
@@ -524,8 +525,24 @@ CALLBACK_FEATURE_PREFIXES = (
     ("adm_vip_", "bot.admin.vip"),
     ("approve_", "bot.admin.pending_signals"),
     ("reject_", "bot.admin.pending_signals"),
+    ("mysig_", "bot.caller.my_signals"),
+    ("myresult_", "bot.caller.report_result"),
+    ("selfresult_", "bot.caller.report_result"),
     ("setresult_", "bot.admin.signal_results"),
     ("fixresult_", "bot.admin.fix_signal_results"),
+    ("setpts_", "bot.admin.manage_users"),
+    ("setrole_", "bot.admin.manage_users"),
+    ("role_", "bot.admin.manage_users"),
+    ("block_", "bot.admin.manage_users"),
+    ("unblock_", "bot.admin.manage_users"),
+    ("grantreward_", "bot.admin.manage_users"),
+    ("vip_add_", "bot.admin.vip"),
+    ("vip_remove_", "bot.admin.vip"),
+    ("leader_", "bot.ranking.leaderboard"),
+    ("notif_", "bot.main.notifications"),
+    ("ch_", "bot.main.submit_signal"),
+    ("risk_", "bot.main.submit_signal"),
+    ("dir_", "bot.main.submit_signal"),
 )
 
 
@@ -539,3 +556,39 @@ def feature_key_for_callback(callback_data: str | None) -> str | None:
         if data.startswith(prefix):
             return feature_key
     return None
+
+
+STEP_FEATURE_MAP = {
+    "full_content": "bot.main.submit_signal",
+    "fast_coin": "bot.main.submit_signal",
+    "broadcast": "bot.admin.broadcast",
+    "broadcast_confirm": "bot.admin.broadcast",
+    "find_user": "bot.admin.manage_users",
+    "set_pts": "bot.admin.manage_users",
+    "grant_reward": "bot.admin.manage_users",
+    "endseason_confirm": "bot.admin.season_controls",
+    "admin_fix_result_id": "bot.admin.fix_signal_results",
+    "vip_grant_input": "bot.admin.vip",
+    "vip_extend_input": "bot.admin.vip",
+    "vip_search_input": "bot.admin.vip",
+}
+
+COMMAND_FEATURE_MAP = {
+    "fastcall": "bot.main.submit_signal",
+    "fullsignal": "bot.main.submit_signal",
+    "notifications": "bot.main.notifications",
+    "vip_grant": "bot.admin.vip",
+    "vip_extend": "bot.admin.vip",
+    "vip_revoke": "bot.admin.vip",
+    "vip_list": "bot.admin.vip",
+    "vip_invite": "bot.admin.vip",
+}
+
+
+def feature_key_for_step(step: str | None) -> str | None:
+    return STEP_FEATURE_MAP.get(str(step or ""))
+
+
+def feature_key_for_command(command: str | None) -> str | None:
+    normalized = str(command or "").strip().lstrip("/").split("@", 1)[0].lower()
+    return COMMAND_FEATURE_MAP.get(normalized)
