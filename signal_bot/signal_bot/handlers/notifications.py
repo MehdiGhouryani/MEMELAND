@@ -105,6 +105,10 @@ async def _show_panel(q_or_msg, user_id: int, *, edit: bool):
 
 
 async def notifications_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from signal_bot.site.feature_controls import is_enabled
+    if not is_enabled("bot.main.notifications"):
+        await update.message.reply_text("⏸ بخش اعلان‌ها در حال حاضر توسط مدیر غیرفعال شده است.")
+        return
     user = update.effective_user
     if update.effective_chat.type != "private":
         await update.message.reply_text("🔔 تنظیم اعلان‌ها فقط در دایرکت بات ممکن است — /notifications")

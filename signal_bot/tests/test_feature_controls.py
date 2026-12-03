@@ -84,7 +84,10 @@ def main() -> None:
         check("فرم‌های متنی و دستورهای مستقیم به قابلیت متصل هستند",
               controls.feature_key_for_step("broadcast_confirm") == "bot.admin.broadcast"
               and controls.feature_key_for_step("full_content") == "bot.main.submit_signal"
-              and controls.feature_key_for_command("/fastcall@MemelandBot") == "bot.main.submit_signal")
+              and controls.feature_key_for_command("/fastcall@MemelandBot") == "bot.main.submit_signal"
+              and controls.feature_key_for_command("vip_grant") == "bot.admin.vip"
+              and controls.feature_key_for_command("/notifications") == "bot.main.notifications"
+              and controls.feature_key_for_callback("adm_newseason") == "bot.admin.season_controls")
 
         defaults = controls.list_features("all")
         active = next(x for x in defaults if x["key"] == "bot.main.active_signals")

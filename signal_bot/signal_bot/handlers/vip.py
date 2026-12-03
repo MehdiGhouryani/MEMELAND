@@ -14,6 +14,17 @@ from signal_bot.keyboards.keyboards import btn
 from signal_bot.utils import esc
 
 
+async def _require_vip_feature(update: Update) -> bool:
+    """Honor the central VIP kill switch for both callbacks and direct commands."""
+    from signal_bot.site.feature_controls import is_enabled
+    if is_enabled("bot.admin.vip"):
+        return True
+    message = update.effective_message
+    if message:
+        await message.reply_text("⏸ مدیریت اشتراک VIP در حال حاضر توسط مدیر غیرفعال شده است.")
+    return False
+
+
 def _admin_id(update: Update):
     """اعتبارسنجی با همان فهرست مدیران مشترک بات و وب‌اپ."""
     user = update.effective_user
@@ -47,6 +58,9 @@ def _membership_label(item):
 
 
 async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_vip_feature(update):
+        return
+
     admin_id = _admin_id(update)
     if admin_id is None:
         await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
@@ -78,6 +92,9 @@ async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_vip_feature(update):
+        return
+
     admin_id = _admin_id(update)
     if admin_id is None:
         await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
@@ -109,6 +126,9 @@ async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_vip_feature(update):
+        return
+
     admin_id = _admin_id(update)
     if admin_id is None:
         await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
@@ -139,6 +159,9 @@ async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_vip_feature(update):
+        return
+
     if _admin_id(update) is None:
         await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
@@ -162,6 +185,9 @@ async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def vip_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_vip_feature(update):
+        return
+
     """صدور/ارسال مجدد لینک دعوت برای یک عضویت فعال."""
     admin_id = _admin_id(update)
     if admin_id is None:
