@@ -226,7 +226,7 @@ async def vip_expiry_job(context: ContextTypes.DEFAULT_TYPE):
         display_name = await _vip_display_name(context.bot, telegram_id) if admin_ids else None
 
         grace_hours = max(0, int(settings.VIP_GRACE_HOURS))
-        user_text = "اشتراک VIP شما به پایان رسیده است."
+        user_text = "زمان پایان اشتراک VIP شما فرا رسیده است."
         if grace_hours:
             user_text += (
                 f"\nمهلت نهایی‌سازی دسترسی گروه: {grace_hours} ساعت."

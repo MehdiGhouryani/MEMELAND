@@ -6,15 +6,22 @@ from telegram.ext import ContextTypes
 
 from signal_bot.config import settings
 from signal_bot.site import vip
+from signal_bot.site import auth as site_auth
 from signal_bot.services import vip_group
 from signal_bot.logger import logger
 
 
 def _admin_id(update: Update):
+    """اعتبارسنجی با همان فهرست مدیران مشترک بات و وب‌اپ."""
     user = update.effective_user
-    if not user or user.id not in settings.ADMIN_IDS:
+    if not user:
         return None
-    return user.id
+    try:
+        allowed_admins = site_auth.get_admin_ids()
+    except Exception:
+        # در صورت خرابی یکی از دیتابیس‌ها، فقط سوپرادمین ENV مجاز بماند.
+        allowed_admins = settings.ADMIN_IDS
+    return user.id if user.id in allowed_admins else None
 
 
 def _date_label(value):
@@ -39,7 +46,7 @@ def _membership_label(item):
 async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
     admin_id = _admin_id(update)
     if admin_id is None:
-        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
     if len(context.args or []) != 2:
         await update.effective_message.reply_text("فرمت: /vip_grant <telegram_id> <days>")
@@ -70,7 +77,7 @@ async def vip_grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     admin_id = _admin_id(update)
     if admin_id is None:
-        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
     if len(context.args or []) != 2:
         await update.effective_message.reply_text("فرمت: /vip_extend <telegram_id> <days>")
@@ -101,7 +108,7 @@ async def vip_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
     admin_id = _admin_id(update)
     if admin_id is None:
-        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
     if len(context.args or []) != 1:
         await update.effective_message.reply_text("فرمت: /vip_revoke <telegram_id>")
@@ -130,7 +137,7 @@ async def vip_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def vip_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if _admin_id(update) is None:
-        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
     try:
         items = vip.list_active()
@@ -155,7 +162,7 @@ async def vip_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """صدور/ارسال مجدد لینک دعوت برای یک عضویت فعال."""
     admin_id = _admin_id(update)
     if admin_id is None:
-        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین اصلی.")
+        await update.effective_message.reply_text("⛔️ دسترسی فقط برای ادمین سامانه.")
         return
     if len(context.args or []) != 1:
         await update.effective_message.reply_text("فرمت: /vip_invite <telegram_id>")

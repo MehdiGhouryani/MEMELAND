@@ -876,12 +876,21 @@ def extend(telegram_id: int, days: int, granted_by: int):
         _insert_event(conn, current["id"], uid, "renewed",
                       detail=f"new_membership_id={new_id}; {detail}",
                       actor=admin_id, created_at=now_text)
-        # اگر جاب در فاصله‌ی پایان دوره تا تمدید اجرا نشده باشد، اعلان قدیمی
-        # نباید بعد از تمدید موفق برای عضو/مدیر ارسال شود.
-        _insert_event(
-            conn, current["id"], uid, "expiry_notifications_superseded",
-            detail=f"renewed_to={new_id}", actor=admin_id, created_at=now_text,
-        )
+        # فقط اعلان واقعاً صف‌شده و هنوز تکمیل‌نشده را supersede می‌کنیم تا
+        # تاریخچه برای تمدیدهای عادی، رویداد لغوِ بی‌دلیل نمایش ندهد.
+        pending_expiry = conn.execute(
+            "SELECT 1 FROM vip_events AS pending "
+            "WHERE pending.membership_id=? AND pending.event='expiry_notification_pending' "
+            "AND NOT EXISTS (SELECT 1 FROM vip_events AS completed "
+            "WHERE completed.membership_id=pending.membership_id "
+            "AND completed.event='expiry_notifications_complete') LIMIT 1",
+            (current["id"],),
+        ).fetchone()
+        if pending_expiry:
+            _insert_event(
+                conn, current["id"], uid, "expiry_notifications_superseded",
+                detail=f"renewed_to={new_id}", actor=admin_id, created_at=now_text,
+            )
         _insert_event(conn, new_id, uid, "granted",
                       detail=f"renewal_of={current['id']}; days={duration_days}",
                       actor=admin_id, created_at=now_text)

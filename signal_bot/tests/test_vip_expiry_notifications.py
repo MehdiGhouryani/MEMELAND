@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from signal_bot.config import settings
 from signal_bot.site import auth, vip
+from signal_bot.handlers import vip as vip_handlers
 from signal_bot.site.db import get_db as get_site_db
 from signal_bot.db.connection import get_db as get_bot_db
 from signal_bot.jobs import scheduled
@@ -95,6 +96,14 @@ def main() -> None:
               set(admin_ids) == {910000001, 910000002, 910000003})
         check("VIP Helper به‌اشتباه گیرنده اعلان ادمین نیست",
               910000004 not in admin_ids and 910000005 not in admin_ids)
+        check("دستورات VIP بات هم ادمین دیتابیسی وب را می‌پذیرند",
+              vip_handlers._admin_id(SimpleNamespace(
+                  effective_user=SimpleNamespace(id=910000002)
+              )) == 910000002)
+        check("دستورات VIP بات به VIP Helper دسترسی مدیریت نمی‌دهند",
+              vip_handlers._admin_id(SimpleNamespace(
+                  effective_user=SimpleNamespace(id=910000004)
+              )) is None)
 
         now = datetime.now(timezone.utc)
         expiry = now - timedelta(hours=1)
@@ -176,12 +185,14 @@ def main() -> None:
             conn.commit()
         finally:
             conn.close()
-        vip.expire_due_memberships(now=datetime.now(timezone.utc))
+        renewed = vip.extend(renewed_uid, 30, granted_by=910000001)
         check("تمدید موفق، اعلان انقضای دوره قبلی را از صف خارج می‌کند",
               not any(item["id"] == renewed_member["id"]
                       for item in vip.list_pending_expiry_notifications()))
+        check("برای دوره قدیمی رویداد لغو اعلان ثبت شد",
+              vip.has_event(renewed_member["id"], "expiry_notifications_superseded"))
         check("بعد از تمدید، دوره جدید فعال است",
-              vip.get_active(renewed_uid)["status"] == "active")
+              vip.get_active(renewed_uid)["id"] == renewed["id"])
 
         # Grace controls group/status finalization only.
         final_now = expiry + timedelta(hours=7)
