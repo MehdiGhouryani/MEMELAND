@@ -160,7 +160,7 @@ async def start_private_chat_resets_pending_state() -> None:
         for obj, attr, value in patches:
             setattr(obj, attr, value)
 
-        await common.start(update, SimpleNamespace())
+        await common.start(update, context)
 
         check(
             "دستور /start در دایرکت تمام state نیمه‌کاره را پاک می‌کند",
