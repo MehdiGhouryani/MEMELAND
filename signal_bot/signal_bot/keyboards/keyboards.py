@@ -112,21 +112,45 @@ def direction_kb():
 
 
 def admin_kb():
+    """پنل سطح اول ادمین؛ عملیات حذف نشده‌اند و در چهار بخش موضوعی قرار دارند."""
     return InlineKeyboardMarkup([
-        [btn("📋 سیگنال‌های در انتظار","adm_pending","primary"),
-         btn("🎯 ثبت نتیجه",           "adm_result", "success")],
-        [btn("🔧 اصلاح نتیجه (با شماره)","adm_fixresult","primary")],
-        [btn("💰 واریزهای اخیر",      "adm_donations","primary"),
-         btn("📢 پیام همگانی",         "adm_broadcast","primary")],
-        [btn("📊 آمار کلی",           "adm_stats",   "primary"),
-         btn("👥 مدیریت کاربران",     "adm_users",   "primary")],
-        [btn("🏆 پایان دوره و جایزه", "adm_endseason","danger"),
-         btn("📤 خروجی اکسل",         "adm_export",  "primary")],
-        [btn("🆕 شروع فصل جدید",      "adm_newseason","primary"),
-         btn("❓ راهنما",              "adm_help",    "primary")],
-        [btn("👑 مدیریت اشتراک VIP",  "adm_vip",     "primary")],
-        [btn("🔙 برگشت","back_main","primary")],
+        [btn("📡 مدیریت سیگنال‌ها", "adm_section_signals", "primary")],
+        [btn("👥 کاربران و اشتراک‌ها", "adm_section_members", "primary")],
+        [btn("📊 گزارش‌ها و مالی", "adm_section_reports", "primary")],
+        [btn("🗓 فصل و اطلاع‌رسانی", "adm_section_operations", "primary")],
+        [btn("❓ راهنمای پنل", "adm_help", "primary")],
+        [btn("🔙 برگشت", "back_main", "primary")],
     ])
+
+
+def admin_section_kb(section):
+    """زیرمنوهای موضوعی؛ callbackهای قدیمی و رفتار عملیات بدون تغییر حفظ می‌شوند."""
+    sections = {
+        "signals": [
+            [btn("📋 سیگنال‌های در انتظار", "adm_pending", "primary")],
+            [btn("🎯 ثبت نتیجه", "adm_result", "success"),
+             btn("🔧 اصلاح نتیجه", "adm_fixresult", "primary")],
+        ],
+        "members": [
+            [btn("👥 مدیریت کاربران", "adm_users", "primary")],
+            [btn("👑 مدیریت اشتراک VIP", "adm_vip", "primary")],
+        ],
+        "reports": [
+            [btn("📊 آمار کلی", "adm_stats", "primary"),
+             btn("💰 واریزهای اخیر", "adm_donations", "primary")],
+            [btn("📤 خروجی اکسل", "adm_export", "primary")],
+        ],
+        "operations": [
+            [btn("📢 پیام همگانی", "adm_broadcast", "primary")],
+            [btn("🏆 پایان دوره و جایزه", "adm_endseason", "danger"),
+             btn("🆕 شروع فصل جدید", "adm_newseason", "primary")],
+        ],
+    }
+    if section not in sections:
+        raise ValueError("بخش پنل ادمین نامعتبر است.")
+    return InlineKeyboardMarkup(
+        sections[section] + [[btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")]]
+    )
 
 
 def approve_reject_kb(sid):

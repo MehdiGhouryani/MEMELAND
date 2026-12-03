@@ -38,7 +38,35 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await vip_handlers.vip_admin_callback(update, context, q, user, data)
         return
 
-    if data == "menu_admin":
+    if data.startswith("adm_section_"):
+        if not is_admin:
+            return
+        section = data[len("adm_section_"):]
+        section_content = {
+            "signals": (
+                "📡 <b>مدیریت سیگنال‌ها</b>\nتأیید و رد، ثبت نتیجه و اصلاح نتیجه‌ی سیگنال‌ها.",
+            ),
+            "members": (
+                "👥 <b>کاربران و اشتراک‌ها</b>\nمدیریت کاربران، نقش‌ها و اشتراک VIP.",
+            ),
+            "reports": (
+                "📊 <b>گزارش‌ها و مالی</b>\nآمار سامانه، واریزهای اخیر و خروجی اکسل.",
+            ),
+            "operations": (
+                "🗓 <b>فصل و اطلاع‌رسانی</b>\nپیام همگانی و عملیات شروع/پایان فصل.",
+            ),
+        }
+        if section not in section_content:
+            await q.answer("بخش پنل نامعتبر است.", show_alert=True)
+            return
+        from signal_bot.keyboards.keyboards import admin_section_kb
+        await q.edit_message_text(
+            section_content[section][0],
+            reply_markup=admin_section_kb(section),
+            parse_mode=ParseMode.HTML,
+        )
+
+    elif data == "menu_admin":
         if not is_admin:
             await q.answer("⛔️ دسترسی ندارید!", show_alert=True)
             return

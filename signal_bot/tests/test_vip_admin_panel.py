@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from signal_bot.config import settings
 from signal_bot.site import vip
 from signal_bot.handlers import vip as vip_handlers
-from signal_bot.keyboards.keyboards import admin_kb
+from signal_bot.keyboards.keyboards import admin_kb, admin_section_kb
 from signal_bot.handlers.text_router import STEP_HANDLERS
 
 
@@ -101,8 +101,31 @@ def main() -> None:
             for row in admin_kb().inline_keyboard
             for button in row
         ]
-        check("پنل ادمین به بخش مدیریت اشتراک VIP متصل است",
-              "adm_vip" in admin_callbacks)
+        member_section_callbacks = [
+            button.callback_data
+            for row in admin_section_kb("members").inline_keyboard
+            for button in row
+        ]
+        check("پنل سطح اول ادمین گزینه‌های موضوعی دارد",
+              {"adm_section_signals", "adm_section_members",
+               "adm_section_reports", "adm_section_operations"}
+              .issubset(set(admin_callbacks)))
+        check("مدیریت اشتراک VIP در زیرمنوی کاربران حفظ شده است",
+              "adm_vip" in member_section_callbacks)
+        expected_legacy_actions = {
+            "adm_pending", "adm_result", "adm_fixresult",
+            "adm_users", "adm_vip",
+            "adm_stats", "adm_donations", "adm_export",
+            "adm_broadcast", "adm_endseason", "adm_newseason",
+        }
+        all_section_callbacks = {
+            button.callback_data
+            for section in ("signals", "members", "reports", "operations")
+            for row in admin_section_kb(section).inline_keyboard
+            for button in row
+        }
+        check("تمام عملیات قدیمی بدون حذف در زیرمنوها باقی مانده‌اند",
+              expected_legacy_actions.issubset(all_section_callbacks))
         check("سه مرحله متنی VIP به TextRouter وصل هستند",
               STEP_HANDLERS.get("vip_grant_input") is vip_handlers.handle_step_vip_grant
               and STEP_HANDLERS.get("vip_extend_input") is vip_handlers.handle_step_vip_extend
