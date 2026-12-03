@@ -127,6 +127,12 @@ async def main_async():
               feature_controls.is_enabled("bot.main.active_signals") is True
               and "عملکرد: 🟢 فعال" in activated.last_text)
 
+        # Actually click the visibility toggle, then inspect the real user menu.
+        hidden = await _call("adm_ft_v_bot.main.active_signals_2")
+        check("دکمه از طریق پنل سوپرادمین مخفی می‌شود",
+              feature_controls.get_feature_state("bot.main.active_signals")["visible"] is False
+              and "نمایش: 🚫 پنهان" in hidden.last_text)
+
         # A hidden button disappears from the actual generated menu.
         from signal_bot.keyboards.keyboards import main_menu_kb
         visible_callbacks = _callbacks(main_menu_kb())
