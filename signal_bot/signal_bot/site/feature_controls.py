@@ -509,6 +509,8 @@ CALLBACK_FEATURE_MAP = {
     "adm_users": "bot.admin.manage_users",
     "adm_vip": "bot.admin.vip",
     "adm_stats": "bot.admin.reports",
+    "adm_result": "bot.admin.signal_results",
+    "adm_fixresult": "bot.admin.fix_signal_results",
     "adm_donations": "bot.admin.donations",
     "adm_export": "bot.admin.export",
     "adm_broadcast": "bot.admin.broadcast",

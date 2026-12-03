@@ -170,13 +170,13 @@ async def main_async():
 
         staff_view = await _call("adm_features", user_id=STAFF_ADMIN, forced_admin=True)
         check("حتی با ورود به مسیر callback، ادمین دیتابیسی به مدیریت قابلیت‌ها دسترسی ندارد",
-              not staff_view.edits and staff_view.answers
-              and staff_view.answers[-1][1] is True)
+              len(staff_view.edits) == 1
+              and "فقط برای سوپرادمین" in staff_view.last_text)
 
         protected = await _call("adm_ft_v_bot.main.admin_panel_0")
         check("callback دستکاری‌شده هم نمی‌تواند ورودی پنل محافظت‌شده را تغییر دهد",
               feature_controls.is_enabled("bot.main.admin_panel") is True
-              and protected.answers and protected.answers[-1][1] is True)
+              and "نامعتبر یا محافظت‌شده" in protected.last_text)
     finally:
         settings.ADMIN_IDS = old_ids
 

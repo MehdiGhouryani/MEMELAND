@@ -80,7 +80,6 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
         rows.append([btn("👑  مدیریت اشتراک VIP", "adm_vip", "primary")])
     elif is_vip_helper:
         rows.append([btn("📋  بررسی سیگنال‌ها (VIP Helper)", "adm_pending", "primary")])
-    rows.append([btn("🔙  بازگشت/بازیابی", "back_main", "primary")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -206,8 +205,6 @@ def admin_section_kb(section):
         for label, callback, key in actions[section]
         if _feature_visible(snapshot, key)
     ]
-    if not rows:
-        rows.append([btn("فعلاً عملیاتی در این بخش فعال نیست", "adm_section_back_noop", "primary")])
     rows.append([btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")])
     return InlineKeyboardMarkup(rows)
 

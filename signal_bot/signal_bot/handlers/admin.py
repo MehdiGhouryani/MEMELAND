@@ -121,16 +121,24 @@ def _parse_feature_callback(data, prefix):
     return key, version
 
 
-async def _show_feature_group(q, group_key):
+async def _show_feature_group(q, group_key, notice=None):
     try:
         text, markup = _build_feature_group_view(group_key)
     except ValueError:
-        await q.answer("گروه قابلیت‌ها نامعتبر است.", show_alert=True)
+        await q.edit_message_text(
+            "گروه قابلیت‌ها نامعتبر است.",
+            reply_markup=_feature_group_keyboard(),
+        )
         return
     except Exception:
         logger.exception("FeatureControlBotViewFailed")
-        await q.answer("تنظیمات قابلیت‌ها موقتاً در دسترس نیست.", show_alert=True)
+        await q.edit_message_text(
+            "تنظیمات قابلیت‌ها موقتاً در دسترس نیست؛ وضعیت قبلی حفظ شده است.",
+            reply_markup=_feature_group_keyboard(),
+        )
         return
+    if notice:
+        text = f"⚠️ {esc(notice)}\n\n{text}"
     await q.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
@@ -151,7 +159,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # تنظیم دکمه‌ها و قابلیت‌ها: مخصوص شناسه‌های محیطی ADMIN_IDS، نه staff admin.
     if data == "adm_features":
         if not _superadmin_feature_access(user):
-            await q.answer("⛔️ این بخش فقط برای سوپرادمین است.", show_alert=True)
+            await q.edit_message_text("⛔️ این بخش فقط برای سوپرادمین است.")
             return
         await q.edit_message_text(
             "<b>🧩 مدیریت قابلیت‌ها و دکمه‌ها</b>\n"
@@ -164,7 +172,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("adm_features_group_"):
         if not _superadmin_feature_access(user):
-            await q.answer("⛔️ این بخش فقط برای سوپرادمین است.", show_alert=True)
+            await q.edit_message_text("⛔️ این بخش فقط برای سوپرادمین است.")
             return
         group_key = data[len("adm_features_group_"):]
         await _show_feature_group(q, group_key)
@@ -172,7 +180,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("adm_ft_cancel_"):
         if not _superadmin_feature_access(user):
-            await q.answer("⛔️ دسترسی ندارید.", show_alert=True)
+            await q.edit_message_text("⛔️ دسترسی ندارید.")
             return
         group_key = data[len("adm_ft_cancel_"):]
         await _show_feature_group(q, group_key)
@@ -180,7 +188,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("adm_ft_confirm_e_") or data.startswith("adm_ft_v_") or data.startswith("adm_ft_e_"):
         if not _superadmin_feature_access(user):
-            await q.answer("⛔️ دسترسی ندارید.", show_alert=True)
+            await q.edit_message_text("⛔️ دسترسی ندارید.")
             return
 
         from signal_bot.site import feature_controls
@@ -190,7 +198,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         feature_key, expected_version = _parse_feature_callback(data, prefix)
         item = feature_controls.FEATURE_BY_KEY.get(feature_key or "")
         if not item or item.get("surface") != "bot" or item.get("protected"):
-            await q.answer("قابلیت نامعتبر یا محافظت‌شده است.", show_alert=True)
+            await q.edit_message_text("قابلیت نامعتبر یا محافظت‌شده است.")
             return
 
         group_key = next(
@@ -198,9 +206,10 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             None,
         )
         if not group_key:
-            await q.answer("گروه قابلیت نامعتبر است.", show_alert=True)
+            await q.edit_message_text("گروه قابلیت نامعتبر است.")
             return
 
+        notice = None
         try:
             state = feature_controls.get_feature_state(feature_key, "all")
             if state["version"] != expected_version:
@@ -214,7 +223,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await q.edit_message_text(
                     f"<b>تأیید توقف قابلیت</b>\n\n"
                     f"عملکرد «{esc(item['title'])}» برای همه‌ی کاربران متوقف می‌شود. "
-                    "دکمه می‌تواند همچنان نمایش داده شود، اما مسیر اجرا باید مسدود شود.\n\n"
+                    "دکمه می‌تواند همچنان نمایش داده شود، اما مسیر اجرا مسدود خواهد شد.\n\n"
                     "ادامه می‌دهی؟",
                     reply_markup=InlineKeyboardMarkup([[
                         btn("⛔ بله، غیرفعال کن", confirm_data, "danger"),
@@ -232,7 +241,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     updated_by=int(user.id),
                     expected_version=expected_version,
                 )
-                await q.answer("وضعیت نمایش ذخیره شد.")
+                notice = "وضعیت نمایش ذخیره شد."
             else:
                 target_enabled = False if is_confirm else not state["enabled"]
                 feature_controls.update_feature_control(
@@ -242,16 +251,19 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     updated_by=int(user.id),
                     expected_version=expected_version,
                 )
-                await q.answer("عملکرد قابلیت فعال شد." if target_enabled else "عملکرد قابلیت غیرفعال شد.")
+                notice = "عملکرد قابلیت فعال شد." if target_enabled else "عملکرد قابلیت غیرفعال شد."
         except feature_controls.FeatureControlConflict as exc:
-            await q.answer(str(exc), show_alert=True)
+            notice = str(exc)
         except feature_controls.FeatureControlValidationError as exc:
-            await q.answer(str(exc), show_alert=True)
+            notice = str(exc)
         except feature_controls.FeatureControlUnavailable:
             logger.exception("FeatureControlBotUpdateFailed")
-            await q.answer("ذخیره تنظیمات ممکن نشد؛ هیچ تغییری تأیید نشده است.", show_alert=True)
+            await q.edit_message_text(
+                "ذخیره تنظیمات ممکن نشد؛ هیچ تغییری تأیید نشده است.",
+                reply_markup=_feature_group_keyboard(),
+            )
             return
-        await _show_feature_group(q, group_key)
+        await _show_feature_group(q, group_key, notice=notice)
         return
 
     if data.startswith("adm_section_"):
