@@ -176,10 +176,12 @@ async def main_async():
 
         # A pending text step must not continue after its feature is disabled.
         from signal_bot.handlers import text_router as text_router_handlers
+        old_register_router = text_router_handlers.users_repo.register_user
         old_blocked_router = text_router_handlers.users_repo.is_blocked
         old_admin_router = text_router_handlers.site_auth._is_admin
         old_handler = text_router_handlers.STEP_HANDLERS["broadcast"]
         dispatched = []
+        text_router_handlers.users_repo.register_user = lambda *_args: None
         text_router_handlers.users_repo.is_blocked = lambda _uid: False
         text_router_handlers.site_auth._is_admin = lambda _uid: False
         async def should_not_dispatch(*args):
@@ -206,6 +208,7 @@ async def main_async():
                   not dispatched and "step" not in router_context.chat_data
                   and msg.replies and "غیرفعال" in msg.replies[-1])
         finally:
+            text_router_handlers.users_repo.register_user = old_register_router
             text_router_handlers.users_repo.is_blocked = old_blocked_router
             text_router_handlers.site_auth._is_admin = old_admin_router
             text_router_handlers.STEP_HANDLERS["broadcast"] = old_handler
