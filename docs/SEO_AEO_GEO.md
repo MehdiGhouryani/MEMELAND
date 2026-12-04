@@ -57,7 +57,7 @@ https://YOUR-DOMAIN/academy
 https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 ~~~
 
-مسیر /sitemap.xml در نبود SITE_URL عمداً 503 می‌دهد؛ برنامه نباید canonical یا sitemap را از هدر Host درخواست بسازد، چون ممکن است به تولید URL جعلی منجر شود.
+در نبود SITE_URL، مسیر /sitemap.xml یک XML خالی با noindex و Cache-Control: no-store می‌دهد؛ برنامه نباید canonical یا sitemap را از هدر Host درخواست بسازد، چون ممکن است به تولید URL جعلی منجر شود. در Production باید SITE_URL دامنهٔ واقعی باشد تا sitemap شامل URLهای مطلق منتشرشده شود.
 
 ### ثبت در ابزارهای وبمستر
 
