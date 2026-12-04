@@ -675,7 +675,7 @@ const Modals = {
       </div>
       <div class="field">
         <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
-        <textarea id="articleSources" rows="4" maxlength="22000" placeholder="عنوان منبع | https://example.com/article"></textarea>
+        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article"></textarea>
         <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
       </div>
       <div class="field">
@@ -747,7 +747,7 @@ const Modals = {
       </div>
       <div class="field">
         <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
-        <textarea id="articleSources" rows="4" maxlength="22000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
+        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
         <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
       </div>
       <div class="field">
