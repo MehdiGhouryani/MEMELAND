@@ -1363,3 +1363,48 @@ details.form-more[open] > summary::after { content: '▴'; }
   line-height: 1.9;
   overflow-wrap: anywhere;
 }
+
+.article-reader-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.article-reader-tags li span {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid rgba(129, 140, 248, .25);
+  border-radius: 999px;
+  background: rgba(99, 102, 241, .09);
+  color: var(--accent-light);
+  font-size: 9px;
+}
+.article-reader-related {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.article-reader-related h3 { margin: 0 0 8px; color: var(--text); font-size: 12px; }
+.article-reader-related ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.article-reader-related-link {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-card);
+  color: var(--accent-light);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.7;
+  text-align: start;
+  cursor: pointer;
+}
+.article-reader-related-link:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
