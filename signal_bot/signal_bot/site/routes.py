@@ -1460,6 +1460,7 @@ async def handle_content_post(request: web.Request) -> web.Response:
             actor_id=session.get("telegram_id"), document=document,
             seo_description=body.get("seo_description"),
             image_alt=body.get("image_alt"),
+            slug=body.get("slug"),
         )
     except content.ContentValidationError as exc:
         return _json_error(400, str(exc))
@@ -1526,6 +1527,8 @@ async def handle_content_patch(request: web.Request) -> web.Response:
             metadata_fields["seo_description"] = body.get("seo_description")
         if "image_alt" in body:
             metadata_fields["image_alt"] = body.get("image_alt")
+        if "slug" in body:
+            metadata_fields["slug"] = body.get("slug")
         item = content.update_item(
             key, item_id, title, text, body.get("image"),
             actor_id=session.get("telegram_id"),
