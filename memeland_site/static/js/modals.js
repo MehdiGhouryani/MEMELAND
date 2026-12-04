@@ -664,6 +664,21 @@ const Modals = {
         ${this._articleSeoSnippetPreviewHtml()}
       </div>
       <div class="field">
+        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
+        <input id="articleAuthorName" maxlength="120" placeholder="نام شخص یا سازمان تأییدشده">
+        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+        <select id="articleAuthorType">
+          <option value="Organization" selected>سازمان</option>
+          <option value="Person">شخص</option>
+        </select>
+        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
+      </div>
+      <div class="field">
+        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+        <textarea id="articleSources" rows="4" maxlength="22000" placeholder="عنوان منبع | https://example.com/article"></textarea>
+        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
+      </div>
+      <div class="field">
         <label>تصویر شاخص مقاله:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg">
@@ -721,6 +736,21 @@ const Modals = {
         ${this._articleSeoSnippetPreviewHtml(article.id)}
       </div>
       <div class="field">
+        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
+        <input id="articleAuthorName" maxlength="120" value="${escapeHtml(article.author_name || '')}" placeholder="نام شخص یا سازمان تأییدشده">
+        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+        <select id="articleAuthorType">
+          <option value="Organization" ${!article.author_type || article.author_type === 'Organization' ? 'selected' : ''}>سازمان</option>
+          <option value="Person" ${article.author_type === 'Person' ? 'selected' : ''}>شخص</option>
+        </select>
+        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
+      </div>
+      <div class="field">
+        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+        <textarea id="articleSources" rows="4" maxlength="22000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
+        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
+      </div>
+      <div class="field">
         <label>تصویر شاخص:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
@@ -762,11 +792,18 @@ const Modals = {
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const slug = document.getElementById('articleSlug')?.value.trim() || '';
+    const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
+    const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
+    const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
+      return;
+    }
+    if (sourcesResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error);
       return;
     }
     const { headers } = this.getAuthContext();
@@ -776,6 +813,7 @@ const Modals = {
         body: JSON.stringify({
           title, body, document: documentModel, image, status,
           seo_description: seoDescription, image_alt: imageAlt, slug,
+          author_name: authorName, author_type: authorType, sources: sourcesResult.sources,
           expected_version: expectedVersion
         })
       });
@@ -857,6 +895,8 @@ const Modals = {
               ${item.slug ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>Slug:</b> <span dir="ltr">${escapeHtml(item.slug)}</span></p>` : ''}
               ${item.seo_description ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>توضیح SEO:</b> ${escapeHtml(item.seo_description)}</p>` : ''}
               ${item.image_alt ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>متن ALT:</b> ${escapeHtml(item.image_alt)}</p>` : ''}
+              ${item.author_name ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>نویسنده:</b> ${escapeHtml(item.author_name)} (${item.author_type === 'Person' ? 'شخص' : 'سازمان'})</p>` : ''}
+              ${this._articleSourcesHtml(item.sources)}
               <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
             </details>
           `).join('') || '<p style="font-size:12px;color:var(--text-muted);">نسخه‌ای ثبت نشده است.</p>'}
@@ -881,10 +921,17 @@ const Modals = {
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const slug = document.getElementById('articleSlug')?.value.trim() || '';
+    const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
+    const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
+    const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
+      return;
+    }
+    if (sourcesResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error);
       return;
     }
 
@@ -907,6 +954,9 @@ const Modals = {
       seo_description: seoDescription,
       image_alt: imageAlt,
       slug: slug || null,
+      author_name: authorName,
+      author_type: authorType,
+      sources: sourcesResult.sources,
       status: status,
       init_data: initData,
       telegram_id: telegramId
