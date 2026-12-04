@@ -43,6 +43,12 @@ async def main_async() -> None:
         seo_description="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت.",
         image_alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر",
         slug="old-article-slug",
+        author_name="تیم مم‌لند <script>alert('author')</script>",
+        author_type="Organization",
+        sources=[
+            {"label": "راهنمای معتبر ریسک", "url": "https://example.org/risk"},
+            {"label": "مقاله مرجع <img src=x onerror=alert(1)>", "url": "https://research.example.net/report"},
+        ],
         document={
             "schema_version": 1,
             "blocks": [
@@ -129,6 +135,17 @@ async def main_async() -> None:
                   and "<ul>" in page_html)
             check("article body text is escaped and cannot inject a script element",
                   "&lt;script&gt;" in page_html and "<script>alert('x')</script>" not in page_html)
+            check("verified author is visible and represented in BlogPosting schema",
+                  'نویسنده: <span>تیم مم‌لند &lt;script&gt;alert(&#x27;author&#x27;)&lt;/script&gt;</span>' in page_html
+                  and '"author":{"@type":"Organization","name":"تیم مم‌لند <script>alert(\'author\')</script>"}' not in page_html
+                  and '"author":{"@type":"Organization","name":"تیم مم‌لند \\u003cscript\\u003ealert(\\u0027author\\u0027)\\u003c/script\\u003e"}' in page_html)
+            check("HTTPS sources are visible and safely escaped in HTML and JSON-LD",
+                  'href="https://example.org/risk"' in page_html
+                  and 'راهنمای معتبر ریسک' in page_html
+                  and 'مقاله مرجع &lt;img' in page_html
+                  and '"citation":[' in page_html
+                  and '"url":"https://research.example.net/report"' in page_html
+                  and '<img src=x onerror=alert(1)>' not in page_html)
             check("article uses only an HTTPS image URL in social metadata",
                   'content="https://cdn.example.test/articles/risk-cover.webp"' in page_html)
 
