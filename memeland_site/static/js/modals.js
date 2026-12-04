@@ -563,6 +563,49 @@ const Modals = {
     ].join('');
   },
 
+  _articleSourcesToText(sources) {
+    return (Array.isArray(sources) ? sources : [])
+      .map(source => String(source.label || '') + ' | ' + String(source.url || ''))
+      .join('\n');
+  },
+
+  _articleSourcesFromText(value) {
+    const lines = String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (lines.length > 10) return { error: 'حداکثر ۱۰ منبع قابل ثبت است.' };
+    const sources = [];
+    const seen = new Set();
+    for (const [index, line] of lines.entries()) {
+      const separator = line.indexOf('|');
+      if (separator <= 0 || separator === line.length - 1) {
+        return { error: 'قالب منبع شمارهٔ ' + (index + 1) + ' باید «عنوان | https://…» باشد.' };
+      }
+      const label = line.slice(0, separator).trim();
+      const rawUrl = line.slice(separator + 1).trim();
+      if (!label || label.length > 180 || rawUrl.length > 2048) {
+        return { error: 'عنوان یا نشانی منبع شمارهٔ ' + (index + 1) + ' نامعتبر است.' };
+      }
+      let parsed;
+      try { parsed = new URL(rawUrl); } catch (_) {
+        return { error: 'نشانی منبع شمارهٔ ' + (index + 1) + ' معتبر نیست.' };
+      }
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        return { error: 'منبع شمارهٔ ' + (index + 1) + ' باید URL معتبر HTTPS باشد.' };
+      }
+      if (seen.has(parsed.href)) return { error: 'یک نشانی منبع بیش از یک بار وارد شده است.' };
+      seen.add(parsed.href);
+      sources.push({ label, url: parsed.href });
+    }
+    return { sources };
+  },
+
+  _articleSourcesHtml(sources) {
+    if (!Array.isArray(sources) || !sources.length) return '';
+    return '<ul class="article-source-history">' + sources.map(source =>
+      '<li>' + escapeHtml(source.label || '') + ' — <span dir="ltr">' +
+      escapeHtml(source.url || '') + '</span></li>'
+    ).join('') + '</ul>';
+  },
+
   _articleSlugPreview(value) {
     return String(value || '').normalize('NFKC').toLowerCase()
       .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه')
@@ -619,6 +662,21 @@ const Modals = {
         <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
         ${this._articleSeoSnippetPreviewHtml()}
+      </div>
+      <div class="field">
+        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
+        <input id="articleAuthorName" maxlength="120" placeholder="نام شخص یا سازمان تأییدشده">
+        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+        <select id="articleAuthorType">
+          <option value="Organization" selected>سازمان</option>
+          <option value="Person">شخص</option>
+        </select>
+        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
+      </div>
+      <div class="field">
+        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article"></textarea>
+        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
       </div>
       <div class="field">
         <label>تصویر شاخص مقاله:</label>
@@ -678,6 +736,21 @@ const Modals = {
         ${this._articleSeoSnippetPreviewHtml(article.id)}
       </div>
       <div class="field">
+        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
+        <input id="articleAuthorName" maxlength="120" value="${escapeHtml(article.author_name || '')}" placeholder="نام شخص یا سازمان تأییدشده">
+        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+        <select id="articleAuthorType">
+          <option value="Organization" ${!article.author_type || article.author_type === 'Organization' ? 'selected' : ''}>سازمان</option>
+          <option value="Person" ${article.author_type === 'Person' ? 'selected' : ''}>شخص</option>
+        </select>
+        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
+      </div>
+      <div class="field">
+        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
+        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
+      </div>
+      <div class="field">
         <label>تصویر شاخص:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
@@ -719,11 +792,18 @@ const Modals = {
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const slug = document.getElementById('articleSlug')?.value.trim() || '';
+    const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
+    const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
+    const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
+      return;
+    }
+    if (sourcesResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error);
       return;
     }
     const { headers } = this.getAuthContext();
@@ -733,6 +813,7 @@ const Modals = {
         body: JSON.stringify({
           title, body, document: documentModel, image, status,
           seo_description: seoDescription, image_alt: imageAlt, slug,
+          author_name: authorName, author_type: authorType, sources: sourcesResult.sources,
           expected_version: expectedVersion
         })
       });
@@ -814,6 +895,8 @@ const Modals = {
               ${item.slug ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>Slug:</b> <span dir="ltr">${escapeHtml(item.slug)}</span></p>` : ''}
               ${item.seo_description ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>توضیح SEO:</b> ${escapeHtml(item.seo_description)}</p>` : ''}
               ${item.image_alt ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>متن ALT:</b> ${escapeHtml(item.image_alt)}</p>` : ''}
+              ${item.author_name ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>نویسنده:</b> ${escapeHtml(item.author_name)} (${item.author_type === 'Person' ? 'شخص' : 'سازمان'})</p>` : ''}
+              ${this._articleSourcesHtml(item.sources)}
               <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
             </details>
           `).join('') || '<p style="font-size:12px;color:var(--text-muted);">نسخه‌ای ثبت نشده است.</p>'}
@@ -838,10 +921,17 @@ const Modals = {
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const slug = document.getElementById('articleSlug')?.value.trim() || '';
+    const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
+    const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
+    const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
+      return;
+    }
+    if (sourcesResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error);
       return;
     }
 
@@ -864,6 +954,9 @@ const Modals = {
       seo_description: seoDescription,
       image_alt: imageAlt,
       slug: slug || null,
+      author_name: authorName,
+      author_type: authorType,
+      sources: sourcesResult.sources,
       status: status,
       init_data: initData,
       telegram_id: telegramId

@@ -813,6 +813,25 @@ const Views = {
     const imageAlt = escapeHtml(art.image_alt || art.title || 'تصویر مقاله');
     const dateStr = escapeHtml(art.created_at || '—');
     const statusLabel = art.status === 'draft' ? 'پیش‌نویس' : 'منتشرشده';
+    const authorName = String(art.author_name || '').trim();
+    const authorHtml = authorName
+      ? '<p class="article-reader-author">نویسنده: <strong>' + escapeHtml(authorName) + '</strong></p>'
+      : '';
+    const sourceRows = (Array.isArray(art.sources) ? art.sources : []).map(source => {
+      if (!source || typeof source.label !== 'string' || typeof source.url !== 'string') return '';
+      try {
+        const parsed = new URL(source.url);
+        if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return '';
+        return '<li><a href="' + escapeHtml(parsed.href) + '" target="_blank" rel="noopener noreferrer">' +
+          escapeHtml(source.label) + '</a></li>';
+      } catch (_) {
+        return '';
+      }
+    }).filter(Boolean);
+    const sourcesHtml = sourceRows.length
+      ? '<section class="article-reader-sources" aria-label="منابع و مراجع"><h3>منابع و مراجع</h3><ol>' +
+        sourceRows.join('') + '</ol></section>'
+      : '';
 
     body.innerHTML = `
       <div class="article-reader-container">
@@ -829,9 +848,11 @@ const Views = {
             <span class="article-read-badge">📚 MemeLand Academy</span>
             <span style="font-size:10px;color:${art.status === 'draft' ? 'var(--gold)' : 'var(--green)'};">${statusLabel} · نسخه ${Number(art.version) || 1}</span>
           </div>
+          ${authorHtml}
         </div>
 
         <div class="article-reader-body">${fullText}</div>
+        ${sourcesHtml}
 
         ${isAdmin ? `
           <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:10px; display:grid; gap:8px;">

@@ -12,6 +12,7 @@ const check = (name, condition, detail = '') => {
 
 (async () => {
   const { w, requests } = await createApp();
+  const openArticleReader = w.Views.openArticleReader.bind(w.Views);
   await settle();
 
   const source = [
@@ -61,9 +62,13 @@ const check = (name, condition, detail = '') => {
   const seoInput = w.document.getElementById('articleSeoDescription');
   const altInput = w.document.getElementById('articleImageAlt');
   const slugInput = w.document.getElementById('articleSlug');
-  check('new article form exposes SEO, ALT and readable slug inputs',
-    Boolean(seoInput && altInput && slugInput && seoInput.maxLength === 300 &&
-      altInput.maxLength === 300 && slugInput.maxLength === 100));
+  const authorNameInput = w.document.getElementById('articleAuthorName');
+  const authorTypeInput = w.document.getElementById('articleAuthorType');
+  const sourcesInput = w.document.getElementById('articleSources');
+  check('new article form exposes SEO, ALT, slug, author and source fields',
+    Boolean(seoInput && altInput && slugInput && authorNameInput && authorTypeInput && sourcesInput &&
+      seoInput.maxLength === 300 && altInput.maxLength === 300 && slugInput.maxLength === 100 &&
+      authorNameInput.maxLength === 120));
   const titleInput = w.document.getElementById('articleTitle');
   check('new article form includes live search snippet and character counter',
     Boolean(w.document.getElementById('articleSeoPreviewTitle') &&
@@ -88,6 +93,25 @@ const check = (name, condition, detail = '') => {
     previewDescription.textContent === seoInput.value);
   check('new article preview uses a placeholder public URL, not a guessed host',
     previewSite.textContent === '/academy/articles/{شناسه پس از ذخیره}/custom-article-slug');
+  const sourcesParse = w.Modals._articleSourcesFromText(
+    'راهنمای معتبر | https://example.org/guide\nمقاله مرجع | https://research.example.net/report'
+  );
+  check('source editor parses labelled HTTPS references into structured data',
+    !sourcesParse.error && sourcesParse.sources.length === 2 &&
+    sourcesParse.sources[0].label === 'راهنمای معتبر');
+  check('source editor rejects insecure HTTP and malformed URLs',
+    Boolean(w.Modals._articleSourcesFromText('ناامن | http://example.org').error) &&
+    Boolean(w.Modals._articleSourcesFromText('خراب | not-a-url').error));
+  check('source editor rejects duplicate URLs and more than ten entries',
+    Boolean(w.Modals._articleSourcesFromText('A | https://same.example\nB | https://same.example').error) &&
+    Boolean(w.Modals._articleSourcesFromText(
+      Array.from({length: 11}, (_, i) => 'S' + i + ' | https://s' + i + '.example').join('\n')
+    ).error));
+  const historySourcesHtml = w.Modals._articleSourcesHtml([
+    { label: '<img src=x onerror=alert(1)>', url: 'https://safe.example/source' }
+  ]);
+  check('version history source labels and URLs are rendered as escaped text',
+    historySourcesHtml.includes('&lt;img') && !historySourcesHtml.includes('<img'));
   check('SEO description counter reflects the 300-character limit',
     counter.textContent.includes('از ۳۰۰ نویسه'));
   seoInput.value = '';
@@ -98,24 +122,35 @@ const check = (name, condition, detail = '') => {
   seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
   altInput.value = 'نمودار نمونهٔ آموزشی';
   slugInput.value = 'custom-article-slug';
+  authorNameInput.value = 'تیم تحریریه';
+  authorTypeInput.value = 'Organization';
+  sourcesInput.value = 'راهنمای معتبر | https://example.org/guide';
   editor.value = 'مرحله اول\nمرحله دوم';
   await w.Modals._submitNewArticle_impl();
   const createRequest = requests.find(item => item.method === 'POST' && item.url === '/site/content/articles');
   check('create form submits SEO description and image ALT to the API',
     createRequest && createRequest.body.seo_description === seoInput.value &&
     createRequest.body.image_alt === altInput.value &&
-    createRequest.body.slug === slugInput.value);
+    createRequest.body.slug === slugInput.value &&
+    createRequest.body.author_name === 'تیم تحریریه' &&
+    createRequest.body.author_type === 'Organization' &&
+    createRequest.body.sources.length === 1 &&
+    createRequest.body.sources[0].url === 'https://example.org/guide');
 
   w.App.state.articles = [{
     id: 42, title: 'مقالهٔ ویرایشی', body: 'متن قبلی', image: null, status: 'published',
     version: 3, seo_description: 'خلاصهٔ قبلی', image_alt: 'تصویر قبلی',
-    slug: 'old-article-slug'
+    slug: 'old-article-slug', author_name: 'نویسنده قبلی', author_type: 'Person',
+    sources: [{ label: 'مرجع قبلی', url: 'https://old.example/reference' }]
   }];
   w.Modals.openEditArticleModal(42);
   check('edit form restores saved SEO description and image ALT',
     w.document.getElementById('articleSeoDescription').value === 'خلاصهٔ قبلی' &&
     w.document.getElementById('articleImageAlt').value === 'تصویر قبلی' &&
-    w.document.getElementById('articleSlug').value === 'old-article-slug');
+    w.document.getElementById('articleSlug').value === 'old-article-slug' &&
+    w.document.getElementById('articleAuthorName').value === 'نویسنده قبلی' &&
+    w.document.getElementById('articleAuthorType').value === 'Person' &&
+    w.document.getElementById('articleSources').value === 'مرجع قبلی | https://old.example/reference');
   check('edit form preview uses the stable public article path and saved metadata',
     w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42/old-article-slug' &&
     w.document.getElementById('articleSeoPreviewTitle').textContent === 'مقالهٔ ویرایشی' &&
@@ -123,6 +158,9 @@ const check = (name, condition, detail = '') => {
   w.document.getElementById('articleSeoDescription').value = 'خلاصهٔ ویرایش‌شده';
   w.document.getElementById('articleImageAlt').value = 'تصویر جدید';
   w.document.getElementById('articleSlug').value = 'new-article-slug';
+  w.document.getElementById('articleAuthorName').value = 'نویسنده تازه';
+  w.document.getElementById('articleAuthorType').value = 'Person';
+  w.document.getElementById('articleSources').value = 'منبع تازه | https://new.example/source';
   w.document.getElementById('articleBody').value = 'متن تازه';
   w.Views.renderAcademy = async () => {};
   w.Views.openArticleReader = () => {};
@@ -131,7 +169,12 @@ const check = (name, condition, detail = '') => {
   check('edit form sends updated editorial metadata with expected version',
     editRequest && editRequest.body.seo_description === 'خلاصهٔ ویرایش‌شده' &&
     editRequest.body.image_alt === 'تصویر جدید' &&
-    editRequest.body.slug === 'new-article-slug' && editRequest.body.expected_version === 3);
+    editRequest.body.slug === 'new-article-slug' &&
+    editRequest.body.author_name === 'نویسنده تازه' &&
+    editRequest.body.author_type === 'Person' &&
+    editRequest.body.sources.length === 1 &&
+    editRequest.body.sources[0].label === 'منبع تازه' &&
+    editRequest.body.expected_version === 3);
 
   w.Modals.openAddArticleModal();
   const editorForToolbar = w.document.getElementById('articleBody');
@@ -152,6 +195,29 @@ const check = (name, condition, detail = '') => {
   check('returning from preview restores the editor and toolbar',
     preview.hidden === true && editorForToolbar.hidden === false &&
     [...w.document.querySelectorAll('#articleEditorToolbar button:not(#articlePreviewToggle)')].every(button => !button.disabled));
+
+  w.App.state.articles = [{
+    id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',
+    author_name: 'نویسنده <script>alert(1)</script>', author_type: 'Person',
+    sources: [
+      { label: 'مرجع امن', url: 'https://safe.example/reference' },
+      { label: '<img src=x onerror=alert(1)>', url: 'https://safe.example/escaped-label' },
+      { label: 'لینک ناامن', url: 'javascript:alert(1)' }
+    ]
+  }];
+  openArticleReader(77);
+  const readerHtml = w.document.getElementById('sheetContent').innerHTML;
+  check('Telegram article reader displays an escaped author byline',
+    readerHtml.includes('نویسنده &lt;script&gt;alert(1)&lt;/script&gt;') &&
+    !readerHtml.includes('<script>alert(1)</script>'));
+  check('Telegram article reader exposes safe HTTPS source links',
+    readerHtml.includes('href="https://safe.example/reference"') &&
+    readerHtml.includes('rel="noopener noreferrer"') &&
+    readerHtml.includes('مرجع امن'));
+  check('Telegram article reader escapes source labels and drops insecure URL schemes',
+    readerHtml.includes('&lt;img src=x onerror=alert(1)&gt;') &&
+    !readerHtml.includes('<img src=x onerror=alert(1)>') &&
+    !readerHtml.includes('href="javascript:alert(1)"'));
 
   console.log('CMS rich-content UI regression tests complete.');
 })().catch(error => {

@@ -9,6 +9,7 @@ import json
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from signal_bot.logger import logger
 from signal_bot.site.db import get_db
@@ -23,6 +24,11 @@ _MAX_BLOCK_TEXT = 5000
 _MAX_EDITORIAL_METADATA = 300
 _FIELD_UNSET = object()
 _MAX_SLUG_LENGTH = 100
+_MAX_AUTHOR_NAME = 120
+_MAX_SOURCES = 10
+_MAX_SOURCE_LABEL = 180
+_MAX_SOURCE_URL = 2048
+_ALLOWED_AUTHOR_TYPES = {"Person", "Organization"}
 
 _CREATE = """CREATE TABLE IF NOT EXISTS content_items (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +84,84 @@ def _validate_editorial_metadata(value, label: str):
     if len(value) > _MAX_EDITORIAL_METADATA:
         raise ContentValidationError(f"{label} حداکثر {_MAX_EDITORIAL_METADATA} نویسه می‌تواند باشد")
     return value or None
+
+
+def _normalize_author(name, author_type):
+    if author_type is not None and not isinstance(author_type, str):
+        raise ContentValidationError("نوع نویسنده باید متن باشد")
+    if name is None:
+        clean_name = None
+    elif not isinstance(name, str):
+        raise ContentValidationError("نام نویسنده باید متن باشد")
+    else:
+        clean_name = name.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in clean_name):
+            raise ContentValidationError("نام نویسنده شامل نویسهٔ کنترلی نامعتبر است")
+        if len(clean_name) > _MAX_AUTHOR_NAME:
+            raise ContentValidationError(f"نام نویسنده حداکثر {_MAX_AUTHOR_NAME} نویسه می‌تواند باشد")
+        clean_name = clean_name or None
+
+    if not clean_name:
+        if author_type and author_type not in _ALLOWED_AUTHOR_TYPES:
+            raise ContentValidationError("نوع نویسنده نامعتبر است")
+        return None, None
+    kind = (author_type or "Organization").strip()
+    if kind not in _ALLOWED_AUTHOR_TYPES:
+        raise ContentValidationError("نوع نویسنده نامعتبر است")
+    return clean_name, kind
+
+
+def _normalize_sources(sources):
+    if sources is None:
+        return []
+    if not isinstance(sources, list) or len(sources) > _MAX_SOURCES:
+        raise ContentValidationError(f"تعداد منابع باید حداکثر {_MAX_SOURCES} مورد باشد")
+    normalized = []
+    seen_urls = set()
+    for source in sources:
+        if not isinstance(source, dict) or set(source) != {"label", "url"}:
+            raise ContentValidationError("ساختار هر منبع باید شامل عنوان و URL باشد")
+        label = source.get("label")
+        url = source.get("url")
+        if not isinstance(label, str) or not isinstance(url, str):
+            raise ContentValidationError("عنوان و URL منبع باید متن باشند")
+        label = label.strip()
+        url = url.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in label):
+            raise ContentValidationError("عنوان منبع شامل نویسهٔ کنترلی نامعتبر است")
+        if not label or len(label) > _MAX_SOURCE_LABEL:
+            raise ContentValidationError(f"عنوان منبع باید بین ۱ تا {_MAX_SOURCE_LABEL} نویسه باشد")
+        if not url or len(url) > _MAX_SOURCE_URL or any(char.isspace() or ord(char) < 32 for char in url):
+            raise ContentValidationError("URL منبع نامعتبر است")
+        try:
+            parsed = urlsplit(url)
+            hostname = parsed.hostname
+            _ = parsed.port
+        except ValueError:
+            raise ContentValidationError("URL منبع نامعتبر است")
+        if (parsed.scheme.lower() != "https" or not parsed.netloc or not hostname
+                or parsed.username is not None or parsed.password is not None):
+            raise ContentValidationError("منابع باید URL معتبر HTTPS داشته باشند")
+        normalized_url = parsed._replace(
+            scheme="https",
+            netloc=parsed.netloc.lower(),
+            path=parsed.path or "/",
+        ).geturl()
+        if normalized_url in seen_urls:
+            raise ContentValidationError("URL تکراری در فهرست منابع وجود دارد")
+        seen_urls.add(normalized_url)
+        normalized.append({"label": label, "url": normalized_url})
+    return normalized
+
+
+def _decode_sources(raw):
+    if not raw:
+        return []
+    try:
+        return _normalize_sources(json.loads(raw))
+    except (ValueError, TypeError, ContentValidationError):
+        logger.warning("ContentSourcesInvalid: stored sources could not be decoded")
+        return []
 
 
 def _slugify(value) -> str:
@@ -248,7 +332,7 @@ def _select_item(conn, key: str, item_id: int):
     return conn.execute(
         """SELECT id, key, title, body, image, created_at, created_label,
                   announced_at, status, version, updated_at, published_at, document_json,
-                  seo_description, image_alt, slug
+                  seo_description, image_alt, slug, author_name, author_type, sources_json
              FROM content_items WHERE key=? AND id=?""",
         (key, int(item_id)),
     ).fetchone()
@@ -273,6 +357,9 @@ def _row_to_item(row) -> dict:
         "seo_description": row[13] if len(row) > 13 else None,
         "image_alt": row[14] if len(row) > 14 else None,
         "slug": row[15] if len(row) > 15 else None,
+        "author_name": row[16] if len(row) > 16 else None,
+        "author_type": row[17] if len(row) > 17 else None,
+        "sources": _decode_sources(row[18]) if len(row) > 18 else [],
     }
 
 
@@ -280,8 +367,9 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
     conn.execute(
         """INSERT OR IGNORE INTO content_versions
            (content_id, content_key, version, title, body, image, status,
-            changed_by, change_reason, created_at, document_json, seo_description, image_alt, slug)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            changed_by, change_reason, created_at, document_json, seo_description, image_alt, slug,
+            author_name, author_type, sources_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             row[0], row[1], row[9], row[2], row[3], row[4], row[8],
             int(actor_id) if actor_id is not None else None, reason,
@@ -290,6 +378,9 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
             row[13] if len(row) > 13 else None,
             row[14] if len(row) > 14 else None,
             row[15] if len(row) > 15 else None,
+            row[16] if len(row) > 16 else None,
+            row[17] if len(row) > 17 else None,
+            row[18] if len(row) > 18 else "[]",
         ),
     )
 
@@ -297,7 +388,7 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
 def _backfill_versions(conn, key=None) -> None:
     sql = """SELECT id, key, title, body, image, created_at, created_label,
                     announced_at, status, version, updated_at, published_at, document_json,
-                    seo_description, image_alt, slug
+                    seo_description, image_alt, slug, author_name, author_type, sources_json
                FROM content_items"""
     args = ()
     if key is not None:
@@ -325,6 +416,9 @@ def init_table(conn=None) -> None:
             ("seo_description", "TEXT"),
             ("image_alt", "TEXT"),
             ("slug", "TEXT"),
+            ("author_name", "TEXT"),
+            ("author_type", "TEXT"),
+            ("sources_json", "TEXT NOT NULL DEFAULT '[]'"),
         )
         for name, definition in migrations:
             if name not in columns:
@@ -358,7 +452,8 @@ def init_table(conn=None) -> None:
         version_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(content_versions)").fetchall()
         }
-        for column_name in ("document_json", "seo_description", "image_alt", "slug"):
+        for column_name in ("document_json", "seo_description", "image_alt", "slug",
+                            "author_name", "author_type", "sources_json"):
             if column_name not in version_columns:
                 conn.execute(f"ALTER TABLE content_versions ADD COLUMN {column_name} TEXT")
         _backfill_slugs(conn)
@@ -375,6 +470,19 @@ def init_table(conn=None) -> None:
                              WHERE content_items.id=content_versions.content_id)
                 WHERE slug IS NULL"""
         )
+        conn.execute(
+            """UPDATE content_versions
+                  SET author_name=(SELECT content_items.author_name FROM content_items
+                                    WHERE content_items.id=content_versions.content_id),
+                      author_type=(SELECT content_items.author_type FROM content_items
+                                    WHERE content_items.id=content_versions.content_id),
+                      sources_json=COALESCE(
+                        (SELECT content_items.sources_json FROM content_items
+                          WHERE content_items.id=content_versions.content_id), '[]'
+                      )
+                WHERE author_name IS NULL AND author_type IS NULL AND sources_json IS NULL"""
+        )
+        conn.execute("UPDATE content_items SET sources_json='[]' WHERE sources_json IS NULL")
         conn.commit()
     finally:
         if own:
@@ -387,7 +495,7 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
     try:
         sql = """SELECT id, key, title, body, image, created_at, created_label,
                         announced_at, status, version, updated_at, published_at, document_json,
-                        seo_description, image_alt, slug
+                        seo_description, image_alt, slug, author_name, author_type, sources_json
                    FROM content_items WHERE key=?"""
         args = [key]
         if not include_unpublished:
@@ -401,7 +509,8 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
 
 def add_item(key: str, title: str, body: str, image=None, *,
              status: str = "published", actor_id=None, document=None,
-             seo_description=None, image_alt=None, slug=None) -> dict:
+             seo_description=None, image_alt=None, slug=None,
+             author_name=None, author_type=None, sources=None) -> dict:
     key = _validate_key(key)
     status = _validate_status(status)
     title = str(title or "").strip()[:300]
@@ -410,6 +519,9 @@ def add_item(key: str, title: str, body: str, image=None, *,
     document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
     seo_description = _validate_editorial_metadata(seo_description, "توضیح SEO")
     image_alt = _validate_editorial_metadata(image_alt, "متن جایگزین تصویر")
+    author_name, author_type = _normalize_author(author_name, author_type)
+    normalized_sources = _normalize_sources(sources)
+    sources_json = json.dumps(normalized_sources, ensure_ascii=False, separators=(",", ":"))
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -424,10 +536,11 @@ def add_item(key: str, title: str, body: str, image=None, *,
         cur = conn.execute(
             """INSERT INTO content_items
                (key, title, body, image, created_at, created_label, status,
-                version, updated_at, published_at, document_json, seo_description, image_alt, slug)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
+                version, updated_at, published_at, document_json, seo_description, image_alt, slug,
+                author_name, author_type, sources_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (key, title, body, image, created_at, label, status, created_at, published_at,
-             document_json, seo_description, image_alt, slug),
+             document_json, seo_description, image_alt, slug, author_name, author_type, sources_json),
         )
         item_id = cur.lastrowid
         row = _select_item(conn, key, item_id)
@@ -453,7 +566,8 @@ def get_item(key: str, item_id: int):
 def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
                 actor_id=None, expected_version: int, status=None, document=None,
                 seo_description=_FIELD_UNSET, image_alt=_FIELD_UNSET,
-                slug=_FIELD_UNSET) -> dict:
+                slug=_FIELD_UNSET, author_name=_FIELD_UNSET,
+                author_type=_FIELD_UNSET, sources=_FIELD_UNSET) -> dict:
     key = _validate_key(key)
     title = str(title or "").strip()[:300]
     normalized_document, document_text = _normalize_document(document)
@@ -488,6 +602,15 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         next_slug = current[15] if slug is _FIELD_UNSET else _allocate_slug(
             conn, key, title, requested=slug, exclude_id=item_id
         )
+        next_author_name, next_author_type = _normalize_author(
+            current[16] if author_name is _FIELD_UNSET else author_name,
+            current[17] if author_type is _FIELD_UNSET else author_type,
+        )
+        next_sources = (
+            _decode_sources(current[18]) if sources is _FIELD_UNSET
+            else _normalize_sources(sources)
+        )
+        sources_json = json.dumps(next_sources, ensure_ascii=False, separators=(",", ":"))
         now = _utc_iso()
         if next_status == "published":
             published_at = current[11] or now
@@ -497,10 +620,12 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         cursor = conn.execute(
             """UPDATE content_items
                   SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?,
-                      document_json=?, seo_description=?, image_alt=?, slug=?
+                      document_json=?, seo_description=?, image_alt=?, slug=?,
+                      author_name=?, author_type=?, sources_json=?
                 WHERE id=? AND key=? AND version=?""",
             (title, body, image, next_status, next_version, now, published_at, document_json,
-             next_seo_description, next_image_alt, next_slug, item_id, key, current_version),
+             next_seo_description, next_image_alt, next_slug,
+             next_author_name, next_author_type, sources_json, item_id, key, current_version),
         )
         if cursor.rowcount != 1:
             raise ContentVersionConflict("محتوا هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید")
@@ -526,6 +651,9 @@ def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int
         seo_description=item.get("seo_description"),
         image_alt=item.get("image_alt"),
         slug=item.get("slug", _FIELD_UNSET),
+        author_name=item.get("author_name"),
+        author_type=item.get("author_type"),
+        sources=item.get("sources"),
     )
 
 
@@ -535,7 +663,8 @@ def list_versions(key: str, item_id: int) -> list:
     try:
         rows = conn.execute(
             """SELECT version, title, body, image, status, changed_by,
-                      change_reason, created_at, document_json, seo_description, image_alt, slug
+                      change_reason, created_at, document_json, seo_description, image_alt, slug,
+                      author_name, author_type, sources_json
                  FROM content_versions
                 WHERE content_key=? AND content_id=?
                 ORDER BY version DESC""",
@@ -550,6 +679,9 @@ def list_versions(key: str, item_id: int) -> list:
                 "seo_description": row[9],
                 "image_alt": row[10],
                 "slug": row[11],
+                "author_name": row[12],
+                "author_type": row[13],
+                "sources": _decode_sources(row[14]),
             }
             for row in rows
         ]

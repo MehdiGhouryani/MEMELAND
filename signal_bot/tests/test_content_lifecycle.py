@@ -53,7 +53,9 @@ async def main_async() -> None:
                 "/site/content/articles",
                 json={"title": "پیش‌نویس اول", "body": "متن اولیه", "status": "draft",
                       "seo_description": "خلاصهٔ اولیه برای موتور جست‌وجو",
-                      "image_alt": "تصویر نمودار مدیریت ریسک", "slug": "first-draft-article"},
+                      "image_alt": "تصویر نمودار مدیریت ریسک", "slug": "first-draft-article",
+                      "author_name": "تیم تحریریه مم‌لند", "author_type": "Organization",
+                      "sources": [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}]},
                 headers=admin_headers,
             )
             check("admin can create a draft", draft_resp.status == 200)
@@ -63,7 +65,10 @@ async def main_async() -> None:
             check("SEO description, image ALT and explicit slug are stored on new content",
                   draft["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
                   and draft["image_alt"] == "تصویر نمودار مدیریت ریسک"
-                  and draft["slug"] == "first-draft-article")
+                  and draft["slug"] == "first-draft-article"
+                  and draft["author_name"] == "تیم تحریریه مم‌لند"
+                  and draft["author_type"] == "Organization"
+                  and draft["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}])
             check("drafts cannot enter the article broadcast queue",
                   announce.announce_article(draft["id"])["status"] == "not-published")
             check("drafts cannot be marked as announced",
@@ -108,7 +113,12 @@ async def main_async() -> None:
                       "image": None, "expected_version": 1, "status": "draft",
                       "seo_description": "خلاصهٔ نسخهٔ دوم",
                       "image_alt": "نمودار به‌روزشدهٔ کنترل ریسک",
-                      "slug": "revised-draft-article"},
+                      "slug": "revised-draft-article",
+                      "author_name": "نویسندهٔ تأییدشده", "author_type": "Person",
+                      "sources": [
+                          {"label": "مقاله مرجع", "url": "https://example.net/reference"},
+                          {"label": "مستند فنی", "url": "https://docs.example.com/spec"},
+                      ]},
                 headers=admin_headers,
             )
             updated = (await update.json())["item"]
@@ -118,7 +128,10 @@ async def main_async() -> None:
             check("editorial metadata and explicit slug are updated with the article revision",
                   updated["seo_description"] == "خلاصهٔ نسخهٔ دوم"
                   and updated["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
-                  and updated["slug"] == "revised-draft-article")
+                  and updated["slug"] == "revised-draft-article"
+                  and updated["author_name"] == "نویسندهٔ تأییدشده"
+                  and updated["author_type"] == "Person"
+                  and len(updated["sources"]) == 2)
             check("edit keeps draft unpublished", updated["status"] == "draft" and not updated["published_at"])
 
             conflict = await client.patch(
@@ -145,7 +158,13 @@ async def main_async() -> None:
                   and versions[0]["slug"] == "revised-draft-article"
                   and versions[1]["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
                   and versions[1]["image_alt"] == "تصویر نمودار مدیریت ریسک"
-                  and versions[1]["slug"] == "first-draft-article")
+                  and versions[1]["slug"] == "first-draft-article"
+                  and versions[0]["author_name"] == "نویسندهٔ تأییدشده"
+                  and versions[0]["author_type"] == "Person"
+                  and len(versions[0]["sources"]) == 2
+                  and versions[1]["author_name"] == "تیم تحریریه مم‌لند"
+                  and versions[1]["author_type"] == "Organization"
+                  and versions[1]["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}])
             check("version history is never cached",
                   "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
@@ -164,7 +183,10 @@ async def main_async() -> None:
             check("publishing preserves SEO metadata and the canonical slug",
                   published["seo_description"] == "خلاصهٔ نسخهٔ دوم"
                   and published["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
-                  and published["slug"] == "revised-draft-article")
+                  and published["slug"] == "revised-draft-article"
+                  and published["author_name"] == "نویسندهٔ تأییدشده"
+                  and published["author_type"] == "Person"
+                  and len(published["sources"]) == 2)
             public_after = await client.get("/site/content/articles")
             exposed = await public_after.json()
             check("published content becomes publicly visible", any(x["id"] == draft["id"] for x in exposed))
@@ -196,6 +218,8 @@ async def main_async() -> None:
             legacy_metadata_item = content.add_item(
                 "articles", "ویرایشگر قدیمی", "متن قبلی", status="draft",
                 seo_description="توضیح باید حفظ شود", image_alt="ALT قبلی",
+                author_name="نویسنده قبلی", author_type="Person",
+                sources=[{"label": "مرجع قبلی", "url": "https://legacy.example/source"}],
             )
             legacy_patch = await client.patch(
                 f"/site/content/articles/{legacy_metadata_item['id']}",
@@ -204,10 +228,15 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             legacy_patch_item = (await legacy_patch.json())["item"]
-            check("legacy PATCH requests that omit editorial fields preserve existing metadata",
+            check("legacy PATCH requests preserve omitted SEO, ALT, author and source metadata",
                   legacy_patch.status == 200
                   and legacy_patch_item["seo_description"] == "توضیح باید حفظ شود"
-                  and legacy_patch_item["image_alt"] == "ALT قبلی")
+                  and legacy_patch_item["image_alt"] == "ALT قبلی"
+                  and legacy_patch_item["author_name"] == "نویسنده قبلی"
+                  and legacy_patch_item["author_type"] == "Person"
+                  and legacy_patch_item["sources"] == [
+                      {"label": "مرجع قبلی", "url": "https://legacy.example/source"}
+                  ])
 
             bad_status = await client.post(
                 "/site/content/articles",
@@ -232,6 +261,59 @@ async def main_async() -> None:
             )
             check("SEO metadata above the 300-character limit is rejected",
                   bad_metadata.status == 400)
+
+            bad_sources = await client.post(
+                "/site/content/articles",
+                json={"title": "منبع ناامن", "body": "متن",
+                      "sources": [{"label": "مقصد ناامن", "url": "javascript:alert(1)"}]},
+                headers=admin_headers,
+            )
+            check("non-HTTPS source URLs are rejected", bad_sources.status == 400)
+
+            duplicate_normalized_sources = await client.post(
+                "/site/content/articles",
+                json={"title": "منابع تکراری", "body": "متن",
+                      "sources": [
+                          {"label": "مرجع اول", "url": "https://EXAMPLE.org"},
+                          {"label": "مرجع دوم", "url": "https://example.org/"},
+                      ]},
+                headers=admin_headers,
+            )
+            check("URLs that normalize to the same HTTPS address are rejected",
+                  duplicate_normalized_sources.status == 400)
+
+            credential_source = await client.post(
+                "/site/content/articles",
+                json={"title": "منبع با اعتبارنامه", "body": "متن",
+                      "sources": [{"label": "مرجع", "url": "https://user:pass@example.org/"}]},
+                headers=admin_headers,
+            )
+            check("source URLs containing embedded credentials are rejected",
+                  credential_source.status == 400)
+
+            too_many_sources = await client.post(
+                "/site/content/articles",
+                json={"title": "منابع زیاد", "body": "متن",
+                      "sources": [{"label": f"منبع {i}", "url": f"https://source-{i}.example"} for i in range(11)]},
+                headers=admin_headers,
+            )
+            check("more than ten sources are rejected", too_many_sources.status == 400)
+
+            invalid_author = await client.post(
+                "/site/content/articles",
+                json={"title": "نویسنده نامعتبر", "body": "متن",
+                      "author_name": "نام", "author_type": "UnknownType"},
+                headers=admin_headers,
+            )
+            check("unknown author schema types are rejected", invalid_author.status == 400)
+
+            long_author = await client.post(
+                "/site/content/articles",
+                json={"title": "نام نویسنده طولانی", "body": "متن",
+                      "author_name": "ن" * 121, "author_type": "Person"},
+                headers=admin_headers,
+            )
+            check("author names above 120 characters are rejected", long_author.status == 400)
 
             unknown = await client.patch(
                 "/site/content/articles/999999",
@@ -281,8 +363,10 @@ async def main_async() -> None:
                 item_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_items)")}
                 version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
                 check("existing databases gain document and editorial metadata columns without table recreation",
-                      {"document_json", "seo_description", "image_alt", "slug"}.issubset(item_columns)
-                      and {"document_json", "seo_description", "image_alt", "slug"}.issubset(version_columns))
+                      {"document_json", "seo_description", "image_alt", "slug",
+                       "author_name", "author_type", "sources_json"}.issubset(item_columns)
+                      and {"document_json", "seo_description", "image_alt", "slug",
+                           "author_name", "author_type", "sources_json"}.issubset(version_columns))
                 migrated_item = legacy_conn.execute(
                     "SELECT id, slug FROM content_items WHERE title=?",
                     ("مقاله قدیمی برای مهاجرت",),
