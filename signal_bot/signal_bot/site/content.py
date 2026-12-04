@@ -280,6 +280,22 @@ def _normalize_document(document):
             normalized.append({"type": "heading", "level": level, "text": text})
             plain_blocks.append(text)
             total_chars += len(text)
+        elif kind == "faq":
+            if set(block) != {"type", "question", "answer"}:
+                raise ContentValidationError("بلوک پرسش و پاسخ نامعتبر است")
+            question = block.get("question")
+            answer = block.get("answer")
+            if not isinstance(question, str) or not isinstance(answer, str):
+                raise ContentValidationError("پرسش و پاسخ باید متن باشند")
+            question = question.strip()
+            answer = answer.strip()
+            if not question or len(question) > 500:
+                raise ContentValidationError("پرسش باید بین ۱ تا ۵۰۰ نویسه باشد")
+            if not answer or len(answer) > _MAX_BLOCK_TEXT:
+                raise ContentValidationError("پاسخ باید بین ۱ تا ۵۰۰۰ نویسه باشد")
+            normalized.append({"type": "faq", "question": question, "answer": answer})
+            plain_blocks.append(f"پرسش: {question}\nپاسخ: {answer}")
+            total_chars += len(question) + len(answer)
         elif kind == "list":
             if set(block) != {"type", "ordered", "items"} or type(block.get("ordered")) is not bool:
                 raise ContentValidationError("بلوک فهرست نامعتبر است")
