@@ -135,7 +135,7 @@ async def main_async() -> None:
                   and "<ul>" in page_html)
             check("article body text is escaped and cannot inject a script element",
                   "&lt;script&gt;" in page_html and "<script>alert('x')</script>" not in page_html)
-            check("verified author is visible and represented in BlogPosting schema",
+            check("admin-provided author is visible and represented in BlogPosting schema",
                   'نویسنده: <span>تیم مم‌لند &lt;script&gt;alert(&#x27;author&#x27;)&lt;/script&gt;</span>' in page_html
                   and '"author":{"@type":"Organization","name":"تیم مم‌لند <script>alert(\'author\')</script>"}' not in page_html
                   and '"author":{"@type":"Organization","name":"تیم مم‌لند \\u003cscript\\u003ealert('author')\\u003c/script\\u003e"}' in page_html)
