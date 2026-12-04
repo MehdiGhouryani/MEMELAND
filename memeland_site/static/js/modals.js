@@ -666,6 +666,26 @@ const Modals = {
     ).join('') + '</ul>';
   },
 
+  _articleTagsToText(tags) {
+    return (Array.isArray(tags) ? tags : []).join('\n');
+  },
+
+  _articleTagsFromText(value) {
+    const lines = String(value || '').split(/\r?\n/).map(tag => tag.trim()).filter(Boolean);
+    if (lines.length > 8) return { error: 'هر مقاله می‌تواند حداکثر ۸ برچسب داشته باشد.' };
+    const seen = new Set();
+    for (const [index, tag] of lines.entries()) {
+      if (tag.length > 40 || !/[\p{L}\p{N}]/u.test(tag) ||
+          !/^[\p{L}\p{N}\p{M} _\-\u200c\u200d]+$/u.test(tag)) {
+        return { error: 'برچسب شمارهٔ ' + (index + 1) + ' نامعتبر است؛ حداکثر ۴۰ نویسه.' };
+      }
+      const key = this._articleSlugPreview(tag);
+      if (seen.has(key)) return { error: 'یک برچسب تکراری وارد شده است.' };
+      seen.add(key);
+    }
+    return { tags: lines };
+  },
+
   _articleSlugPreview(value) {
     return String(value || '').normalize('NFKC').toLowerCase()
       .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه')
@@ -737,6 +757,11 @@ const Modals = {
         <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
         <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article"></textarea>
         <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
+      </div>
+      <div class="field">
+        <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
+        <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک\nروان‌شناسی معامله‌گری"></textarea>
+        <small class="article-editor-help">هر برچسب در یک خط؛ برچسب‌های مشترک برای نمایش مقاله‌های مرتبط استفاده می‌شوند.</small>
       </div>
       <div class="field">
         <label>تصویر شاخص مقاله:</label>
@@ -811,6 +836,11 @@ const Modals = {
         <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
       </div>
       <div class="field">
+        <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
+        <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک\nروان‌شناسی معامله‌گری">${escapeHtml(this._articleTagsToText(article.tags))}</textarea>
+        <small class="article-editor-help">هر برچسب در یک خط؛ برچسب‌های مشترک برای نمایش مقاله‌های مرتبط استفاده می‌شوند.</small>
+      </div>
+      <div class="field">
         <label>تصویر شاخص:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
@@ -855,6 +885,7 @@ const Modals = {
     const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
     const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
     const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
+    const tagsResult = this._articleTagsFromText(document.getElementById('articleTags')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
 
@@ -862,8 +893,8 @@ const Modals = {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
       return;
     }
-    if (sourcesResult.error) {
-      this._formMsg('artFormMsg', sourcesResult.error);
+    if (sourcesResult.error || tagsResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error || tagsResult.error);
       return;
     }
     const { headers } = this.getAuthContext();
@@ -874,6 +905,7 @@ const Modals = {
           title, body, document: documentModel, image, status,
           seo_description: seoDescription, image_alt: imageAlt, slug,
           author_name: authorName, author_type: authorType, sources: sourcesResult.sources,
+          tags: tagsResult.tags,
           expected_version: expectedVersion
         })
       });
@@ -956,6 +988,7 @@ const Modals = {
               ${item.seo_description ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>توضیح SEO:</b> ${escapeHtml(item.seo_description)}</p>` : ''}
               ${item.image_alt ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>متن ALT:</b> ${escapeHtml(item.image_alt)}</p>` : ''}
               ${item.author_name ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>نویسنده:</b> ${escapeHtml(item.author_name)} (${item.author_type === 'Person' ? 'شخص' : 'سازمان'})</p>` : ''}
+              ${Array.isArray(item.tags) && item.tags.length ? `<p class="article-history-tags"><b>برچسب‌ها:</b> ${item.tags.map(tag => '<span>' + escapeHtml(tag) + '</span>').join(' ')}</p>` : ''}
               ${this._articleSourcesHtml(item.sources)}
               <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
             </details>
@@ -984,14 +1017,15 @@ const Modals = {
     const authorName = document.getElementById('articleAuthorName')?.value.trim() || '';
     const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
     const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
+    const tagsResult = this._articleTagsFromText(document.getElementById('articleTags')?.value || '');
     const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
       return;
     }
-    if (sourcesResult.error) {
-      this._formMsg('artFormMsg', sourcesResult.error);
+    if (sourcesResult.error || tagsResult.error) {
+      this._formMsg('artFormMsg', sourcesResult.error || tagsResult.error);
       return;
     }
 
@@ -1017,6 +1051,7 @@ const Modals = {
       author_name: authorName,
       author_type: authorType,
       sources: sourcesResult.sources,
+      tags: tagsResult.tags,
       status: status,
       init_data: initData,
       telegram_id: telegramId
