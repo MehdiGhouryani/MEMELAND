@@ -836,6 +836,34 @@ const Views = {
       ? '<section class="article-reader-sources" aria-label="منابع و مراجع"><h3>منابع و مراجع</h3><ol>' +
         sourceRows.join('') + '</ol></section>'
       : '';
+    const tags = Array.isArray(art.tags) ? art.tags.filter(tag => typeof tag === 'string' && tag.trim()) : [];
+    const tagsHtml = tags.length
+      ? '<ul class="article-reader-tags" aria-label="برچسب‌های موضوعی">' + tags.map(tag =>
+          '<li><span>' + escapeHtml(tag) + '</span></li>'
+        ).join('') + '</ul>'
+      : '';
+    const tagKey = tag => {
+      if (window.Modals?._articleSlugPreview) return window.Modals._articleSlugPreview(tag);
+      return String(tag || '').normalize('NFKC').toLowerCase();
+    };
+    const currentTagKeys = new Set(tags.map(tagKey));
+    const related = (App.state.articles || []).filter(candidate =>
+      Number(candidate.id) !== Number(art.id) &&
+      Array.isArray(candidate.tags) &&
+      candidate.tags.some(tag => currentTagKeys.has(tagKey(tag)))
+    ).map(candidate => ({
+      article: candidate,
+      score: candidate.tags.filter(tag => currentTagKeys.has(tagKey(tag))).length
+    })).sort((a, b) => b.score - a.score ||
+      String(b.article.updated_at || '').localeCompare(String(a.article.updated_at || '')) ||
+      Number(b.article.id) - Number(a.article.id)).slice(0, 3);
+    const relatedHtml = related.length
+      ? '<section class="article-reader-related" aria-label="مطالب مرتبط"><h3>مطالب مرتبط</h3><ul>' +
+        related.map(({article}) =>
+          '<li><button type="button" class="article-reader-related-link" onclick="Views.openArticleReader(' +
+          Number(article.id) + ')">' + escapeHtml(article.title || 'مقاله آموزشی') + '</button></li>'
+        ).join('') + '</ul></section>'
+      : '';
 
     body.innerHTML = `
       <div class="article-reader-container">
@@ -855,8 +883,10 @@ const Views = {
           ${authorHtml}
         </div>
 
+        ${tagsHtml}
         <div class="article-reader-body">${fullText}</div>
         ${sourcesHtml}
+        ${relatedHtml}
 
         ${isAdmin ? `
           <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:10px; display:grid; gap:8px;">
