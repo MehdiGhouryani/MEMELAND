@@ -79,7 +79,7 @@ https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 - مراحل، شروط، محدودیت‌ها، مثال‌ها و استثناها را شفاف بنویسید.
 - ادعاهای مهم را با منبع اولیه یا منبع معتبر پیوند دهید؛ تاریخ انتشار/به‌روزرسانی و محدودیت داده را پنهان نکنید.
 - محتوای اصیل و تجربهٔ قابل‌اثبات را بر بازنویسی انبوه مطالب عمومی ترجیح دهید.
-- FAQ فقط وقتی اضافه شود که سؤال و پاسخ واقعی در خود صفحه وجود دارد. FAQ schema ساختگی یا پنهان ممنوع است.
+- FAQهای تحریریه‌ای فقط وقتی اضافه شوند که پرسش و پاسخ واقعی، مفید و کامل باشند. در CMS به‌صورت بلوک پرسش/پاسخ نسخه‌بندی می‌شوند و با HTML معنایی و قابل‌بازشدن در صفحه و WebApp نمایش داده می‌شوند؛ پاسخ فقط در دادهٔ ساختاریافته یا پنل مخفی نمی‌ماند.
 - از تکرار کلمات کلیدی، متن تولیدشدهٔ انبوه و وعدهٔ سود یا قطعیت مالی پرهیز کنید.
 
 در این پروژه GEO به معنای محلی‌سازی جعلی نیست. شهر، آدرس، دفتر، نویسنده یا اعتبارنامه فقط زمانی در صفحه و schema درج شود که اطلاعات واقعی، تأییدشده و برای کاربران قابل‌مشاهده باشد.
@@ -96,6 +96,8 @@ https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 - توضیح SEO اختصاصی هر مقاله (حداکثر ۳۰۰ نویسه) در CMS ذخیره و در description و schema استفاده می‌شود؛ در صورت خالی‌بودن، خلاصهٔ متن مقاله fallback است.
 - متن جایگزین تصویر (ALT) مستقل و نسخه‌بندی‌شده است؛ در تگ تصویر و Open Graph image alt استفاده می‌شود و در صورت خالی‌بودن عنوان مقاله fallback خواهد شد.
 - هر دو فیلد در تاریخچهٔ immutable نسخه‌ها ثبت می‌شوند و ویرایشگرهای قدیمی که این فیلدها را نمی‌فرستند، مقادیر موجود را از بین نمی‌برند.
+- بلوک‌های FAQ واقعی در صفحهٔ عمومی و WebApp به‌صورت `details/summary` نمایش داده می‌شوند و در نسخهٔ immutable ذخیره می‌شوند.
+- برای FAQPage یا QAPage schema از FAQ تحریریه‌ای استفاده نمی‌کنیم؛ FAQ rich result گوگل برای بیشتر سایت‌ها نمایش داده نمی‌شود و QAPage برای پرسش‌وپاسخ واقعیِ کاربرمحور است، نه FAQ تحریریه‌ای.
 - متن مقاله در HTML escape می‌شود؛ document JSON دستور HTML دلخواه نیست.
 
 محدودیت‌های آگاهانه:
@@ -111,7 +113,7 @@ https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 این موارد به‌عنوان backlog هستند و نباید با وضعیت پیاده‌سازی‌شده اشتباه گرفته شوند:
 
 1. افزودن صفحهٔ معرفی نویسنده فقط در صورت نیاز محصول و با دادهٔ واقعی و تأییدشده.
-2. پشتیبانی از بلوک‌های FAQ واقعی؛ نمایش پاسخ قابل‌مشاهده در صفحه و schema فقط در صورت انطباق با سیاست‌های موتور جست‌وجو.
+2. سنجش تعامل و دسترس‌پذیری FAQهای قابل‌بازشدن؛ بدون افزودن FAQPage schema برای گرفتن rich result.
 3. افزودن hreflang فقط در صورت انتشار واقعی نسخه‌های زبانی مستقل.
 4. افزودن IndexNow فقط پس از تعیین دامنه و آماده‌سازی key file در مسیر عمومی؛ ارسال URL به معنی ایندکس تضمین‌شده نیست.
 
@@ -120,6 +122,8 @@ https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 - [Google Search: AI features and your website](https://developers.google.com/search/docs/appearance/ai-features)
 - [Google Search: JavaScript SEO basics](https://developers.google.com/search/docs/crawling-indexing/javascript/javascript-seo-basics)
 - [Google Search: Article structured data](https://developers.google.com/search/docs/appearance/structured-data/article)
+- [Google Search Central: FAQ rich results changes](https://developers.google.com/search/blog/2023/08/howto-faq-changes)
+- [Google Search: QAPage structured data](https://developers.google.com/search/docs/appearance/structured-data/qapage)
 - [Google Search: Build and submit a sitemap](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap)
 
 این سند، وضعیت معماری همین مخزن را توضیح می‌دهد؛ راهنمای عمومیِ تضمین رتبه یا ایندکس نیست.
