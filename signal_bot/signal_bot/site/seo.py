@@ -153,7 +153,8 @@ def _head(*, title: str, description: str, canonical: str | None,
     image_og = (
         f'<meta property="og:image" content="{_escape(image)}">' + "\n"
         + f'<meta property="og:image:alt" content="{_escape(image_alt or title)}">' + "\n"
-        + f'<meta name="twitter:image" content="{_escape(image)}">'
+        + f'<meta name="twitter:image" content="{_escape(image)}">' + "\n"
+        + f'<meta name="twitter:image:alt" content="{_escape(image_alt or title)}">'
         if image else ""
     )
     schema = _json_ld_script(json_ld) if json_ld else ""
