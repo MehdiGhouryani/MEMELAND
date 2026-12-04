@@ -597,8 +597,8 @@ body {
 
 .article-editor-toolbar .btn {
   flex: 0 0 auto;
-  min-height: 34px;
-  padding: 6px 10px;
+  min-height: 44px;
+  padding: 8px 10px;
   font-size: 11px;
 }
 
@@ -608,6 +608,11 @@ body {
   color: var(--text-muted);
   font-size: 11px;
   line-height: 1.8;
+}
+
+.article-editor-preview[hidden],
+#articleBody[hidden] {
+  display: none !important;
 }
 
 .article-editor-preview {
