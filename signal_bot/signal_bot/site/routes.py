@@ -1435,9 +1435,10 @@ async def handle_content_post(request: web.Request) -> web.Response:
 
     title = str(body.get("title", "")).strip()
     text = str(body.get("body", "") or body.get("desc", "")).strip()
+    document = body.get("document") if "document" in body else None
     image = body.get("image") or body.get("header_image") or None
 
-    if not title or not text:
+    if not title or (not text and document is None):
         return _json_error(400, "عنوان و متن مقاله الزامی است")
 
     status = body.get("status", "published")
@@ -1451,10 +1452,13 @@ async def handle_content_post(request: web.Request) -> web.Response:
     if want_announce and status != "published":
         return _json_error(400, "پیش‌نویس قابل ارسال همگانی نیست")
 
-    new_item = content.add_item(
-        key, title, text, image, status=status,
-        actor_id=session.get("telegram_id"),
-    )
+    try:
+        new_item = content.add_item(
+            key, title, text, image, status=status,
+            actor_id=session.get("telegram_id"), document=document,
+        )
+    except content.ContentValidationError as exc:
+        return _json_error(400, str(exc))
     logger.info(f"ContentAdd: key={key} id={new_item['id']} title='{title[:25]}' by={session.get('telegram_id')} "
                 f"announce={want_announce}")
 
@@ -1503,7 +1507,8 @@ async def handle_content_patch(request: web.Request) -> web.Response:
         return _json_error(400, "شناسه محتوا نامعتبر است")
     title = str(body.get("title", "")).strip()
     text = str(body.get("body", "") or body.get("desc", "")).strip()
-    if not title or not text:
+    document = body.get("document") if "document" in body else None
+    if not title or (not text and document is None):
         return _json_error(400, "عنوان و متن محتوا الزامی است")
     status = body.get("status")
     if status is not None and status not in ("draft", "published"):
@@ -1517,6 +1522,7 @@ async def handle_content_patch(request: web.Request) -> web.Response:
             actor_id=session.get("telegram_id"),
             expected_version=expected_version,
             status=status,
+            document=document,
         )
     except content.ContentNotFound:
         return _json_error(404, "محتوا یافت نشد")

@@ -15,6 +15,10 @@ from signal_bot.utils import fmt_iran
 
 _ALLOWED_KEYS = {"articles", "strategies"}
 _ALLOWED_STATUSES = {"draft", "published"}
+_DOCUMENT_SCHEMA_VERSION = 1
+_MAX_DOCUMENT_BLOCKS = 200
+_MAX_DOCUMENT_TEXT = 60000
+_MAX_BLOCK_TEXT = 5000
 
 _CREATE = """CREATE TABLE IF NOT EXISTS content_items (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,10 +70,102 @@ def _desc(text: str) -> str:
     return value[:140] + ("..." if len(value) > 140 else "")
 
 
+def _normalize_document(document):
+    """Validate constrained blocks; arbitrary HTML is never accepted."""
+    if document is None:
+        return None, None
+    if not isinstance(document, dict) or set(document) != {"schema_version", "blocks"}:
+        raise ContentValidationError("ساختار سند محتوا نامعتبر است")
+    version = document.get("schema_version")
+    if type(version) is not int or version != _DOCUMENT_SCHEMA_VERSION:
+        raise ContentValidationError("نسخه ساختار سند پشتیبانی نمی‌شود")
+    blocks = document.get("blocks")
+    if not isinstance(blocks, list) or not blocks or len(blocks) > _MAX_DOCUMENT_BLOCKS:
+        raise ContentValidationError("تعداد بلوک‌های محتوا نامعتبر است")
+
+    normalized, plain_blocks = [], []
+    total_chars = 0
+    for block in blocks:
+        if not isinstance(block, dict):
+            raise ContentValidationError("بلوک محتوا نامعتبر است")
+        kind = block.get("type")
+        if kind in ("paragraph", "quote"):
+            if set(block) != {"type", "text"} or not isinstance(block.get("text"), str):
+                raise ContentValidationError("متن بلوک نامعتبر است")
+            text = block["text"].strip()
+            if not text:
+                continue
+            if len(text) > _MAX_BLOCK_TEXT:
+                raise ContentValidationError("هر بلوک حداکثر ۵۰۰۰ نویسه می‌تواند داشته باشد")
+            normalized.append({"type": kind, "text": text})
+            plain_blocks.append(text)
+            total_chars += len(text)
+        elif kind == "heading":
+            if set(block) != {"type", "level", "text"} or not isinstance(block.get("text"), str):
+                raise ContentValidationError("بلوک تیتر نامعتبر است")
+            level = block.get("level")
+            if type(level) is not int or level not in (2, 3):
+                raise ContentValidationError("سطح تیتر باید ۲ یا ۳ باشد")
+            text = block["text"].strip()
+            if not text:
+                continue
+            if len(text) > _MAX_BLOCK_TEXT:
+                raise ContentValidationError("هر بلوک حداکثر ۵۰۰۰ نویسه می‌تواند داشته باشد")
+            normalized.append({"type": "heading", "level": level, "text": text})
+            plain_blocks.append(text)
+            total_chars += len(text)
+        elif kind == "list":
+            if set(block) != {"type", "ordered", "items"} or type(block.get("ordered")) is not bool:
+                raise ContentValidationError("بلوک فهرست نامعتبر است")
+            items = block.get("items")
+            if not isinstance(items, list) or not items or len(items) > 100:
+                raise ContentValidationError("فهرست باید بین ۱ تا ۱۰۰ مورد داشته باشد")
+            clean_items = []
+            for item in items:
+                if not isinstance(item, str):
+                    raise ContentValidationError("متن مورد فهرست نامعتبر است")
+                item = item.strip()
+                if not item:
+                    continue
+                if len(item) > _MAX_BLOCK_TEXT:
+                    raise ContentValidationError("هر مورد فهرست حداکثر ۵۰۰۰ نویسه می‌تواند داشته باشد")
+                clean_items.append(item)
+                total_chars += len(item)
+            if clean_items:
+                normalized.append({"type": "list", "ordered": block["ordered"], "items": clean_items})
+                plain_blocks.append("\n".join(
+                    f"{index + 1}. {item}" if block["ordered"] else f"• {item}"
+                    for index, item in enumerate(clean_items)
+                ))
+        else:
+            raise ContentValidationError("نوع بلوک محتوا پشتیبانی نمی‌شود")
+        if total_chars > _MAX_DOCUMENT_TEXT:
+            raise ContentValidationError("حجم متن سند بیش از حد مجاز است")
+
+    if not normalized:
+        raise ContentValidationError("متن محتوا الزامی است")
+    plain_text = "\n\n".join(plain_blocks)
+    if len(plain_text) > _MAX_DOCUMENT_TEXT:
+        raise ContentValidationError("حجم متن سند بیش از حد مجاز است")
+    return {"schema_version": _DOCUMENT_SCHEMA_VERSION, "blocks": normalized}, plain_text
+
+
+def _decode_document(raw):
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+        normalized, _ = _normalize_document(value)
+        return normalized
+    except (ValueError, TypeError, ContentValidationError):
+        logger.warning("ContentDocumentInvalid: stored document could not be decoded")
+        return None
+
+
 def _select_item(conn, key: str, item_id: int):
     return conn.execute(
         """SELECT id, key, title, body, image, created_at, created_label,
-                  announced_at, status, version, updated_at, published_at
+                  announced_at, status, version, updated_at, published_at, document_json
              FROM content_items WHERE key=? AND id=?""",
         (key, int(item_id)),
     ).fetchone()
@@ -90,6 +186,7 @@ def _row_to_item(row) -> dict:
         "version": int(row[9] or 1),
         "updated_at": row[10] or row[5] or "",
         "published_at": row[11],
+        "document": _decode_document(row[12]) if len(row) > 12 else None,
     }
 
 
@@ -97,19 +194,19 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
     conn.execute(
         """INSERT OR IGNORE INTO content_versions
            (content_id, content_key, version, title, body, image, status,
-            changed_by, change_reason, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            changed_by, change_reason, created_at, document_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             row[0], row[1], row[9], row[2], row[3], row[4], row[8],
             int(actor_id) if actor_id is not None else None, reason,
-            row[10] or row[5] or _utc_iso(),
+            row[10] or row[5] or _utc_iso(), row[12] if len(row) > 12 else None,
         ),
     )
 
 
 def _backfill_versions(conn, key=None) -> None:
     sql = """SELECT id, key, title, body, image, created_at, created_label,
-                    announced_at, status, version, updated_at, published_at
+                    announced_at, status, version, updated_at, published_at, document_json
                FROM content_items"""
     args = ()
     if key is not None:
@@ -133,6 +230,7 @@ def init_table(conn=None) -> None:
             ("version", "INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)"),
             ("updated_at", "TEXT"),
             ("published_at", "TEXT"),
+            ("document_json", "TEXT"),
         )
         for name, definition in migrations:
             if name not in columns:
@@ -163,6 +261,11 @@ def init_table(conn=None) -> None:
                 UNIQUE(content_id, version)
             )"""
         )
+        version_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(content_versions)").fetchall()
+        }
+        if "document_json" not in version_columns:
+            conn.execute("ALTER TABLE content_versions ADD COLUMN document_json TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_content_versions_item ON content_versions(content_key, content_id, version DESC)"
         )
@@ -178,7 +281,7 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
     conn = get_db()
     try:
         sql = """SELECT id, key, title, body, image, created_at, created_label,
-                        announced_at, status, version, updated_at, published_at
+                        announced_at, status, version, updated_at, published_at, document_json
                    FROM content_items WHERE key=?"""
         args = [key]
         if not include_unpublished:
@@ -191,11 +294,13 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
 
 
 def add_item(key: str, title: str, body: str, image=None, *,
-             status: str = "published", actor_id=None) -> dict:
+             status: str = "published", actor_id=None, document=None) -> dict:
     key = _validate_key(key)
     status = _validate_status(status)
     title = str(title or "").strip()[:300]
-    body = str(body or "").strip()[:60000]
+    normalized_document, document_text = _normalize_document(document)
+    body = (document_text if document_text is not None else str(body or "").strip())[:60000]
+    document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -209,9 +314,9 @@ def add_item(key: str, title: str, body: str, image=None, *,
         cur = conn.execute(
             """INSERT INTO content_items
                (key, title, body, image, created_at, created_label, status,
-                version, updated_at, published_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
-            (key, title, body, image, created_at, label, status, created_at, published_at),
+                version, updated_at, published_at, document_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+            (key, title, body, image, created_at, label, status, created_at, published_at, document_json),
         )
         item_id = cur.lastrowid
         row = _select_item(conn, key, item_id)
@@ -235,10 +340,12 @@ def get_item(key: str, item_id: int):
 
 
 def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
-                actor_id=None, expected_version: int, status=None) -> dict:
+                actor_id=None, expected_version: int, status=None, document=None) -> dict:
     key = _validate_key(key)
     title = str(title or "").strip()[:300]
-    body = str(body or "").strip()[:60000]
+    normalized_document, document_text = _normalize_document(document)
+    body = (document_text if document_text is not None else str(body or "").strip())[:60000]
+    document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -267,9 +374,10 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         next_version = current_version + 1
         cursor = conn.execute(
             """UPDATE content_items
-                  SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?
+                  SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?,
+                      document_json=?
                 WHERE id=? AND key=? AND version=?""",
-            (title, body, image, next_status, next_version, now, published_at,
+            (title, body, image, next_status, next_version, now, published_at, document_json,
              item_id, key, current_version),
         )
         if cursor.rowcount != 1:
@@ -292,6 +400,7 @@ def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int
     return update_item(
         key, item_id, item["title"], item["body"], item.get("image"),
         actor_id=actor_id, expected_version=expected_version, status="published",
+        document=item.get("document"),
     )
 
 
@@ -301,7 +410,7 @@ def list_versions(key: str, item_id: int) -> list:
     try:
         rows = conn.execute(
             """SELECT version, title, body, image, status, changed_by,
-                      change_reason, created_at
+                      change_reason, created_at, document_json
                  FROM content_versions
                 WHERE content_key=? AND content_id=?
                 ORDER BY version DESC""",
@@ -312,6 +421,7 @@ def list_versions(key: str, item_id: int) -> list:
                 "version": row[0], "title": row[1], "body": row[2], "image": row[3],
                 "status": row[4], "changed_by": row[5], "change_reason": row[6],
                 "created_at": row[7],
+                "document": _decode_document(row[8]),
             }
             for row in rows
         ]

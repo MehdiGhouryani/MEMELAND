@@ -406,6 +406,73 @@ const Modals = {
     }
   },
 
+  _articleTextToDocument(value) {
+    const lines = String(value || '').replace(/\r\n?/g, '\n').split('\n');
+    const blocks = [];
+    let paragraph = [];
+    let listItems = [];
+    let listOrdered = false;
+
+    const flushParagraph = () => {
+      const text = paragraph.join('\n').trim();
+      if (text) blocks.push({ type: 'paragraph', text });
+      paragraph = [];
+    };
+    const flushList = () => {
+      if (listItems.length) blocks.push({ type: 'list', ordered: listOrdered, items: listItems });
+      listItems = [];
+    };
+    const flushText = () => { flushParagraph(); flushList(); };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) { flushText(); continue; }
+
+      const heading = line.match(/^(#{2,3})\s+(.+)$/);
+      if (heading) {
+        flushText();
+        blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+        continue;
+      }
+      if (line.startsWith('> ')) {
+        flushText();
+        blocks.push({ type: 'quote', text: line.slice(2).trim() });
+        continue;
+      }
+      const bullet = line.match(/^[-*]\s+(.+)$/);
+      const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+      if (bullet || numbered) {
+        flushParagraph();
+        const ordered = Boolean(numbered);
+        if (listItems.length && listOrdered !== ordered) flushList();
+        if (!listItems.length) listOrdered = ordered;
+        listItems.push((bullet || numbered)[1].trim());
+        continue;
+      }
+      flushList();
+      paragraph.push(rawLine);
+    }
+    flushText();
+    return { schema_version: 1, blocks };
+  },
+
+  _articleDocumentToText(document, fallback = '') {
+    if (!document || document.schema_version !== 1 || !Array.isArray(document.blocks)) {
+      return String(fallback || '');
+    }
+    return document.blocks.map(block => {
+      if (!block || typeof block !== 'object') return '';
+      if (block.type === 'heading') return '#'.repeat(block.level === 3 ? 3 : 2) + ' ' + (block.text || '');
+      if (block.type === 'quote') return '> ' + (block.text || '');
+      if (block.type === 'list') {
+        return (Array.isArray(block.items) ? block.items : []).map((item, index) =>
+          block.ordered ? (index + 1) + '. ' + item : '- ' + item).join('\n');
+      }
+      if (block.type === 'paragraph') return String(block.text || '');
+      return '';
+    }).filter(Boolean).join('\n\n');
+  },
+
   openAddArticleModal() {
     this.haptic('selection');
 
@@ -423,7 +490,11 @@ const Modals = {
       </div>
       <div class="field">
         <label>متن کامل مقاله:</label>
-        <textarea id="articleBody" rows="7" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
+        <textarea id="articleBody" rows="7" maxlength="60000" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
+        <small style="display:block;color:var(--text-muted);line-height:1.9;margin-top:6px;">
+          قالب‌بندی ساده: <b>## تیتر</b>، <b>### زیرتیتر</b>، <b>&gt; نقل‌قول</b>،
+          <b>- مورد فهرست</b> یا <b>1. مرحله</b>. خط خالی پاراگراف جدید می‌سازد.
+        </small>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت محتوا:</label>
@@ -465,7 +536,10 @@ const Modals = {
       </div>
       <div class="field">
         <label for="articleBody">متن کامل:</label>
-        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(article.body || '')}</textarea>
+        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea><small style="display:block;color:var(--text-muted);line-height:1.9;margin-top:6px;">
+          قالب‌بندی ساده: <b>## تیتر</b>، <b>### زیرتیتر</b>، <b>&gt; نقل‌قول</b>،
+          <b>- مورد فهرست</b> یا <b>1. مرحله</b>. خط خالی پاراگراف جدید می‌سازد.
+        </small>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت:</label>
@@ -490,6 +564,7 @@ const Modals = {
   async _submitEditArticle_impl(articleId) {
     const title = document.getElementById('articleTitle')?.value.trim() || '';
     const body = document.getElementById('articleBody')?.value.trim() || '';
+    const documentModel = this._articleTextToDocument(body);
     const image = document.getElementById('articleHeaderImg')?.value || null;
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
@@ -502,7 +577,7 @@ const Modals = {
     try {
       const resp = await fetch(`/site/content/articles/${articleId}`, {
         method: 'PATCH', headers,
-        body: JSON.stringify({ title, body, image, status, expected_version: expectedVersion })
+        body: JSON.stringify({ title, body, document: documentModel, image, status, expected_version: expectedVersion })
       });
       const result = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -579,7 +654,7 @@ const Modals = {
                 <span style="display:block;font-size:10px;color:var(--text-muted);font-weight:400;margin-top:4px;">${escapeHtml(item.created_at || '')}</span>
               </summary>
               <h4 style="margin:12px 0 6px;">${escapeHtml(item.title || '')}</h4>
-              <div style="font-size:12px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtml(item.body || '')}</div>
+              <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
             </details>
           `).join('') || '<p style="font-size:12px;color:var(--text-muted);">نسخه‌ای ثبت نشده است.</p>'}
         </div>`;
@@ -598,6 +673,7 @@ const Modals = {
   async _submitNewArticle_impl() {
     const title = document.getElementById('articleTitle').value.trim();
     const body = document.getElementById('articleBody').value.trim();
+    const documentModel = this._articleTextToDocument(body);
     const image = document.getElementById('articleHeaderImg').value || null;
     const status = document.getElementById('articleStatus')?.value || 'published';
 
@@ -620,6 +696,7 @@ const Modals = {
     const payload = {
       title: title,
       body: body,
+      document: documentModel,
       image: image,
       status: status,
       init_data: initData,
