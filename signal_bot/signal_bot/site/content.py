@@ -19,6 +19,8 @@ _DOCUMENT_SCHEMA_VERSION = 1
 _MAX_DOCUMENT_BLOCKS = 200
 _MAX_DOCUMENT_TEXT = 60000
 _MAX_BLOCK_TEXT = 5000
+_MAX_EDITORIAL_METADATA = 300
+_FIELD_UNSET = object()
 
 _CREATE = """CREATE TABLE IF NOT EXISTS content_items (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,6 +65,17 @@ def _validate_status(status: str) -> str:
     if status not in _ALLOWED_STATUSES:
         raise ContentValidationError("وضعیت محتوا نامعتبر است")
     return status
+
+
+def _validate_editorial_metadata(value, label: str):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ContentValidationError(f"{label} باید متن باشد")
+    value = value.strip()
+    if len(value) > _MAX_EDITORIAL_METADATA:
+        raise ContentValidationError(f"{label} حداکثر {_MAX_EDITORIAL_METADATA} نویسه می‌تواند باشد")
+    return value or None
 
 
 def _desc(text: str) -> str:
@@ -165,7 +178,8 @@ def _decode_document(raw):
 def _select_item(conn, key: str, item_id: int):
     return conn.execute(
         """SELECT id, key, title, body, image, created_at, created_label,
-                  announced_at, status, version, updated_at, published_at, document_json
+                  announced_at, status, version, updated_at, published_at, document_json,
+                  seo_description, image_alt
              FROM content_items WHERE key=? AND id=?""",
         (key, int(item_id)),
     ).fetchone()
@@ -187,6 +201,8 @@ def _row_to_item(row) -> dict:
         "updated_at": row[10] or row[5] or "",
         "published_at": row[11],
         "document": _decode_document(row[12]) if len(row) > 12 else None,
+        "seo_description": row[13] if len(row) > 13 else None,
+        "image_alt": row[14] if len(row) > 14 else None,
     }
 
 
@@ -194,19 +210,23 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
     conn.execute(
         """INSERT OR IGNORE INTO content_versions
            (content_id, content_key, version, title, body, image, status,
-            changed_by, change_reason, created_at, document_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            changed_by, change_reason, created_at, document_json, seo_description, image_alt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             row[0], row[1], row[9], row[2], row[3], row[4], row[8],
             int(actor_id) if actor_id is not None else None, reason,
-            row[10] or row[5] or _utc_iso(), row[12] if len(row) > 12 else None,
+            row[10] or row[5] or _utc_iso(),
+            row[12] if len(row) > 12 else None,
+            row[13] if len(row) > 13 else None,
+            row[14] if len(row) > 14 else None,
         ),
     )
 
 
 def _backfill_versions(conn, key=None) -> None:
     sql = """SELECT id, key, title, body, image, created_at, created_label,
-                    announced_at, status, version, updated_at, published_at, document_json
+                    announced_at, status, version, updated_at, published_at, document_json,
+                    seo_description, image_alt
                FROM content_items"""
     args = ()
     if key is not None:
@@ -231,6 +251,8 @@ def init_table(conn=None) -> None:
             ("updated_at", "TEXT"),
             ("published_at", "TEXT"),
             ("document_json", "TEXT"),
+            ("seo_description", "TEXT"),
+            ("image_alt", "TEXT"),
         )
         for name, definition in migrations:
             if name not in columns:
@@ -264,8 +286,9 @@ def init_table(conn=None) -> None:
         version_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(content_versions)").fetchall()
         }
-        if "document_json" not in version_columns:
-            conn.execute("ALTER TABLE content_versions ADD COLUMN document_json TEXT")
+        for column_name in ("document_json", "seo_description", "image_alt"):
+            if column_name not in version_columns:
+                conn.execute(f"ALTER TABLE content_versions ADD COLUMN {column_name} TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_content_versions_item ON content_versions(content_key, content_id, version DESC)"
         )
@@ -281,7 +304,8 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
     conn = get_db()
     try:
         sql = """SELECT id, key, title, body, image, created_at, created_label,
-                        announced_at, status, version, updated_at, published_at, document_json
+                        announced_at, status, version, updated_at, published_at, document_json,
+                        seo_description, image_alt
                    FROM content_items WHERE key=?"""
         args = [key]
         if not include_unpublished:
@@ -294,13 +318,16 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
 
 
 def add_item(key: str, title: str, body: str, image=None, *,
-             status: str = "published", actor_id=None, document=None) -> dict:
+             status: str = "published", actor_id=None, document=None,
+             seo_description=None, image_alt=None) -> dict:
     key = _validate_key(key)
     status = _validate_status(status)
     title = str(title or "").strip()[:300]
     normalized_document, document_text = _normalize_document(document)
     body = (document_text if document_text is not None else str(body or "").strip())[:60000]
     document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
+    seo_description = _validate_editorial_metadata(seo_description, "توضیح SEO")
+    image_alt = _validate_editorial_metadata(image_alt, "متن جایگزین تصویر")
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -314,9 +341,10 @@ def add_item(key: str, title: str, body: str, image=None, *,
         cur = conn.execute(
             """INSERT INTO content_items
                (key, title, body, image, created_at, created_label, status,
-                version, updated_at, published_at, document_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
-            (key, title, body, image, created_at, label, status, created_at, published_at, document_json),
+                version, updated_at, published_at, document_json, seo_description, image_alt)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
+            (key, title, body, image, created_at, label, status, created_at, published_at,
+             document_json, seo_description, image_alt),
         )
         item_id = cur.lastrowid
         row = _select_item(conn, key, item_id)
@@ -340,12 +368,15 @@ def get_item(key: str, item_id: int):
 
 
 def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
-                actor_id=None, expected_version: int, status=None, document=None) -> dict:
+                actor_id=None, expected_version: int, status=None, document=None,
+                seo_description=_FIELD_UNSET, image_alt=_FIELD_UNSET) -> dict:
     key = _validate_key(key)
     title = str(title or "").strip()[:300]
     normalized_document, document_text = _normalize_document(document)
     body = (document_text if document_text is not None else str(body or "").strip())[:60000]
     document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
+    seo_description = _validate_editorial_metadata(seo_description, "توضیح SEO")
+    image_alt = _validate_editorial_metadata(image_alt, "متن جایگزین تصویر")
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -366,6 +397,8 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
                 f"این محتوا در نسخه {current_version} تغییر کرده است؛ فهرست را تازه‌سازی کنید"
             )
         next_status = status or current[8]
+        next_seo_description = current[13] if seo_description is _FIELD_UNSET else seo_description
+        next_image_alt = current[14] if image_alt is _FIELD_UNSET else image_alt
         now = _utc_iso()
         if next_status == "published":
             published_at = current[11] or now
@@ -375,10 +408,10 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         cursor = conn.execute(
             """UPDATE content_items
                   SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?,
-                      document_json=?
+                      document_json=?, seo_description=?, image_alt=?
                 WHERE id=? AND key=? AND version=?""",
             (title, body, image, next_status, next_version, now, published_at, document_json,
-             item_id, key, current_version),
+             next_seo_description, next_image_alt, item_id, key, current_version),
         )
         if cursor.rowcount != 1:
             raise ContentVersionConflict("محتوا هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید")
@@ -401,6 +434,8 @@ def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int
         key, item_id, item["title"], item["body"], item.get("image"),
         actor_id=actor_id, expected_version=expected_version, status="published",
         document=item.get("document"),
+        seo_description=item.get("seo_description"),
+        image_alt=item.get("image_alt"),
     )
 
 
@@ -410,7 +445,7 @@ def list_versions(key: str, item_id: int) -> list:
     try:
         rows = conn.execute(
             """SELECT version, title, body, image, status, changed_by,
-                      change_reason, created_at, document_json
+                      change_reason, created_at, document_json, seo_description, image_alt
                  FROM content_versions
                 WHERE content_key=? AND content_id=?
                 ORDER BY version DESC""",
@@ -422,6 +457,8 @@ def list_versions(key: str, item_id: int) -> list:
                 "status": row[4], "changed_by": row[5], "change_reason": row[6],
                 "created_at": row[7],
                 "document": _decode_document(row[8]),
+                "seo_description": row[9],
+                "image_alt": row[10],
             }
             for row in rows
         ]
