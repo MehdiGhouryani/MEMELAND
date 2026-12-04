@@ -546,6 +546,49 @@ const Modals = {
     }
   },
 
+  _articleSeoSnippetPreviewHtml(articleId = null) {
+    return [
+      '<section class="article-seo-snippet" aria-label="پیش‌نمایش تقریبی نتیجه جست‌وجو">',
+      '<div class="article-seo-snippet__header"><strong>پیش‌نمایش نتیجهٔ جست‌وجو</strong><span>تقریبی</span></div>',
+      '<div class="article-seo-snippet__result">',
+      '<div id="articleSeoPreviewSite" class="article-seo-snippet__site">آدرس صفحهٔ عمومی</div>',
+      '<div id="articleSeoPreviewTitle" class="article-seo-snippet__title">عنوان مقاله</div>',
+      '<div id="articleSeoPreviewDescription" class="article-seo-snippet__description">خلاصهٔ مقاله اینجا نمایش داده می‌شود.</div>',
+      '</div>',
+      '<div class="article-seo-snippet__footer">',
+      '<span id="articleSeoDescriptionCounter">۰ از ۳۰۰ نویسه</span>',
+      '<span>گوگل ممکن است snippet دیگری انتخاب کند.</span>',
+      '</div>',
+      '</section>'
+    ].join('');
+  },
+
+  updateArticleSeoPreview(articleId = null) {
+    const title = document.getElementById('articleTitle')?.value?.trim() || '';
+    const description = document.getElementById('articleSeoDescription')?.value?.trim() || '';
+    const body = document.getElementById('articleBody')?.value || '';
+    const fallback = body.replace(/\s+/g, ' ').trim().slice(0, 160);
+    const titleNode = document.getElementById('articleSeoPreviewTitle');
+    const descriptionNode = document.getElementById('articleSeoPreviewDescription');
+    const siteNode = document.getElementById('articleSeoPreviewSite');
+    const counter = document.getElementById('articleSeoDescriptionCounter');
+
+    if (titleNode) titleNode.textContent = title || 'عنوان مقاله';
+    if (descriptionNode) {
+      descriptionNode.textContent = description || fallback || 'خلاصهٔ مقاله اینجا نمایش داده می‌شود.';
+    }
+    if (siteNode) {
+      siteNode.textContent = articleId
+        ? '/academy/articles/' + Number(articleId)
+        : '/academy/articles/{شناسه پس از ذخیره}';
+    }
+    if (counter) {
+      const length = String(document.getElementById('articleSeoDescription')?.value || '').length;
+      counter.textContent = length.toLocaleString('fa-IR') + ' از ۳۰۰ نویسه';
+      counter.classList.toggle('is-near-limit', length >= 270);
+    }
+  },
+
   openAddArticleModal() {
     this.haptic('selection');
 
