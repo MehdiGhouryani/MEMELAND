@@ -563,6 +563,49 @@ const Modals = {
     ].join('');
   },
 
+  _articleSourcesToText(sources) {
+    return (Array.isArray(sources) ? sources : [])
+      .map(source => String(source.label || '') + ' | ' + String(source.url || ''))
+      .join('\n');
+  },
+
+  _articleSourcesFromText(value) {
+    const lines = String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (lines.length > 10) return { error: 'حداکثر ۱۰ منبع قابل ثبت است.' };
+    const sources = [];
+    const seen = new Set();
+    for (const [index, line] of lines.entries()) {
+      const separator = line.indexOf('|');
+      if (separator <= 0 || separator === line.length - 1) {
+        return { error: 'قالب منبع شمارهٔ ' + (index + 1) + ' باید «عنوان | https://…» باشد.' };
+      }
+      const label = line.slice(0, separator).trim();
+      const rawUrl = line.slice(separator + 1).trim();
+      if (!label || label.length > 180 || rawUrl.length > 2048) {
+        return { error: 'عنوان یا نشانی منبع شمارهٔ ' + (index + 1) + ' نامعتبر است.' };
+      }
+      let parsed;
+      try { parsed = new URL(rawUrl); } catch (_) {
+        return { error: 'نشانی منبع شمارهٔ ' + (index + 1) + ' معتبر نیست.' };
+      }
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        return { error: 'منبع شمارهٔ ' + (index + 1) + ' باید URL معتبر HTTPS باشد.' };
+      }
+      if (seen.has(parsed.href)) return { error: 'یک نشانی منبع بیش از یک بار وارد شده است.' };
+      seen.add(parsed.href);
+      sources.push({ label, url: parsed.href });
+    }
+    return { sources };
+  },
+
+  _articleSourcesHtml(sources) {
+    if (!Array.isArray(sources) || !sources.length) return '';
+    return '<ul class="article-source-history">' + sources.map(source =>
+      '<li>' + escapeHtml(source.label || '') + ' — <span dir="ltr">' +
+      escapeHtml(source.url || '') + '</span></li>'
+    ).join('') + '</ul>';
+  },
+
   _articleSlugPreview(value) {
     return String(value || '').normalize('NFKC').toLowerCase()
       .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه')
