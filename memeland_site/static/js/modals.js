@@ -742,6 +742,8 @@ const Modals = {
                 <span style="display:block;font-size:10px;color:var(--text-muted);font-weight:400;margin-top:4px;">${escapeHtml(item.created_at || '')}</span>
               </summary>
               <h4 style="margin:12px 0 6px;">${escapeHtml(item.title || '')}</h4>
+              ${item.seo_description ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>توضیح SEO:</b> ${escapeHtml(item.seo_description)}</p>` : ''}
+              ${item.image_alt ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>متن ALT:</b> ${escapeHtml(item.image_alt)}</p>` : ''}
               <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
             </details>
           `).join('') || '<p style="font-size:12px;color:var(--text-muted);">نسخه‌ای ثبت نشده است.</p>'}
