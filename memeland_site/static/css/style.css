@@ -1408,3 +1408,25 @@ details.form-more[open] > summary::after { content: '▴'; }
   cursor: pointer;
 }
 .article-reader-related-link:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+
+.article-history-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.article-history-tags b { margin-inline-end: 3px; }
+.article-history-tags span {
+  display: inline-flex;
+  min-height: 23px;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 9px;
+}
