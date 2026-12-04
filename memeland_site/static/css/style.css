@@ -547,6 +547,47 @@ body {
   white-space: normal;
 }
 
+.article-reader-body > p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.article-reader-body > h2,
+.article-reader-body > h3 {
+  color: var(--text);
+  font-weight: 800;
+  line-height: 1.65;
+  margin: 18px 0 8px;
+}
+
+.article-reader-body > h2 { font-size: 16px; }
+.article-reader-body > h3 { font-size: 14px; }
+
+.article-reader-body > blockquote {
+  margin: 12px 0;
+  padding: 9px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.article-reader-body > ul,
+.article-reader-body > ol {
+  margin: 8px 0 14px;
+  padding-inline-start: 24px;
+}
+
+.article-reader-body li {
+  margin: 4px 0;
+  padding-inline-start: 3px;
+  overflow-wrap: anywhere;
+}
+
+.article-reader-body > :first-child { margin-top: 0; }
+.article-reader-body > :last-child { margin-bottom: 0; }
+
 /* ================= Bottom Sheet ================= */
 .bottom-sheet {
   display: none;
