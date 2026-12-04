@@ -20,7 +20,7 @@ from aiohttp import web
 from signal_bot.logger import logger
 from signal_bot.services import image_upload, vip_group
 from signal_bot.services.watermark import ImageRejected
-from signal_bot.site import app_settings, auth, content, feature_controls, ratings, signals, traders, vip as vip_service
+from signal_bot.site import app_settings, auth, content, feature_controls, ratings, signals, traders, vip as vip_service, seo
 from signal_bot.site.upload_limits import UploadLimiter
 from signal_bot.site import validation
 
@@ -310,6 +310,8 @@ async def handle_index(request: web.Request) -> web.Response:
 
     with open(html_path, "r", encoding="utf-8") as f:
         html = f.read()
+
+    html = html.replace("<!-- SEO_HEAD_TAGS -->", seo.webapp_root_head_tags())
 
     return web.Response(
         text=html,
@@ -1981,6 +1983,7 @@ async def handle_healthz(_request: web.Request) -> web.Response:
 def register(app: web.Application):
     app.middlewares.append(_error_backstop_mw)
     app.middlewares.append(_security_headers_mw)
+    seo.register(app)
     app.router.add_post("/site/csp-report", handle_csp_report)
     app.router.add_get("/healthz", handle_healthz)
     app.router.add_get("/", handle_index)
