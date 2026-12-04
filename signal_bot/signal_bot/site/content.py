@@ -6,7 +6,6 @@ remain backwards compatible: omitted status means published.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -370,6 +369,12 @@ def init_table(conn=None) -> None:
             "CREATE INDEX IF NOT EXISTS idx_content_versions_item ON content_versions(content_key, content_id, version DESC)"
         )
         _backfill_versions(conn)
+        conn.execute(
+            """UPDATE content_versions
+                  SET slug=(SELECT content_items.slug FROM content_items
+                             WHERE content_items.id=content_versions.content_id)
+                WHERE slug IS NULL"""
+        )
         conn.commit()
     finally:
         if own:
