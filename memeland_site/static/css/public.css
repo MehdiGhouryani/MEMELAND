@@ -71,3 +71,39 @@ a:focus-visible { outline: 2px solid var(--public-accent); outline-offset: 4px; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+.article-author {
+  margin: 8px 0 0;
+  color: var(--public-muted);
+  font-size: 12px;
+}
+.article-author span {
+  color: var(--public-text);
+  font-weight: 700;
+}
+.article-sources {
+  margin-top: 30px;
+  padding: 18px 20px;
+  border: 1px solid var(--public-border);
+  border-radius: 16px;
+  background: var(--public-surface);
+}
+.article-sources h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.article-sources ol {
+  margin: 0;
+  padding-inline-start: 22px;
+}
+.article-sources li {
+  margin: 7px 0;
+  padding-inline-start: 4px;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.article-sources a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
