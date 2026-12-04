@@ -1,34 +1,123 @@
-"""
-ذخیره‌ی محتوای آکادمی (مقاله‌ها/استراتژی‌ها) در جدول واقعی.
+"""SQLite-backed academy content with draft/publish lifecycle and immutable revisions.
 
-🚨 باگ‌هایی که نسخه‌ی قبلی (یک آرایه‌ی JSON در یک کلید kv) داشت:
-  ۱. خواندن ← تغییر ← نوشتن بدون قفل: دو انتشار هم‌زمان ⇒ یکی گم می‌شد.
-  ۲. شناسه = int(timestamp) با دقت ثانیه: دو مقاله در یک ثانیه ⇒ شناسه‌ی تکراری،
-     و حذف یکی هر دو را پاک می‌کرد.
-  ۳. json.loads بدون محافظ: یک مقدار خراب ⇒ کل فهرست ۵۰۰.
-  ۴. زمان با ساعت محلی سرور و بدون منطقه‌ی زمانی.
-اینجا: شناسه‌ی AUTOINCREMENT یکتا، هر عملیات یک تراکنش اتمیک SQLite، زمان UTC
-ذخیره می‌شود و برچسب نمایشی به وقت ایران ساخته می‌شود (با همان قالب قبلی
-«YYYY-MM-DD HH:MM» تا فرانت‌اند دست‌نخورده کار کند).
+Existing items are migrated as published version 1. Existing callers of add_item()
+remain backwards compatible: omitted status means published.
 """
+from __future__ import annotations
+
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 
 from signal_bot.logger import logger
 from signal_bot.site.db import get_db
 from signal_bot.utils import fmt_iran
 
+_ALLOWED_KEYS = {"articles", "strategies"}
+_ALLOWED_STATUSES = {"draft", "published"}
+
 _CREATE = """CREATE TABLE IF NOT EXISTS content_items (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    key          TEXT NOT NULL,
-    title        TEXT NOT NULL,
-    body         TEXT NOT NULL,
-    image        TEXT,
-    created_at   TEXT NOT NULL,          -- UTC ISO
-    created_label TEXT,                  -- برچسب نمایشی (وقت ایران، یا رشته‌ی قدیمیِ مهاجرت‌شده)
-    announced_at TEXT                    -- نشانگر «برای کاربران بات ارسال شد»
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    key           TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    body          TEXT NOT NULL,
+    image         TEXT,
+    created_at    TEXT NOT NULL,
+    created_label TEXT,
+    announced_at  TEXT
 )"""
+
+
+class ContentError(Exception):
+    """Base class for expected content-domain failures."""
+
+
+class ContentNotFound(ContentError):
+    pass
+
+
+class ContentVersionConflict(ContentError):
+    pass
+
+
+class ContentValidationError(ContentError):
+    pass
+
+
+def _utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _validate_key(key: str) -> str:
+    value = str(key or "").strip()
+    if value not in _ALLOWED_KEYS:
+        raise ContentValidationError("کلید محتوا نامعتبر است")
+    return value
+
+
+def _validate_status(status: str) -> str:
+    if status not in _ALLOWED_STATUSES:
+        raise ContentValidationError("وضعیت محتوا نامعتبر است")
+    return status
+
+
+def _desc(text: str) -> str:
+    value = str(text or "")
+    return value[:140] + ("..." if len(value) > 140 else "")
+
+
+def _select_item(conn, key: str, item_id: int):
+    return conn.execute(
+        """SELECT id, key, title, body, image, created_at, created_label,
+                  announced_at, status, version, updated_at, published_at
+             FROM content_items WHERE key=? AND id=?""",
+        (key, int(item_id)),
+    ).fetchone()
+
+
+def _row_to_item(row) -> dict:
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "title": row[2],
+        "body": row[3],
+        "desc": _desc(row[3]),
+        "image": row[4],
+        "created_at": row[6] or row[5] or "",
+        "announced": bool(row[7]),
+        "status": row[8],
+        "version": int(row[9] or 1),
+        "updated_at": row[10] or row[5] or "",
+        "published_at": row[11],
+    }
+
+
+def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO content_versions
+           (content_id, content_key, version, title, body, image, status,
+            changed_by, change_reason, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            row[0], row[1], row[9], row[2], row[3], row[4], row[8],
+            int(actor_id) if actor_id is not None else None, reason,
+            row[10] or row[5] or _utc_iso(),
+        ),
+    )
+
+
+def _backfill_versions(conn, key=None) -> None:
+    sql = """SELECT id, key, title, body, image, created_at, created_label,
+                    announced_at, status, version, updated_at, published_at
+               FROM content_items"""
+    args = ()
+    if key is not None:
+        sql += " WHERE key=?"
+        args = (key,)
+    rows = conn.execute(sql, args).fetchall()
+    for row in rows:
+        _record_version(conn, row, reason="legacy_import")
 
 
 def init_table(conn=None) -> None:
@@ -36,62 +125,202 @@ def init_table(conn=None) -> None:
     conn = conn or get_db()
     try:
         conn.execute(_CREATE)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_content_key ON content_items(key, id)")
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(content_items)").fetchall()
+        }
+        migrations = (
+            ("status", "TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft','published'))"),
+            ("version", "INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)"),
+            ("updated_at", "TEXT"),
+            ("published_at", "TEXT"),
+        )
+        for name, definition in migrations:
+            if name not in columns:
+                conn.execute(f"ALTER TABLE content_items ADD COLUMN {name} {definition}")
+        conn.execute(
+            "UPDATE content_items SET updated_at=COALESCE(updated_at, created_at)"
+        )
+        conn.execute(
+            """UPDATE content_items SET published_at=COALESCE(published_at, created_at)
+                 WHERE status='published'"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_content_key_status_id ON content_items(key, status, id)"
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS content_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content_id INTEGER NOT NULL REFERENCES content_items(id) ON DELETE CASCADE,
+                content_key TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK(version >= 1),
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                image TEXT,
+                status TEXT NOT NULL CHECK(status IN ('draft','published')),
+                changed_by INTEGER,
+                change_reason TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(content_id, version)
+            )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_content_versions_item ON content_versions(content_key, content_id, version DESC)"
+        )
+        _backfill_versions(conn)
         conn.commit()
     finally:
         if own:
             conn.close()
 
 
-def _row_to_item(r) -> dict:
-    return {"id": r[0], "title": r[1], "body": r[2], "desc": _desc(r[2]),
-            "image": r[3], "created_at": r[4] or "", "announced": bool(r[5])}
-
-
-def _desc(text: str) -> str:
-    return text[:140] + ("..." if len(text) > 140 else "")
-
-
-def list_items(key: str) -> list:
+def list_items(key: str, *, include_unpublished: bool = False) -> list:
+    key = _validate_key(key)
     conn = get_db()
     try:
-        rows = conn.execute("SELECT id, title, body, image, COALESCE(created_label, created_at), announced_at IS NOT NULL "
-                            "FROM content_items WHERE key=? ORDER BY id DESC", (key,)).fetchall()
+        sql = """SELECT id, key, title, body, image, created_at, created_label,
+                        announced_at, status, version, updated_at, published_at
+                   FROM content_items WHERE key=?"""
+        args = [key]
+        if not include_unpublished:
+            sql += " AND status='published'"
+        sql += " ORDER BY id DESC"
+        rows = conn.execute(sql, args).fetchall()
+        return [_row_to_item(row) for row in rows]
     finally:
         conn.close()
-    return [_row_to_item(r) for r in rows]
 
 
-def add_item(key: str, title: str, body: str, image=None) -> dict:
-    # ورودی‌ها را به نوع امن تبدیل کن (image می‌تواند هر نوع JSON باشد ⇒ bind خطا/۵۰۰)
-    title = str(title)[:300]
-    body = str(body)[:60000]
+def add_item(key: str, title: str, body: str, image=None, *,
+             status: str = "published", actor_id=None) -> dict:
+    key = _validate_key(key)
+    status = _validate_status(status)
+    title = str(title or "").strip()[:300]
+    body = str(body or "").strip()[:60000]
     image = str(image)[:2000] if image else None
-    now = datetime.utcnow()
-    label = fmt_iran(now)
+    if not title or not body:
+        raise ContentValidationError("عنوان و متن محتوا الزامی است")
+    now = datetime.now(timezone.utc)
+    created_at = now.isoformat(timespec="seconds")
+    label = fmt_iran(now.replace(tzinfo=None))
+    published_at = created_at if status == "published" else None
     conn = get_db()
     try:
-        cur = conn.execute("INSERT INTO content_items (key, title, body, image, created_at, created_label) "
-                           "VALUES (?,?,?,?,?,?)", (key, title, body, image, now.isoformat(), label))
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """INSERT INTO content_items
+               (key, title, body, image, created_at, created_label, status,
+                version, updated_at, published_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+            (key, title, body, image, created_at, label, status, created_at, published_at),
+        )
+        item_id = cur.lastrowid
+        row = _select_item(conn, key, item_id)
+        _record_version(conn, row, actor_id=actor_id, reason="created")
         conn.commit()
-        new_id = cur.lastrowid
+        return _row_to_item(row)
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
-    return {"id": new_id, "title": title, "body": body, "desc": _desc(body), "image": image,
-            "created_at": label, "announced": False}
 
 
 def get_item(key: str, item_id: int):
+    key = _validate_key(key)
     conn = get_db()
     try:
-        r = conn.execute("SELECT id, title, body, image, COALESCE(created_label, created_at), announced_at IS NOT NULL "
-                         "FROM content_items WHERE key=? AND id=?", (key, int(item_id))).fetchone()
+        return _row_to_item(_select_item(conn, key, item_id))
     finally:
         conn.close()
-    return _row_to_item(r) if r else None
+
+
+def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
+                actor_id=None, expected_version: int, status=None) -> dict:
+    key = _validate_key(key)
+    title = str(title or "").strip()[:300]
+    body = str(body or "").strip()[:60000]
+    image = str(image)[:2000] if image else None
+    if not title or not body:
+        raise ContentValidationError("عنوان و متن محتوا الزامی است")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+        raise ContentValidationError("نسخه مورد انتظار نامعتبر است")
+    if status is not None:
+        status = _validate_status(status)
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        current = _select_item(conn, key, item_id)
+        if current is None:
+            raise ContentNotFound("محتوا یافت نشد")
+        current_version = int(current[9] or 1)
+        if current_version != expected_version:
+            raise ContentVersionConflict(
+                f"این محتوا در نسخه {current_version} تغییر کرده است؛ فهرست را تازه‌سازی کنید"
+            )
+        next_status = status or current[8]
+        now = _utc_iso()
+        if next_status == "published":
+            published_at = current[11] or now
+        else:
+            published_at = None
+        next_version = current_version + 1
+        cursor = conn.execute(
+            """UPDATE content_items
+                  SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?
+                WHERE id=? AND key=? AND version=?""",
+            (title, body, image, next_status, next_version, now, published_at,
+             item_id, key, current_version),
+        )
+        if cursor.rowcount != 1:
+            raise ContentVersionConflict("محتوا هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید")
+        updated = _select_item(conn, key, item_id)
+        _record_version(conn, updated, actor_id=actor_id, reason="updated")
+        conn.commit()
+        return _row_to_item(updated)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int) -> dict:
+    item = get_item(key, item_id)
+    if item is None:
+        raise ContentNotFound("محتوا یافت نشد")
+    return update_item(
+        key, item_id, item["title"], item["body"], item.get("image"),
+        actor_id=actor_id, expected_version=expected_version, status="published",
+    )
+
+
+def list_versions(key: str, item_id: int) -> list:
+    key = _validate_key(key)
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """SELECT version, title, body, image, status, changed_by,
+                      change_reason, created_at
+                 FROM content_versions
+                WHERE content_key=? AND content_id=?
+                ORDER BY version DESC""",
+            (key, int(item_id)),
+        ).fetchall()
+        return [
+            {
+                "version": row[0], "title": row[1], "body": row[2], "image": row[3],
+                "status": row[4], "changed_by": row[5], "change_reason": row[6],
+                "created_at": row[7],
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
 
 
 def delete_item(key: str, item_id: int) -> bool:
+    key = _validate_key(key)
     conn = get_db()
     try:
         cur = conn.execute("DELETE FROM content_items WHERE key=? AND id=?", (key, int(item_id)))
@@ -102,11 +331,14 @@ def delete_item(key: str, item_id: int) -> bool:
 
 
 def mark_announced(item_id: int) -> bool:
-    """اتمیک: فقط اگر هنوز ارسال نشده. True یعنی همین فراخوان علامت زد (ارسال‌کننده‌ی یکتا)."""
+    """Atomically mark a published article as queued for announcement."""
     conn = get_db()
     try:
-        cur = conn.execute("UPDATE content_items SET announced_at=? WHERE id=? AND announced_at IS NULL",
-                           (datetime.utcnow().isoformat(), int(item_id)))
+        cur = conn.execute(
+            """UPDATE content_items SET announced_at=?
+                 WHERE id=? AND key='articles' AND status='published' AND announced_at IS NULL""",
+            (_utc_iso(), int(item_id)),
+        )
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -114,19 +346,14 @@ def mark_announced(item_id: int) -> bool:
 
 
 def migrate_legacy_kv(keys=("articles", "strategies")) -> dict:
-    """
-    انتقال یک‌باره‌ی آرایه‌ی JSON قدیمی kv → جدول. ایمن و idempotent:
-      • نشانگر `content_migrated:<key>` جلوی اجرای دوباره را می‌گیرد (حتی اگر
-        ادمین بعداً همه‌ی مقاله‌ها را پاک کرد، چیزی دوباره زنده نمی‌شود)؛
-      • JSON خراب ⇒ لاگ و رد (بدون کرش، و نشانگر ست نمی‌شود تا بعد از تعمیر دستی
-        دوباره تلاش شود)؛
-      • مقدار kv قدیمی دست‌نخورده می‌ماند (برگشت‌پذیری).
-    """
+    """One-time, idempotent migration from legacy JSON kv; old values remain intact."""
     from signal_bot.site import kv
     out = {}
     conn = get_db()
     try:
         for key in keys:
+            if key not in _ALLOWED_KEYS:
+                continue
             if kv.kv_get(f"content_migrated:{key}"):
                 continue
             raw = kv.kv_get(key)
@@ -137,38 +364,46 @@ def migrate_legacy_kv(keys=("articles", "strategies")) -> dict:
                 items = json.loads(raw)
                 if not isinstance(items, list):
                     raise ValueError("آرایه نیست")
-            except (ValueError, TypeError) as e:
-                logger.error(f"ContentMigrateBad: key={key} err={e} — مقدار قدیمی دست‌نخورده ماند")
+            except (ValueError, TypeError) as error:
+                logger.error("ContentMigrateBad: key=%s err=%s — مقدار قدیمی دست‌نخورده ماند", key, error)
                 continue
             moved = 0
-            # قدیمی‌ترین اول، تا ترتیب id با ترتیب زمانی یکی بماند
-            for it in reversed(items):
-                if not isinstance(it, dict):
+            for item in reversed(items):
+                if not isinstance(item, dict):
                     continue
-                title = str(it.get("title", "")).strip()
-                body = str(it.get("body", "") or it.get("desc", "")).strip()
+                title = str(item.get("title", "")).strip()
+                body = str(item.get("body", "") or item.get("desc", "")).strip()
                 if not title or not body:
                     continue
-                label = str(it.get("created_at") or "")
+                label = str(item.get("created_at") or "")
                 try:
-                    wanted = int(it.get("id"))
-                except (TypeError, ValueError):
+                    wanted = int(item.get("id"))
+                except (TypeError, ValueError, OverflowError):
                     wanted = None
                 try:
-                    conn.execute("INSERT INTO content_items (id, key, title, body, image, created_at, created_label) "
-                                 "VALUES (?,?,?,?,?,?,?)",
-                                 (wanted, key, title, body, it.get("image") or None,
-                                  datetime.utcnow().isoformat(), label))
-                except sqlite3.IntegrityError:     # شناسه‌ی تکراری (باگ قدیمی ثانیه‌ای) ⇒ شناسه‌ی تازه
-                    conn.execute("INSERT INTO content_items (key, title, body, image, created_at, created_label) "
-                                 "VALUES (?,?,?,?,?,?)",
-                                 (key, title, body, it.get("image") or None,
-                                  datetime.utcnow().isoformat(), label))
+                    conn.execute(
+                        """INSERT INTO content_items
+                           (id, key, title, body, image, created_at, created_label,
+                            status, version, updated_at, published_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, 'published', 1, ?, ?)""",
+                        (wanted, key, title[:300], body[:60000], item.get("image") or None,
+                         _utc_iso(), label, _utc_iso(), _utc_iso()),
+                    )
+                except sqlite3.IntegrityError:
+                    conn.execute(
+                        """INSERT INTO content_items
+                           (key, title, body, image, created_at, created_label,
+                            status, version, updated_at, published_at)
+                           VALUES (?, ?, ?, ?, ?, ?, 'published', 1, ?, ?)""",
+                        (key, title[:300], body[:60000], item.get("image") or None,
+                         _utc_iso(), label, _utc_iso(), _utc_iso()),
+                    )
                 moved += 1
+            _backfill_versions(conn, key)
             conn.commit()
             kv.kv_set(f"content_migrated:{key}", "1")
             out[key] = moved
-            logger.info(f"ContentMigrate: key={key} moved={moved}")
+            logger.info("ContentMigrate: key=%s moved=%s", key, moved)
     finally:
         conn.close()
     return out

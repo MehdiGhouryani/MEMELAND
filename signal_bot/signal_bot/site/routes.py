@@ -1408,7 +1408,11 @@ async def handle_content_get(request: web.Request) -> web.Response:
     blocked = _feature_gate_response("web.nav.academy")
     if blocked is not None:
         return blocked
-    return web.json_response(content.list_items(key))
+
+    # Authenticated admins may inspect drafts; public readers only receive published content.
+    session = _require_admin(request)
+    include_unpublished = bool(session and session.get("is_admin"))
+    return web.json_response(content.list_items(key, include_unpublished=include_unpublished))
 
 
 async def handle_content_post(request: web.Request) -> web.Response:
@@ -1433,15 +1437,21 @@ async def handle_content_post(request: web.Request) -> web.Response:
     if not title or not text:
         return _json_error(400, "عنوان و متن مقاله الزامی است")
 
-    # ⚠️ تیک «ارسال به همه‌ی کاربران بات»: فقط JSON `true` واقعی. رشته‌ی "false" در
-    # پایتون truthy است — با `bool(...)` ساده، «false» ارسال همگانی می‌کرد.
+    status = body.get("status", "published")
+    if status not in ("draft", "published"):
+        return _json_error(400, "وضعیت محتوا نامعتبر است")
+
+    # ⚠️ تیک «ارسال به همه‌ی کاربران بات»: فقط JSON true واقعی و فقط برای محتوای منتشرشده.
     want_announce = body.get("announce") is True and key == "articles"
     if want_announce and not session.get("is_super_admin"):
-        # ارسال همگانی جزو دستورات سطح ۱ است (فقط ADMIN_IDS)؛ *قبل از* ساخت مقاله رد
-        # می‌شود تا مقاله‌ای بی‌صدا بدون ارسال منتشر نشود.
         return _json_error(403, "ارسال همگانی فقط برای مدیر ارشد مجاز است")
+    if want_announce and status != "published":
+        return _json_error(400, "پیش‌نویس قابل ارسال همگانی نیست")
 
-    new_item = content.add_item(key, title, text, image)
+    new_item = content.add_item(
+        key, title, text, image, status=status,
+        actor_id=session.get("telegram_id"),
+    )
     logger.info(f"ContentAdd: key={key} id={new_item['id']} title='{title[:25]}' by={session.get('telegram_id')} "
                 f"announce={want_announce}")
 
@@ -1451,6 +1461,103 @@ async def handle_content_post(request: web.Request) -> web.Response:
         result["announce"] = announce_svc.announce_article(new_item["id"])
         new_item["announced"] = result["announce"]["status"] == "queued"
     return web.json_response(result)
+
+
+
+
+async def handle_content_versions(request: web.Request) -> web.Response:
+    """Immutable version history for an article/strategy; admin only."""
+    key = request.match_info["key"]
+    if key not in _ALLOWED_CONTENT_KEYS:
+        return _json_error(404, "کلید نامعتبر است")
+    session = _require_admin(request)
+    if not session or not session.get("is_admin"):
+        return _json_error(403, "دسترسی فقط برای ادمین")
+    item_id = _path_int(request, "item_id")
+    if item_id is None:
+        return _json_error(400, "شناسه محتوا نامعتبر است")
+    if not content.get_item(key, item_id):
+        return _json_error(404, "محتوا یافت نشد")
+    return web.json_response({"items": content.list_versions(key, item_id)})
+
+
+async def handle_content_patch(request: web.Request) -> web.Response:
+    """Update an item with optimistic concurrency; every successful write creates a version."""
+    key = request.match_info["key"]
+    if key not in _ALLOWED_CONTENT_KEYS:
+        return _json_error(404, "کلید نامعتبر است")
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_admin(request, body)
+    if not session or not session.get("is_admin"):
+        return _json_error(403, "دسترسی فقط برای ادمین")
+    item_id = _path_int(request, "item_id")
+    if item_id is None:
+        return _json_error(400, "شناسه محتوا نامعتبر است")
+    title = str(body.get("title", "")).strip()
+    text = str(body.get("body", "") or body.get("desc", "")).strip()
+    if not title or not text:
+        return _json_error(400, "عنوان و متن محتوا الزامی است")
+    status = body.get("status")
+    if status is not None and status not in ("draft", "published"):
+        return _json_error(400, "وضعیت محتوا نامعتبر است")
+    expected_version = body.get("expected_version")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+        return _json_error(400, "نسخه مورد انتظار نامعتبر است")
+    try:
+        item = content.update_item(
+            key, item_id, title, text, body.get("image"),
+            actor_id=session.get("telegram_id"),
+            expected_version=expected_version,
+            status=status,
+        )
+    except content.ContentNotFound:
+        return _json_error(404, "محتوا یافت نشد")
+    except content.ContentVersionConflict as exc:
+        return web.json_response({"error": str(exc), "conflict": True}, status=409)
+    except content.ContentValidationError as exc:
+        return _json_error(400, str(exc))
+    logger.info(
+        "ContentUpdate: key=%s id=%s version=%s by=%s status=%s",
+        key, item_id, item["version"], session.get("telegram_id"), item["status"],
+    )
+    return web.json_response({"ok": True, "item": item})
+
+
+async def handle_content_publish(request: web.Request) -> web.Response:
+    """Publish a draft without implicitly broadcasting it to bot users."""
+    key = request.match_info["key"]
+    if key not in _ALLOWED_CONTENT_KEYS:
+        return _json_error(404, "کلید نامعتبر است")
+    body, err = await _read_json_object(request)
+    if err is not None:
+        return err
+    session = _require_admin(request, body)
+    if not session or not session.get("is_admin"):
+        return _json_error(403, "دسترسی فقط برای ادمین")
+    item_id = _path_int(request, "item_id")
+    expected_version = body.get("expected_version")
+    if item_id is None:
+        return _json_error(400, "شناسه محتوا نامعتبر است")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+        return _json_error(400, "نسخه مورد انتظار نامعتبر است")
+    try:
+        item = content.publish_item(
+            key, item_id, actor_id=session.get("telegram_id"),
+            expected_version=expected_version,
+        )
+    except content.ContentNotFound:
+        return _json_error(404, "محتوا یافت نشد")
+    except content.ContentVersionConflict as exc:
+        return web.json_response({"error": str(exc), "conflict": True}, status=409)
+    except content.ContentValidationError as exc:
+        return _json_error(400, str(exc))
+    logger.info(
+        "ContentPublish: key=%s id=%s version=%s by=%s",
+        key, item_id, item["version"], session.get("telegram_id"),
+    )
+    return web.json_response({"ok": True, "item": item})
 
 
 async def handle_article_announce_preview(request: web.Request) -> web.Response:
@@ -1904,6 +2011,9 @@ def register(app: web.Application):
     # وگرنه aiohttp آن را به‌عنوان key=«announce-preview» به handle_content_get می‌دهد.
     app.router.add_get("/site/content/announce-preview", handle_article_announce_preview)
     app.router.add_post("/site/content/articles/{id}/announce", handle_article_announce)
+    app.router.add_get("/site/content/{key}/{item_id}/versions", handle_content_versions)
+    app.router.add_patch("/site/content/{key}/{item_id}", handle_content_patch)
+    app.router.add_post("/site/content/{key}/{item_id}/publish", handle_content_publish)
     app.router.add_get("/site/content/{key}", handle_content_get)
     app.router.add_post("/site/content/{key}", handle_content_post)
     app.router.add_delete("/site/content/{key}/{item_id}", handle_content_delete)
