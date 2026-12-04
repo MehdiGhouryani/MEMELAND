@@ -51,13 +51,18 @@ async def main_async() -> None:
 
             draft_resp = await client.post(
                 "/site/content/articles",
-                json={"title": "پیش‌نویس اول", "body": "متن اولیه", "status": "draft"},
+                json={"title": "پیش‌نویس اول", "body": "متن اولیه", "status": "draft",
+                      "seo_description": "خلاصهٔ اولیه برای موتور جست‌وجو",
+                      "image_alt": "تصویر نمودار مدیریت ریسک"},
                 headers=admin_headers,
             )
             check("admin can create a draft", draft_resp.status == 200)
             draft = (await draft_resp.json())["item"]
             check("draft starts at version 1 and remains unpublished",
                   draft["status"] == "draft" and draft["version"] == 1 and not draft["published_at"])
+            check("SEO description and image ALT are stored on new content",
+                  draft["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
+                  and draft["image_alt"] == "تصویر نمودار مدیریت ریسک")
             check("drafts cannot enter the article broadcast queue",
                   announce.announce_article(draft["id"])["status"] == "not-published")
             check("drafts cannot be marked as announced",
@@ -99,13 +104,18 @@ async def main_async() -> None:
             update = await client.patch(
                 f"/site/content/articles/{draft['id']}",
                 json={"title": "نسخه دوم", "body": "متن ویرایش‌شده", "document": rich_document,
-                      "image": None, "expected_version": 1, "status": "draft"},
+                      "image": None, "expected_version": 1, "status": "draft",
+                      "seo_description": "خلاصهٔ نسخهٔ دوم",
+                      "image_alt": "نمودار به‌روزشدهٔ کنترل ریسک"},
                 headers=admin_headers,
             )
             updated = (await update.json())["item"]
             check("successful edit increments version", update.status == 200 and updated["version"] == 2)
             check("structured document is normalized and projects to legacy plain text",
                   updated["document"] == rich_document and "ریسک را محدود کن" in updated["body"])
+            check("editorial metadata is updated with the article revision",
+                  updated["seo_description"] == "خلاصهٔ نسخهٔ دوم"
+                  and updated["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک")
             check("edit keeps draft unpublished", updated["status"] == "draft" and not updated["published_at"])
 
             conflict = await client.patch(
@@ -126,6 +136,11 @@ async def main_async() -> None:
                   and versions[1]["title"] == "پیش‌نویس اول")
             check("structured document is retained in immutable version history",
                   versions[0]["document"] == rich_document and versions[1]["document"] is None)
+            check("each immutable version retains its editorial metadata",
+                  versions[0]["seo_description"] == "خلاصهٔ نسخهٔ دوم"
+                  and versions[0]["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
+                  and versions[1]["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
+                  and versions[1]["image_alt"] == "تصویر نمودار مدیریت ریسک")
             check("version history is never cached",
                   "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
@@ -141,12 +156,31 @@ async def main_async() -> None:
                   and published["status"] == "published" and published["version"] == 3
                   and bool(published["published_at"]))
             check("publishing keeps the structured document intact", published["document"] == rich_document)
+            check("publishing preserves SEO description and image ALT",
+                  published["seo_description"] == "خلاصهٔ نسخهٔ دوم"
+                  and published["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک")
             public_after = await client.get("/site/content/articles")
             exposed = await public_after.json()
             check("published content becomes publicly visible", any(x["id"] == draft["id"] for x in exposed))
 
             check("legacy create calls still publish by default",
                   content.add_item("articles", "سازگاری", "متن")["status"] == "published")
+
+            legacy_metadata_item = content.add_item(
+                "articles", "ویرایشگر قدیمی", "متن قبلی", status="draft",
+                seo_description="توضیح باید حفظ شود", image_alt="ALT قبلی",
+            )
+            legacy_patch = await client.patch(
+                f"/site/content/articles/{legacy_metadata_item['id']}",
+                json={"title": "ویرایشگر قدیمی", "body": "متن تازه",
+                      "expected_version": 1, "status": "draft"},
+                headers=admin_headers,
+            )
+            legacy_patch_item = (await legacy_patch.json())["item"]
+            check("legacy PATCH requests that omit editorial fields preserve existing metadata",
+                  legacy_patch.status == 200
+                  and legacy_patch_item["seo_description"] == "توضیح باید حفظ شود"
+                  and legacy_patch_item["image_alt"] == "ALT قبلی")
 
             bad_status = await client.post(
                 "/site/content/articles",
@@ -162,6 +196,15 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             check("unknown or HTML-based document blocks are rejected", bad_document.status == 400)
+
+            bad_metadata = await client.post(
+                "/site/content/articles",
+                json={"title": "متادیتای طولانی", "body": "متن",
+                      "seo_description": "x" * 301},
+                headers=admin_headers,
+            )
+            check("SEO metadata above the 300-character limit is rejected",
+                  bad_metadata.status == 400)
 
             unknown = await client.patch(
                 "/site/content/articles/999999",
@@ -202,8 +245,9 @@ async def main_async() -> None:
                 content.init_table(legacy_conn)
                 item_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_items)")}
                 version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
-                check("existing databases gain document columns without table recreation",
-                      "document_json" in item_columns and "document_json" in version_columns)
+                check("existing databases gain document and editorial metadata columns without table recreation",
+                      {"document_json", "seo_description", "image_alt"}.issubset(item_columns)
+                      and {"document_json", "seo_description", "image_alt"}.issubset(version_columns))
             finally:
                 legacy_conn.close()
 

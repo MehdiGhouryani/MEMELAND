@@ -1458,6 +1458,8 @@ async def handle_content_post(request: web.Request) -> web.Response:
         new_item = content.add_item(
             key, title, text, image, status=status,
             actor_id=session.get("telegram_id"), document=document,
+            seo_description=body.get("seo_description"),
+            image_alt=body.get("image_alt"),
         )
     except content.ContentValidationError as exc:
         return _json_error(400, str(exc))
@@ -1519,12 +1521,18 @@ async def handle_content_patch(request: web.Request) -> web.Response:
     if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
         return _json_error(400, "نسخه مورد انتظار نامعتبر است")
     try:
+        metadata_fields = {}
+        if "seo_description" in body:
+            metadata_fields["seo_description"] = body.get("seo_description")
+        if "image_alt" in body:
+            metadata_fields["image_alt"] = body.get("image_alt")
         item = content.update_item(
             key, item_id, title, text, body.get("image"),
             actor_id=session.get("telegram_id"),
             expected_version=expected_version,
             status=status,
             document=document,
+            **metadata_fields,
         )
     except content.ContentNotFound:
         return _json_error(404, "محتوا یافت نشد")

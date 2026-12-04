@@ -732,6 +732,7 @@ const Views = {
           ${sortedArticles.map(art => {
             const headerImg = art.image || art.header_image || null;
             const title = escapeHtml(art.title || 'مقاله آموزشی');
+            const imageAlt = escapeHtml(art.image_alt || art.title || 'تصویر مقاله');
             const snippet = escapeHtml(art.desc || (art.body ? art.body.slice(0, 90) : '') || '');
             const dateStr = escapeHtml(art.created_at ? String(art.created_at).split(' ')[0] : 'اخیر');
             const statusBadge = art.status === 'draft'
@@ -742,7 +743,7 @@ const Views = {
               <div class="article-grid-card" onclick="Views.openArticleReader(${art.id})">
                 <div class="article-grid-cover">
                   ${headerImg ? `
-                    <img src="${escapeHtml(headerImg)}" alt="${title}" loading="lazy">
+                    <img src="${escapeHtml(headerImg)}" alt="${imageAlt}" loading="lazy">
                   ` : `
                     <div class="cover-placeholder">📰</div>
                   `}
@@ -809,6 +810,7 @@ const Views = {
     // ظاهر چندخطی مقاله حفظ بشه.
     const fullText = this.renderArticleContent(art.document, art.body || art.desc || '');
     const title = escapeHtml(art.title || 'مقاله آموزشی');
+    const imageAlt = escapeHtml(art.image_alt || art.title || 'تصویر مقاله');
     const dateStr = escapeHtml(art.created_at || '—');
     const statusLabel = art.status === 'draft' ? 'پیش‌نویس' : 'منتشرشده';
 
@@ -816,7 +818,7 @@ const Views = {
       <div class="article-reader-container">
         ${headerImg ? `
           <div class="article-reader-cover">
-            <img src="${escapeHtml(headerImg)}" alt="${title}">
+            <img src="${escapeHtml(headerImg)}" alt="${imageAlt}">
           </div>
         ` : ''}
 
