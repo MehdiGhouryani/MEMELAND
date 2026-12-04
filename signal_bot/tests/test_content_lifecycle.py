@@ -271,12 +271,29 @@ async def main_async() -> None:
                     change_reason TEXT NOT NULL, created_at TEXT NOT NULL,
                     UNIQUE(content_id, version)
                 )""")
+                legacy_conn.execute(
+                    "INSERT INTO content_items(key,title,body,image,created_at,created_label,announced_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    ("articles", "مقاله قدیمی برای مهاجرت", "متن قدیمی", None,
+                     "2026-01-01T00:00:00+00:00", "۱۴۰۴/۱۰/۱۱", None),
+                )
                 content.init_table(legacy_conn)
                 item_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_items)")}
                 version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
                 check("existing databases gain document and editorial metadata columns without table recreation",
                       {"document_json", "seo_description", "image_alt", "slug"}.issubset(item_columns)
                       and {"document_json", "seo_description", "image_alt", "slug"}.issubset(version_columns))
+                migrated_item = legacy_conn.execute(
+                    "SELECT id, slug FROM content_items WHERE title=?",
+                    ("مقاله قدیمی برای مهاجرت",),
+                ).fetchone()
+                migrated_version = legacy_conn.execute(
+                    "SELECT slug FROM content_versions WHERE content_id=? AND version=1",
+                    (migrated_item[0],),
+                ).fetchone()
+                check("existing articles receive stable slugs and version 1 records the migrated slug",
+                      migrated_item[1] == "مقاله-قدیمی-برای-مهاجرت"
+                      and migrated_version[0] == migrated_item[1])
             finally:
                 legacy_conn.close()
 
