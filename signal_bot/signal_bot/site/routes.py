@@ -311,6 +311,8 @@ async def handle_index(request: web.Request) -> web.Response:
     with open(html_path, "r", encoding="utf-8") as f:
         html = f.read()
 
+    html = html.replace("<!-- SEO_HEAD_TAGS -->", seo.webapp_root_head_tags())
+
     return web.Response(
         text=html,
         content_type="text/html",
