@@ -184,7 +184,7 @@ def _normalize_tags(tags):
         for char in label:
             category = unicodedata.category(char)
             if not (char.isalnum() or category.startswith("M")
-                    or char in {" ", "-", "_", "\\u200c", "\\u200d"}):
+                    or char in {" ", "-", "_", "\u200c", "\u200d"}):
                 raise ContentValidationError("برچسب شامل نویسهٔ نامعتبر است")
             if ord(char) < 32 or ord(char) == 127:
                 raise ContentValidationError("برچسب شامل نویسهٔ کنترلی نامعتبر است")
