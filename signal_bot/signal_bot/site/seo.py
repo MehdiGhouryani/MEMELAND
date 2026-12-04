@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
@@ -73,7 +73,7 @@ def _iso_datetime(value) -> str | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.isoformat(timespec="seconds")
+        parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.isoformat(timespec="seconds")
 
 
@@ -92,8 +92,8 @@ def _image_url(value, base: str) -> str | None:
     if (parsed.scheme == "https" and parsed.netloc
             and parsed.username is None and parsed.password is None):
         return raw
-    if raw.startswith("/static/") and not raw.startswith("//") and ".." not in raw.split("/"):
-        return base + raw if base else raw
+    if raw.startswith("/static/") and not raw.startswith("//") and ".." not in raw.split("/") and base:
+        return base + raw
     return None
 
 
@@ -144,7 +144,12 @@ def _head(*, title: str, description: str, canonical: str | None,
           image: str | None, json_ld: dict | None) -> str:
     canonical_tag = f'<link rel="canonical" href="{_escape(canonical)}">' if canonical else ""
     canonical_og = f'<meta property="og:url" content="{_escape(canonical)}">' if canonical else ""
-    image_og = f'<meta property="og:image" content="{_escape(image)}">' if image else ""
+    image_og = (
+        f'<meta property="og:image" content="{_escape(image)}">' + "\\n"
+        + f'<meta property="og:image:alt" content="{_escape(title)}">' + "\\n"
+        + f'<meta name="twitter:image" content="{_escape(image)}">'
+        if image else ""
+    )
     schema = _json_ld_script(json_ld) if json_ld else ""
     return f"""<!doctype html>
 <html lang="fa" dir="rtl">
