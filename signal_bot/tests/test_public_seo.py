@@ -138,7 +138,7 @@ async def main_async() -> None:
             check("verified author is visible and represented in BlogPosting schema",
                   'نویسنده: <span>تیم مم‌لند &lt;script&gt;alert(&#x27;author&#x27;)&lt;/script&gt;</span>' in page_html
                   and '"author":{"@type":"Organization","name":"تیم مم‌لند <script>alert(\'author\')</script>"}' not in page_html
-                  and '"author":{"@type":"Organization","name":"تیم مم‌لند \\u003cscript\\u003ealert(\\u0027author\\u0027)\\u003c/script\\u003e"}' in page_html)
+                  and '"author":{"@type":"Organization","name":"تیم مم‌لند \\u003cscript\\u003ealert('author')\\u003c/script\\u003e"}' in page_html)
             check("HTTPS sources are visible and safely escaped in HTML and JSON-LD",
                   'href="https://example.org/risk"' in page_html
                   and 'راهنمای معتبر ریسک' in page_html
