@@ -526,9 +526,10 @@ const Modals = {
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;quote&quot;)">نقل‌قول</button>',
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ul&quot;)">فهرست</button>',
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ol&quot;)">شماره‌گذاری</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;faq&quot;)">پرسش/پاسخ</button>',
       '<button type="button" id="articlePreviewToggle" class="btn btn-secondary" onclick="Modals.toggleArticlePreview()">پیش‌نمایش</button>',
       '</div>',
-      '<small id="articleEditorHelp" class="article-editor-help">متن را انتخاب کنید و قالب دلخواه را بزنید؛ خط خالی پاراگراف جدید می‌سازد.</small>',
+      '<small id="articleEditorHelp" class="article-editor-help">متن را انتخاب کنید و قالب دلخواه را بزنید؛ برای FAQ از «پرسش: ...» و خط بعد «پاسخ: ...» استفاده کنید.</small>',
       '<div id="articlePreview" class="article-editor-preview" hidden aria-live="polite">',
       '<div class="article-editor-preview-heading"><strong>پیش‌نمایش مقاله</strong><span>نمایش امن قبل از ذخیره</span></div>',
       '<div id="articlePreviewContent" class="article-reader-body"></div>',
@@ -546,6 +547,16 @@ const Modals = {
     const newlineAt = value.indexOf('\n', Math.max(start, end));
     const blockEnd = newlineAt < 0 ? value.length : newlineAt;
     const selected = value.slice(blockStart, blockEnd);
+    if (kind === 'faq') {
+      const question = selected.replace(/\s+/g, ' ').trim();
+      const formattedFaq = question
+        ? 'پرسش: ' + question + '\nپاسخ: پاسخ را اینجا بنویسید'
+        : 'پرسش: سوال خود را وارد کنید\nپاسخ: پاسخ را اینجا بنویسید';
+      textarea.value = value.slice(0, blockStart) + formattedFaq + value.slice(blockEnd);
+      textarea.focus();
+      textarea.setSelectionRange(blockStart, blockStart + formattedFaq.length);
+      return;
+    }
     const lines = selected.split('\n');
     const stripPrefix = line => line.replace(/^(?:#{1,3}\s+|>\s+|[-*]\s+|\d+[.)]\s+)/, '');
     const formattedLines = lines.map((line, index) => {
