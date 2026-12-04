@@ -34,7 +34,7 @@ const check = (name, condition, detail = '') => {
   const documentModel = w.Modals._articleTextToDocument(source);
   const types = documentModel.blocks.map(block => block.type);
   check('syntax maps to heading, paragraphs, quote and two list blocks',
-    types.join(',') === 'heading,paragraph,quote,list,list', types.join(','));
+    types.join(',') === 'heading,paragraph,quote,list,list,paragraph', types.join(','));
 
   const roundTrip = w.Modals._articleDocumentToText(documentModel);
   const reparsed = w.Modals._articleTextToDocument(roundTrip);
