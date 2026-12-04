@@ -20,7 +20,36 @@ from signal_bot.site import content, feature_controls
 
 
 def _site_base() -> str:
-    return str(getattr(settings, "SITE_URL", "") or "").strip().rstrip("/")
+    raw = str(getattr(settings, "SITE_URL", "") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if (parsed.scheme not in ("https", "http") or not parsed.netloc
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        return ""
+    return raw
+
+
+def webapp_root_head_tags() -> str:
+    """Canonical and WebSite metadata for the Telegram app shell."""
+    base = _site_base()
+    if not base:
+        return ""
+    canonical = base + "/"
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "MEMELAND",
+        "description": "پلتفرم MEMELAND برای پیگیری سیگنال‌ها، بررسی نتایج و مطالعه محتوای آموزشی.",
+        "inLanguage": "fa",
+        "url": canonical,
+    }
+    return (
+        f'<link rel="canonical" href="{_escape(canonical)}">\\n'
+        f'<meta property="og:url" content="{_escape(canonical)}">\\n'
+        + _json_ld_script(schema)
+    )
 
 
 def _academy_enabled() -> bool:
