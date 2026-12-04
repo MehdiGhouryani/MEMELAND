@@ -12,6 +12,7 @@ const check = (name, condition, detail = '') => {
 
 (async () => {
   const { w, requests } = await createApp();
+  const openArticleReader = w.Views.openArticleReader.bind(w.Views);
   await settle();
 
   const source = [
@@ -194,6 +195,29 @@ const check = (name, condition, detail = '') => {
   check('returning from preview restores the editor and toolbar',
     preview.hidden === true && editorForToolbar.hidden === false &&
     [...w.document.querySelectorAll('#articleEditorToolbar button:not(#articlePreviewToggle)')].every(button => !button.disabled));
+
+  w.App.state.articles = [{
+    id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',
+    author_name: 'نویسنده <script>alert(1)</script>', author_type: 'Person',
+    sources: [
+      { label: 'مرجع امن', url: 'https://safe.example/reference' },
+      { label: '<img src=x onerror=alert(1)>', url: 'https://safe.example/escaped-label' },
+      { label: 'لینک ناامن', url: 'javascript:alert(1)' }
+    ]
+  }];
+  openArticleReader(77);
+  const readerHtml = w.document.getElementById('sheetContent').innerHTML;
+  check('Telegram article reader displays an escaped author byline',
+    readerHtml.includes('نویسنده &lt;script&gt;alert(1)&lt;/script&gt;') &&
+    !readerHtml.includes('<script>alert(1)</script>'));
+  check('Telegram article reader exposes safe HTTPS source links',
+    readerHtml.includes('href="https://safe.example/reference"') &&
+    readerHtml.includes('rel="noopener noreferrer"') &&
+    readerHtml.includes('مرجع امن'));
+  check('Telegram article reader escapes source labels and drops insecure URL schemes',
+    readerHtml.includes('&lt;img src=x onerror=alert(1)&gt;') &&
+    !readerHtml.includes('<img src=x onerror=alert(1)>') &&
+    !readerHtml.includes('href="javascript:alert(1)"'));
 
   console.log('CMS rich-content UI regression tests complete.');
 })().catch(error => {
