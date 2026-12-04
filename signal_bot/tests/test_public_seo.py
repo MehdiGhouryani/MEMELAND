@@ -98,6 +98,7 @@ async def main_async() -> None:
                   and '"description":"راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت."' in page_html)
             check("custom image ALT is used in social metadata and visible image",
                   'property="og:image:alt" content="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر"' in page_html
+                  and 'name="twitter:image:alt" content="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر"' in page_html
                   and 'alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر"' in page_html)
             check("article JSON-LD contains BlogPosting and publication dates",
                   '"@type":"BlogPosting"' in page_html
