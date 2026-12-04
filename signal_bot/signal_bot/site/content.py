@@ -294,11 +294,13 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
 
 
 def add_item(key: str, title: str, body: str, image=None, *,
-             status: str = "published", actor_id=None) -> dict:
+             status: str = "published", actor_id=None, document=None) -> dict:
     key = _validate_key(key)
     status = _validate_status(status)
     title = str(title or "").strip()[:300]
-    body = str(body or "").strip()[:60000]
+    normalized_document, document_text = _normalize_document(document)
+    body = (document_text if document_text is not None else str(body or "").strip())[:60000]
+    document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -312,9 +314,9 @@ def add_item(key: str, title: str, body: str, image=None, *,
         cur = conn.execute(
             """INSERT INTO content_items
                (key, title, body, image, created_at, created_label, status,
-                version, updated_at, published_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
-            (key, title, body, image, created_at, label, status, created_at, published_at),
+                version, updated_at, published_at, document_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+            (key, title, body, image, created_at, label, status, created_at, published_at, document_json),
         )
         item_id = cur.lastrowid
         row = _select_item(conn, key, item_id)
@@ -338,10 +340,12 @@ def get_item(key: str, item_id: int):
 
 
 def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
-                actor_id=None, expected_version: int, status=None) -> dict:
+                actor_id=None, expected_version: int, status=None, document=None) -> dict:
     key = _validate_key(key)
     title = str(title or "").strip()[:300]
-    body = str(body or "").strip()[:60000]
+    normalized_document, document_text = _normalize_document(document)
+    body = (document_text if document_text is not None else str(body or "").strip())[:60000]
+    document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
@@ -370,9 +374,10 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         next_version = current_version + 1
         cursor = conn.execute(
             """UPDATE content_items
-                  SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?
+                  SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?,
+                      document_json=?
                 WHERE id=? AND key=? AND version=?""",
-            (title, body, image, next_status, next_version, now, published_at,
+            (title, body, image, next_status, next_version, now, published_at, document_json,
              item_id, key, current_version),
         )
         if cursor.rowcount != 1:
@@ -395,6 +400,7 @@ def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int
     return update_item(
         key, item_id, item["title"], item["body"], item.get("image"),
         actor_id=actor_id, expected_version=expected_version, status="published",
+        document=item.get("document"),
     )
 
 
@@ -404,7 +410,7 @@ def list_versions(key: str, item_id: int) -> list:
     try:
         rows = conn.execute(
             """SELECT version, title, body, image, status, changed_by,
-                      change_reason, created_at
+                      change_reason, created_at, document_json
                  FROM content_versions
                 WHERE content_key=? AND content_id=?
                 ORDER BY version DESC""",
@@ -415,6 +421,7 @@ def list_versions(key: str, item_id: int) -> list:
                 "version": row[0], "title": row[1], "body": row[2], "image": row[3],
                 "status": row[4], "changed_by": row[5], "change_reason": row[6],
                 "created_at": row[7],
+                "document": _decode_document(row[8]),
             }
             for row in rows
         ]
