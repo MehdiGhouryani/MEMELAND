@@ -215,6 +215,8 @@ const check = (name, condition, detail = '') => {
     faqToolbarModel.blocks.length === 1 && faqToolbarModel.blocks[0].type === 'faq' &&
     faqToolbarModel.blocks[0].question === 'آیا ثبت اطلاعات منبع ضروری است؟' &&
     faqToolbarModel.blocks[0].answer === 'پاسخ را اینجا بنویسید');
+  check('FAQ formatting button is available in the article toolbar',
+    Boolean(w.document.querySelector('#articleEditorToolbar button[onclick*="faq"]')));
 
   w.App.state.articles = [{
     id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',
