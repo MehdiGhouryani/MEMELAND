@@ -28,12 +28,14 @@
 | /academy/articles/{id} | مسیر سازگاری؛ با redirect دائمی به URL خوانا هدایت می‌شود |
 | /robots.txt | سیاست crawl و ارجاع به sitemap |
 | /sitemap.xml | فقط مسیرهای عمومی آکادمی و مقاله‌های منتشرشده |
+| /academy/feed.xml | Atom 1.0 برای اشتراک و توزیع مقاله‌های منتشرشده |
 
 شناسهٔ عددی مقاله، شناسهٔ پایدار اصلی است و در کنار slug فارسی/لاتین در URL قرار می‌گیرد. slug هنگام ایجاد به‌صورت خودکار از عنوان ساخته می‌شود، اما با تغییر عنوان خودکار تغییر نمی‌کند. اگر ادمین slug را عوض کند، مسیرهای قدیمی (چه numeric و چه slug قبلی) با redirect دائمی به canonical فعلی هدایت می‌شوند. slugها در هر نوع محتوا یکتا هستند و در تاریخچهٔ immutable نسخه‌ها ثبت می‌شوند.
 
 ### چرخهٔ انتشار
 
-- فقط status=published از صفحهٔ عمومی و sitemap بیرون می‌آید.
+- فقط status=published از صفحهٔ عمومی، sitemap و Atom feed بیرون می‌آید.
+- صفحه‌های آکادمی و پوستهٔ WebApp با link rel=alternate به Atom feed اشاره می‌کنند؛ feed مکمل توزیع محتواست، نه تضمین ایندکس یا رتبه.
 - پیش‌نویس باید در صفحهٔ عمومی 404 بگیرد؛ صرف پنهان‌کردن آن از لیست کافی نیست.
 - تغییر وضعیت یا متن مقاله باید updated_at و نسخهٔ immutable را حفظ کند.
 - خاموش‌بودن قابلیت آکادمی باید صفحه‌های عمومی و فهرست sitemap آکادمی را هم غیرفعال کند.
@@ -54,6 +56,7 @@ SITE_URL=https://your-real-domain.example
 ~~~text
 https://YOUR-DOMAIN/robots.txt
 https://YOUR-DOMAIN/sitemap.xml
+https://YOUR-DOMAIN/academy/feed.xml
 https://YOUR-DOMAIN/academy
 https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 ~~~
@@ -93,6 +96,7 @@ https://YOUR-DOMAIN/academy/articles/ARTICLE_ID
 - عنوان، توضیحات، canonical، Open Graph و Twitter Card
 - تاریخ datePublished و dateModified از دادهٔ واقعی رکورد
 - تصویر اجتماعی فقط برای URL معتبر HTTPS یا مسیر محلی مجاز
+- Atom 1.0 برای مقاله‌های منتشرشده با شناسه‌های پایدار، عنوان، خلاصه، تاریخ واقعی، نویسندهٔ اختیاری و محتوای امن؛ لینک feed از صفحات آکادمی و app shell قابل‌کشف است.
 - توضیح SEO اختصاصی هر مقاله (حداکثر ۳۰۰ نویسه) در CMS ذخیره و در description و schema استفاده می‌شود؛ در صورت خالی‌بودن، خلاصهٔ متن مقاله fallback است.
 - متن جایگزین تصویر (ALT) مستقل و نسخه‌بندی‌شده است؛ در تگ تصویر و Open Graph image alt استفاده می‌شود و در صورت خالی‌بودن عنوان مقاله fallback خواهد شد.
 - هر دو فیلد در تاریخچهٔ immutable نسخه‌ها ثبت می‌شوند و ویرایشگرهای قدیمی که این فیلدها را نمی‌فرستند، مقادیر موجود را از بین نمی‌برند.
