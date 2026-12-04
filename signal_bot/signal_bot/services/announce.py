@@ -157,6 +157,8 @@ def announce_article(item_id: int) -> dict:
         item = site_content.get_item("articles", item_id)
         if item is None:
             return {"status": "not-found", "queued": 0}
+        if item.get("status", "published") != "published":
+            return {"status": "not-published", "queued": 0}
         if item["announced"]:
             return {"status": "already", "queued": 0}
         audience = notify_repo.audience_article_all()

@@ -734,6 +734,9 @@ const Views = {
             const title = escapeHtml(art.title || 'مقاله آموزشی');
             const snippet = escapeHtml(art.desc || (art.body ? art.body.slice(0, 90) : '') || '');
             const dateStr = escapeHtml(art.created_at ? String(art.created_at).split(' ')[0] : 'اخیر');
+            const statusBadge = art.status === 'draft'
+              ? '<span style="font-size:10px;color:var(--gold);border:1px solid currentColor;border-radius:20px;padding:2px 7px;">پیش‌نویس</span>'
+              : '';
 
             return `
               <div class="article-grid-card" onclick="Views.openArticleReader(${art.id})">
@@ -749,6 +752,7 @@ const Views = {
                   <p class="article-grid-snippet">${snippet}</p>
                   <div class="article-grid-meta">
                     <span class="mono">${dateStr}</span>
+                    ${statusBadge}
                     <span class="article-read-badge">مطالعه ↗</span>
                   </div>
                 </div>
@@ -781,6 +785,7 @@ const Views = {
     const fullText = escapeHtml(art.body || art.desc || '').replace(/\n/g, '<br>');
     const title = escapeHtml(art.title || 'مقاله آموزشی');
     const dateStr = escapeHtml(art.created_at || '—');
+    const statusLabel = art.status === 'draft' ? 'پیش‌نویس' : 'منتشرشده';
 
     body.innerHTML = `
       <div class="article-reader-container">
@@ -795,19 +800,22 @@ const Views = {
           <div class="article-reader-meta">
             <span class="mono">📅 ${dateStr}</span>
             <span class="article-read-badge">📚 MemeLand Academy</span>
+            <span style="font-size:10px;color:${art.status === 'draft' ? 'var(--gold)' : 'var(--green)'};">${statusLabel} · نسخه ${Number(art.version) || 1}</span>
           </div>
         </div>
 
         <div class="article-reader-body">${fullText}</div>
 
         ${isAdmin ? `
-          <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:10px;">
-            ${window.Modals?.isSuperAdmin?.() ? (art.announced
-              ? `<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; text-align:center;">✅ برای کاربران بات ارسال شده</div>`
-              : `<button class="btn btn-secondary" style="margin-bottom:8px;" onclick="Modals.announceArticleAction(${art.id})">📣 ارسال به کاربران بات</button>`) : ''}
-            <button class="btn btn-secondary" style="color:var(--red); border-color:rgba(244,63,94,0.2);" onclick="Modals.deleteArticleAction(${art.id})">
-              🗑️ حذف این مقاله
-            </button>
+          <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:10px; display:grid; gap:8px;">
+            <button class="btn btn-secondary" onclick="Modals.openEditArticleModal(${art.id})">✏️ ویرایش مقاله</button>
+            <button class="btn btn-secondary" onclick="Modals.showArticleVersions(${art.id})">🕘 تاریخچه نسخه‌ها</button>
+            ${art.status === 'draft'
+              ? `<button class="btn btn-primary" onclick="Modals.publishArticleAction(${art.id}, ${Number(art.version) || 1})">🚀 انتشار برای کاربران</button>`
+              : (window.Modals?.isSuperAdmin?.() ? (art.announced
+                ? `<div style="font-size:11px;color:var(--text-muted);text-align:center;">✅ برای کاربران بات ارسال شده</div>`
+                : `<button class="btn btn-secondary" onclick="Modals.announceArticleAction(${art.id})">📣 ارسال به کاربران بات</button>`) : '')}
+            <button class="btn btn-secondary" style="color:var(--red);border-color:rgba(244,63,94,0.2);" onclick="Modals.deleteArticleAction(${art.id})">🗑️ حذف مقاله</button>
           </div>
         ` : ''}
       </div>

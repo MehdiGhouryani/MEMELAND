@@ -425,6 +425,13 @@ const Modals = {
         <label>متن کامل مقاله:</label>
         <textarea id="articleBody" rows="7" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
       </div>
+      <div class="field">
+        <label for="articleStatus">وضعیت محتوا:</label>
+        <select id="articleStatus">
+          <option value="published">انتشار برای کاربران</option>
+          <option value="draft">ذخیره به‌صورت پیش‌نویس</option>
+        </select>
+      </div>
       ${this.isSuperAdmin() ? `
       <label style="display:flex; gap:8px; align-items:flex-start; margin:4px 0 12px; font-size:12px; cursor:pointer;">
         <input type="checkbox" id="articleAnnounce" style="margin-top:2px; width:22px; height:22px; flex-shrink:0; accent-color:var(--accent);">
@@ -438,6 +445,152 @@ const Modals = {
     document.getElementById('modalOverlay').classList.add('show');
   },
 
+
+
+  openEditArticleModal(articleId) {
+    const article = (App.state.articles || []).find(item => Number(item.id) === Number(articleId));
+    if (!article) return;
+    this.haptic('selection');
+    document.getElementById('modalTitle').textContent = 'ویرایش مقاله';
+    document.getElementById('modalBody').innerHTML = `
+      <div class="field">
+        <label for="articleTitle">عنوان مقاله:</label>
+        <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300">
+      </div>
+      <div class="field">
+        <label>تصویر شاخص:</label>
+        <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
+        <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
+        <div id="articleUploadStatus" style="font-size:11px;color:var(--text-muted);margin-top:5px;">در صورت انتخاب تصویر جدید، تصویر قبلی جایگزین می‌شود.</div>
+      </div>
+      <div class="field">
+        <label for="articleBody">متن کامل:</label>
+        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(article.body || '')}</textarea>
+      </div>
+      <div class="field">
+        <label for="articleStatus">وضعیت:</label>
+        <select id="articleStatus">
+          <option value="published" ${article.status === 'published' ? 'selected' : ''}>انتشار برای کاربران</option>
+          <option value="draft" ${article.status === 'draft' ? 'selected' : ''}>پیش‌نویس</option>
+        </select>
+      </div>
+      <input type="hidden" id="articleExpectedVersion" value="${Number(article.version) || 1}">
+      <div id="artFormMsg" role="alert" style="display:none;font-size:12px;line-height:1.7;padding:8px 10px;border-radius:var(--radius-sm);background:var(--red-subtle);color:var(--red);margin-bottom:10px;"></div>
+      <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitEditArticle(${Number(article.id)})">ذخیرهٔ نسخهٔ جدید</button>
+    `;
+    this._enhanceFileInputs();
+    document.getElementById('modalOverlay').classList.add('show');
+  },
+
+  submitEditArticle(articleId) {
+    return this._once(`edit-article-${articleId}`, `Modals.submitEditArticle(${articleId})`,
+      () => this._submitEditArticle_impl(articleId));
+  },
+
+  async _submitEditArticle_impl(articleId) {
+    const title = document.getElementById('articleTitle')?.value.trim() || '';
+    const body = document.getElementById('articleBody')?.value.trim() || '';
+    const image = document.getElementById('articleHeaderImg')?.value || null;
+    const status = document.getElementById('articleStatus')?.value || 'draft';
+    const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
+
+    if (!title || !body) {
+      this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
+      return;
+    }
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch(`/site/content/articles/${articleId}`, {
+        method: 'PATCH', headers,
+        body: JSON.stringify({ title, body, image, status, expected_version: expectedVersion })
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        this.haptic('error');
+        this._formMsg('artFormMsg', resp.status === 409
+          ? 'این مقاله در جای دیگری تغییر کرده است. پنجره را ببندید و نسخهٔ تازه را دوباره باز کنید.'
+          : (result.error || 'ذخیرهٔ تغییرات ناموفق بود'));
+        return;
+      }
+      this.haptic('success');
+      this.closeModal();
+      App.state.articles = [];
+      await Views.renderAcademy();
+      Views.openArticleReader(articleId);
+    } catch (error) {
+      this.haptic('error');
+      this._formMsg('artFormMsg', 'اتصال به سرور برقرار نشد؛ تغییرات دوباره ارسال نشده‌اند.');
+    }
+  },
+
+  publishArticleAction(articleId, expectedVersion) {
+    return this._once(`publish-article-${articleId}`,
+      `Modals.publishArticleAction(${articleId}, ${expectedVersion})`,
+      () => this._publishArticleAction_impl(articleId, expectedVersion));
+  },
+
+  async _publishArticleAction_impl(articleId, expectedVersion) {
+    const confirmed = await this.confirmAction('این پیش‌نویس برای همهٔ کاربران آکادمی منتشر شود؟');
+    if (!confirmed) return;
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch(`/site/content/articles/${articleId}/publish`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ expected_version: Number(expectedVersion) })
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        await this.notice(resp.status === 409
+          ? 'نسخهٔ مقاله تغییر کرده است؛ فهرست را تازه‌سازی کنید.'
+          : (result.error || 'انتشار مقاله ناموفق بود'));
+        return;
+      }
+      this.haptic('success');
+      Views.closeBottomSheet();
+      App.state.articles = [];
+      await Views.renderAcademy();
+      Views.openArticleReader(articleId);
+      await this.notice('مقاله با موفقیت منتشر شد.');
+    } catch (error) {
+      await this.notice('ارتباط با سرور برقرار نشد.');
+    }
+  },
+
+  async showArticleVersions(articleId) {
+    const { headers } = this.getAuthContext();
+    try {
+      const resp = await fetch(`/site/content/articles/${articleId}/versions`, { headers });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        await this.notice(data.error || 'دریافت تاریخچه ناموفق بود');
+        return;
+      }
+      const sheetContent = document.getElementById('sheetContent');
+      if (!sheetContent) return;
+      const versions = Array.isArray(data.items) ? data.items : [];
+      sheetContent.innerHTML = `
+        <div class="article-reader-container">
+          <h2 class="article-reader-title">تاریخچهٔ نسخه‌های مقاله</h2>
+          <p style="font-size:11px;color:var(--text-muted);margin:8px 0 14px;">نسخه‌ها فقط‌خواندنی هستند و محتوای ذخیره‌شده را نشان می‌دهند.</p>
+          ${versions.map(item => `
+            <details style="border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:8px;">
+              <summary style="cursor:pointer;font-size:12px;font-weight:700;">
+                نسخهٔ ${Number(item.version)} · ${item.status === 'published' ? 'منتشرشده' : 'پیش‌نویس'}
+                <span style="display:block;font-size:10px;color:var(--text-muted);font-weight:400;margin-top:4px;">${escapeHtml(item.created_at || '')}</span>
+              </summary>
+              <h4 style="margin:12px 0 6px;">${escapeHtml(item.title || '')}</h4>
+              <div style="font-size:12px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtml(item.body || '')}</div>
+            </details>
+          `).join('') || '<p style="font-size:12px;color:var(--text-muted);">نسخه‌ای ثبت نشده است.</p>'}
+        </div>`;
+      const sheet = document.getElementById('bottomSheet');
+      if (sheet) sheet.classList.add('show');
+      if (window.TGBridge) TGBridge.syncBackButton(true);
+    } catch (error) {
+      await this.notice('دریافت تاریخچه با خطا مواجه شد.');
+    }
+  },
+
   submitNewArticle() {
     return this._once('article', 'Modals.submitNewArticle()', () => this._submitNewArticle_impl());
   },
@@ -446,6 +599,7 @@ const Modals = {
     const title = document.getElementById('articleTitle').value.trim();
     const body = document.getElementById('articleBody').value.trim();
     const image = document.getElementById('articleHeaderImg').value || null;
+    const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');
@@ -455,7 +609,7 @@ const Modals = {
     // تیک ارسال همگانی: فقط مدیر ارشد؛ و فقط بعد از تأییدیه‌ی صریح با تعداد دقیق.
     let announce = false;
     const tick = document.getElementById('articleAnnounce');
-    if (tick && tick.checked && this.isSuperAdmin()) {
+    if (status === 'published' && tick && tick.checked && this.isSuperAdmin()) {
       const decision = await this._confirmAnnounce();
       if (decision === 'no') return;            // کاربر منصرف شد/شمارش ممکن نشد ⇒ هیچ‌چیز منتشر نمی‌شود
       announce = decision === 'yes';
@@ -467,6 +621,7 @@ const Modals = {
       title: title,
       body: body,
       image: image,
+      status: status,
       init_data: initData,
       telegram_id: telegramId
     };
@@ -492,6 +647,7 @@ const Modals = {
       App.state.articles = [];
       await Views.renderAcademy();
       if (announce && result.announce) await this.notice('مقاله منتشر شد. ' + this._announceMessage(result.announce));
+      else if (status === 'draft') await this.notice('پیش‌نویس ذخیره شد و هنوز برای کاربران نمایش داده نمی‌شود.');
     } catch (e) {
       this.haptic('error');
       this._formMsg('artFormMsg', 'اتصال به سرور برقرار نشد. مطالب شما حفظ شده؛ دوباره تلاش کنید.');
