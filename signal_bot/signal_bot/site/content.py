@@ -6,7 +6,9 @@ remain backwards compatible: omitted status means published.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 
 from signal_bot.logger import logger
@@ -21,6 +23,7 @@ _MAX_DOCUMENT_TEXT = 60000
 _MAX_BLOCK_TEXT = 5000
 _MAX_EDITORIAL_METADATA = 300
 _FIELD_UNSET = object()
+_MAX_SLUG_LENGTH = 100
 
 _CREATE = """CREATE TABLE IF NOT EXISTS content_items (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,6 +79,73 @@ def _validate_editorial_metadata(value, label: str):
     if len(value) > _MAX_EDITORIAL_METADATA:
         raise ContentValidationError(f"{label} حداکثر {_MAX_EDITORIAL_METADATA} نویسه می‌تواند باشد")
     return value or None
+
+
+def _slugify(value) -> str:
+    """Create a stable, readable Unicode slug for Persian and Latin titles."""
+    value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    value = value.translate(str.maketrans({
+        "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+    }))
+    parts = []
+    pending_separator = False
+    for char in value:
+        if unicodedata.category(char).startswith("M"):
+            continue
+        if char.isalnum():
+            if pending_separator and parts:
+                parts.append("-")
+            parts.append(char)
+            pending_separator = False
+        else:
+            pending_separator = True
+    slug = "".join(parts).strip("-")[:_MAX_SLUG_LENGTH].rstrip("-")
+    return slug or "article"
+
+
+def _validate_slug(value) -> str:
+    if not isinstance(value, str):
+        raise ContentValidationError("نشانی مقاله باید متن باشد")
+    value = unicodedata.normalize("NFKC", value).strip()
+    if not value:
+        return None
+    if len(value) > _MAX_SLUG_LENGTH:
+        raise ContentValidationError(f"نشانی مقاله حداکثر {_MAX_SLUG_LENGTH} نویسه می‌تواند باشد")
+    for char in value:
+        category = unicodedata.category(char)
+        if not (char.isalnum() or category.startswith("M")
+                or char in {"-", "_", " ", "\u200c", "\u200d"}):
+            raise ContentValidationError("نشانی مقاله فقط می‌تواند شامل حروف، اعداد و خط تیره باشد")
+    return _slugify(value)
+
+
+def _allocate_slug(conn, key: str, title: str, requested=_FIELD_UNSET, exclude_id=None) -> str:
+    explicit = requested is not _FIELD_UNSET and requested not in (None, "")
+    base = _validate_slug(requested) if explicit else _slugify(title)
+    candidate = base
+    suffix_number = 2
+    while True:
+        sql = "SELECT 1 FROM content_items WHERE key=? AND slug=?"
+        args = [key, candidate]
+        if exclude_id is not None:
+            sql += " AND id<>?"
+            args.append(int(exclude_id))
+        if conn.execute(sql + " LIMIT 1", args).fetchone() is None:
+            return candidate
+        if explicit:
+            raise ContentValidationError("این نشانی قبلاً برای محتوای دیگری استفاده شده است")
+        suffix = f"-{suffix_number}"
+        candidate = base[:_MAX_SLUG_LENGTH - len(suffix)].rstrip("-") + suffix
+        suffix_number += 1
+
+
+def _backfill_slugs(conn) -> None:
+    rows = conn.execute(
+        "SELECT id, key, title FROM content_items WHERE slug IS NULL OR slug='' ORDER BY id ASC"
+    ).fetchall()
+    for item_id, key, title in rows:
+        slug = _allocate_slug(conn, key, title, exclude_id=item_id)
+        conn.execute("UPDATE content_items SET slug=? WHERE id=?", (slug, item_id))
 
 
 def _desc(text: str) -> str:
@@ -179,7 +249,7 @@ def _select_item(conn, key: str, item_id: int):
     return conn.execute(
         """SELECT id, key, title, body, image, created_at, created_label,
                   announced_at, status, version, updated_at, published_at, document_json,
-                  seo_description, image_alt
+                  seo_description, image_alt, slug
              FROM content_items WHERE key=? AND id=?""",
         (key, int(item_id)),
     ).fetchone()
@@ -203,6 +273,7 @@ def _row_to_item(row) -> dict:
         "document": _decode_document(row[12]) if len(row) > 12 else None,
         "seo_description": row[13] if len(row) > 13 else None,
         "image_alt": row[14] if len(row) > 14 else None,
+        "slug": row[15] if len(row) > 15 else None,
     }
 
 
@@ -210,8 +281,8 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
     conn.execute(
         """INSERT OR IGNORE INTO content_versions
            (content_id, content_key, version, title, body, image, status,
-            changed_by, change_reason, created_at, document_json, seo_description, image_alt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            changed_by, change_reason, created_at, document_json, seo_description, image_alt, slug)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             row[0], row[1], row[9], row[2], row[3], row[4], row[8],
             int(actor_id) if actor_id is not None else None, reason,
@@ -219,6 +290,7 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
             row[12] if len(row) > 12 else None,
             row[13] if len(row) > 13 else None,
             row[14] if len(row) > 14 else None,
+            row[15] if len(row) > 15 else None,
         ),
     )
 
@@ -226,7 +298,7 @@ def _record_version(conn, row, actor_id=None, reason="content_update") -> None:
 def _backfill_versions(conn, key=None) -> None:
     sql = """SELECT id, key, title, body, image, created_at, created_label,
                     announced_at, status, version, updated_at, published_at, document_json,
-                    seo_description, image_alt
+                    seo_description, image_alt, slug
                FROM content_items"""
     args = ()
     if key is not None:
@@ -253,6 +325,7 @@ def init_table(conn=None) -> None:
             ("document_json", "TEXT"),
             ("seo_description", "TEXT"),
             ("image_alt", "TEXT"),
+            ("slug", "TEXT"),
         )
         for name, definition in migrations:
             if name not in columns:
@@ -286,9 +359,13 @@ def init_table(conn=None) -> None:
         version_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(content_versions)").fetchall()
         }
-        for column_name in ("document_json", "seo_description", "image_alt"):
+        for column_name in ("document_json", "seo_description", "image_alt", "slug"):
             if column_name not in version_columns:
                 conn.execute(f"ALTER TABLE content_versions ADD COLUMN {column_name} TEXT")
+        _backfill_slugs(conn)
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_key_slug ON content_items(key, slug) WHERE slug IS NOT NULL AND slug<>''"
+        )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_content_versions_item ON content_versions(content_key, content_id, version DESC)"
         )
@@ -305,7 +382,7 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
     try:
         sql = """SELECT id, key, title, body, image, created_at, created_label,
                         announced_at, status, version, updated_at, published_at, document_json,
-                        seo_description, image_alt
+                        seo_description, image_alt, slug
                    FROM content_items WHERE key=?"""
         args = [key]
         if not include_unpublished:
@@ -319,7 +396,7 @@ def list_items(key: str, *, include_unpublished: bool = False) -> list:
 
 def add_item(key: str, title: str, body: str, image=None, *,
              status: str = "published", actor_id=None, document=None,
-             seo_description=None, image_alt=None) -> dict:
+             seo_description=None, image_alt=None, slug=None) -> dict:
     key = _validate_key(key)
     status = _validate_status(status)
     title = str(title or "").strip()[:300]
@@ -338,13 +415,14 @@ def add_item(key: str, title: str, body: str, image=None, *,
     conn = get_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        slug = _allocate_slug(conn, key, title, requested=slug)
         cur = conn.execute(
             """INSERT INTO content_items
                (key, title, body, image, created_at, created_label, status,
-                version, updated_at, published_at, document_json, seo_description, image_alt)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
+                version, updated_at, published_at, document_json, seo_description, image_alt, slug)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
             (key, title, body, image, created_at, label, status, created_at, published_at,
-             document_json, seo_description, image_alt),
+             document_json, seo_description, image_alt, slug),
         )
         item_id = cur.lastrowid
         row = _select_item(conn, key, item_id)
@@ -369,7 +447,8 @@ def get_item(key: str, item_id: int):
 
 def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
                 actor_id=None, expected_version: int, status=None, document=None,
-                seo_description=_FIELD_UNSET, image_alt=_FIELD_UNSET) -> dict:
+                seo_description=_FIELD_UNSET, image_alt=_FIELD_UNSET,
+                slug=_FIELD_UNSET) -> dict:
     key = _validate_key(key)
     title = str(title or "").strip()[:300]
     normalized_document, document_text = _normalize_document(document)
@@ -401,6 +480,9 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         next_status = status or current[8]
         next_seo_description = current[13] if seo_description is _FIELD_UNSET else seo_description
         next_image_alt = current[14] if image_alt is _FIELD_UNSET else image_alt
+        next_slug = current[15] if slug is _FIELD_UNSET else _allocate_slug(
+            conn, key, title, requested=slug, exclude_id=item_id
+        )
         now = _utc_iso()
         if next_status == "published":
             published_at = current[11] or now
@@ -410,10 +492,10 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
         cursor = conn.execute(
             """UPDATE content_items
                   SET title=?, body=?, image=?, status=?, version=?, updated_at=?, published_at=?,
-                      document_json=?, seo_description=?, image_alt=?
+                      document_json=?, seo_description=?, image_alt=?, slug=?
                 WHERE id=? AND key=? AND version=?""",
             (title, body, image, next_status, next_version, now, published_at, document_json,
-             next_seo_description, next_image_alt, item_id, key, current_version),
+             next_seo_description, next_image_alt, next_slug, item_id, key, current_version),
         )
         if cursor.rowcount != 1:
             raise ContentVersionConflict("محتوا هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید")
@@ -438,6 +520,7 @@ def publish_item(key: str, item_id: int, *, actor_id=None, expected_version: int
         document=item.get("document"),
         seo_description=item.get("seo_description"),
         image_alt=item.get("image_alt"),
+        slug=item.get("slug", _FIELD_UNSET),
     )
 
 
@@ -447,7 +530,7 @@ def list_versions(key: str, item_id: int) -> list:
     try:
         rows = conn.execute(
             """SELECT version, title, body, image, status, changed_by,
-                      change_reason, created_at, document_json, seo_description, image_alt
+                      change_reason, created_at, document_json, seo_description, image_alt, slug
                  FROM content_versions
                 WHERE content_key=? AND content_id=?
                 ORDER BY version DESC""",
@@ -461,6 +544,7 @@ def list_versions(key: str, item_id: int) -> list:
                 "document": _decode_document(row[8]),
                 "seo_description": row[9],
                 "image_alt": row[10],
+                "slug": row[11],
             }
             for row in rows
         ]
