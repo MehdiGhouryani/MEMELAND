@@ -86,7 +86,7 @@ const check = (name, condition, detail = '') => {
   seoInput.value = '';
   w.Modals.updateArticleSeoPreview();
   check('empty SEO description previews a plain-text excerpt from the article body',
-    previewDescription.textContent === editor.value.replace(/\\s+/g, ' ').trim().slice(0, 160));
+    previewDescription.textContent === editor.value.replace(/\s+/g, ' ').trim().slice(0, 160));
   titleInput.value = 'مقالهٔ آزمایشی';
   seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
   altInput.value = 'نمودار نمونهٔ آموزشی';
