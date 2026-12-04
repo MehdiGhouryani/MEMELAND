@@ -145,8 +145,8 @@ def _head(*, title: str, description: str, canonical: str | None,
     canonical_tag = f'<link rel="canonical" href="{_escape(canonical)}">' if canonical else ""
     canonical_og = f'<meta property="og:url" content="{_escape(canonical)}">' if canonical else ""
     image_og = (
-        f'<meta property="og:image" content="{_escape(image)}">' + "\\n"
-        + f'<meta property="og:image:alt" content="{_escape(title)}">' + "\\n"
+        f'<meta property="og:image" content="{_escape(image)}">' + "\n"
+        + f'<meta property="og:image:alt" content="{_escape(title)}">' + "\n"
         + f'<meta name="twitter:image" content="{_escape(image)}">'
         if image else ""
     )
