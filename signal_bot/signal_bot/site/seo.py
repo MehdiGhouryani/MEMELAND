@@ -81,6 +81,9 @@ def _iso_datetime(value) -> str | None:
 
 
 def _description(item: dict) -> str:
+    editorial = re.sub(r"\s+", " ", str(item.get("seo_description") or "")).strip()
+    if editorial:
+        return editorial[:300]
     plain = re.sub(r"\s+", " ", str(item.get("body") or "")).strip()
     if len(plain) > 160:
         return plain[:157].rstrip() + "…"
@@ -144,12 +147,12 @@ def _json_ld_script(payload: dict) -> str:
 
 
 def _head(*, title: str, description: str, canonical: str | None,
-          image: str | None, json_ld: dict | None) -> str:
+          image: str | None, json_ld: dict | None, image_alt: str | None = None) -> str:
     canonical_tag = f'<link rel="canonical" href="{_escape(canonical)}">' if canonical else ""
     canonical_og = f'<meta property="og:url" content="{_escape(canonical)}">' if canonical else ""
     image_og = (
         f'<meta property="og:image" content="{_escape(image)}">' + "\n"
-        + f'<meta property="og:image:alt" content="{_escape(title)}">' + "\n"
+        + f'<meta property="og:image:alt" content="{_escape(image_alt or title)}">' + "\n"
         + f'<meta name="twitter:image" content="{_escape(image)}">'
         if image else ""
     )
@@ -297,9 +300,10 @@ async def handle_article_page(request: web.Request) -> web.Response:
         canonical=canonical,
         image=image,
         json_ld=schema,
+        image_alt=item.get("image_alt") or title_text,
     )
     image_html = (
-        f'<figure class="article-cover"><img src="{_escape(image)}" alt="{_escape(title_text)}" loading="eager"></figure>'
+        f'<figure class="article-cover"><img src="{_escape(image)}" alt="{_escape(item.get("image_alt") or title_text)}" loading="eager"></figure>'
         if image else ""
     )
     published_html = (
