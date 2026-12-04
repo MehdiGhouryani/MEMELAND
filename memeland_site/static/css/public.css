@@ -1,0 +1,73 @@
+/* Public, crawlable academy surfaces. Kept separate from the Telegram app shell. */
+:root {
+  color-scheme: dark;
+  --public-bg: #090a0f;
+  --public-surface: #12151f;
+  --public-border: rgba(148, 163, 184, .18);
+  --public-text: #f1f5f9;
+  --public-muted: #a4adbd;
+  --public-accent: #5eead4;
+}
+* { box-sizing: border-box; }
+html { min-height: 100%; background: var(--public-bg); }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(45, 212, 191, .08), transparent 36rem),
+    var(--public-bg);
+  color: var(--public-text);
+  font-family: Vazirmatn, Tahoma, sans-serif;
+  line-height: 1.9;
+}
+a { color: var(--public-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--public-accent); outline-offset: 4px; border-radius: 4px; }
+.public-shell { width: min(900px, calc(100% - 32px)); margin: 0 auto; padding: 22px 0 42px; }
+.public-header, .public-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 0; border-bottom: 1px solid var(--public-border); font-size: 13px;
+}
+.public-header .brand { color: var(--public-text); font-weight: 800; letter-spacing: .02em; }
+.public-intro { padding: clamp(32px, 8vw, 76px) 0 26px; }
+.eyebrow { color: var(--public-accent); font: 700 11px/1.5 "JetBrains Mono", monospace; letter-spacing: .14em; }
+.public-intro h1 { margin: 8px 0; font-size: clamp(28px, 5vw, 42px); line-height: 1.4; }
+.public-intro > p:last-child { color: var(--public-muted); max-width: 62ch; }
+.academy-list { display: grid; gap: 14px; }
+.academy-card {
+  padding: 20px; border: 1px solid var(--public-border); border-radius: 16px;
+  background: linear-gradient(135deg, rgba(18, 21, 31, .96), rgba(18, 21, 31, .72));
+}
+.academy-card h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.6; }
+.academy-card h2 a { color: var(--public-text); }
+.academy-card p { margin: 0 0 12px; color: var(--public-muted); font-size: 13px; overflow-wrap: anywhere; }
+.read-link { display: inline-flex; min-height: 44px; align-items: center; font-size: 12px; font-weight: 700; }
+.empty-state { color: var(--public-muted); padding: 24px; text-align: center; }
+.public-article { padding-top: 20px; }
+.public-article nav { color: var(--public-muted); font-size: 11px; overflow-wrap: anywhere; }
+.public-article nav a { min-height: 44px; display: inline-flex; align-items: center; }
+.article-heading { padding: 28px 0 18px; }
+.article-heading h1 { margin: 0; font-size: clamp(24px, 4.5vw, 36px); line-height: 1.55; overflow-wrap: anywhere; }
+.article-date { margin: 8px 0 0; color: var(--public-muted); font-size: 11px; }
+.article-cover { margin: 0 0 24px; }
+.article-cover img { display: block; width: 100%; max-height: 460px; object-fit: cover; border: 1px solid var(--public-border); border-radius: 18px; }
+.article-content { font-size: 15px; line-height: 2.15; overflow-wrap: anywhere; }
+.article-content p { margin: 0 0 18px; }
+.article-content h2, .article-content h3 { margin: 28px 0 10px; line-height: 1.65; }
+.article-content h2 { font-size: 21px; }
+.article-content h3 { font-size: 17px; }
+.article-content blockquote {
+  margin: 20px 0; padding: 12px 18px; border-inline-start: 3px solid var(--public-accent);
+  border-radius: 10px; background: var(--public-surface); color: var(--public-muted);
+}
+.article-content ul, .article-content ol { margin: 10px 0 22px; padding-inline-start: 26px; }
+.article-content li { padding-inline-start: 4px; margin: 5px 0; }
+.article-content > :first-child { margin-top: 0; }
+.article-content > :last-child { margin-bottom: 0; }
+.public-footer { margin-top: 36px; border-top: 1px solid var(--public-border); border-bottom: 0; justify-content: flex-start; flex-wrap: wrap; }
+@media (min-width: 720px) {
+  .academy-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
