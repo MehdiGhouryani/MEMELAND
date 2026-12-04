@@ -95,6 +95,8 @@ def _normalize_author(name, author_type):
         raise ContentValidationError("نام نویسنده باید متن باشد")
     else:
         clean_name = name.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in clean_name):
+            raise ContentValidationError("نام نویسنده شامل نویسهٔ کنترلی نامعتبر است")
         if len(clean_name) > _MAX_AUTHOR_NAME:
             raise ContentValidationError(f"نام نویسنده حداکثر {_MAX_AUTHOR_NAME} نویسه می‌تواند باشد")
         clean_name = clean_name or None
@@ -125,6 +127,8 @@ def _normalize_sources(sources):
             raise ContentValidationError("عنوان و URL منبع باید متن باشند")
         label = label.strip()
         url = url.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in label):
+            raise ContentValidationError("عنوان منبع شامل نویسهٔ کنترلی نامعتبر است")
         if not label or len(label) > _MAX_SOURCE_LABEL:
             raise ContentValidationError(f"عنوان منبع باید بین ۱ تا {_MAX_SOURCE_LABEL} نویسه باشد")
         if not url or len(url) > _MAX_SOURCE_URL or any(char.isspace() or ord(char) < 32 for char in url):
