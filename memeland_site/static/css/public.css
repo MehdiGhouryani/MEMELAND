@@ -138,3 +138,36 @@ a:focus-visible { outline: 2px solid var(--public-accent); outline-offset: 4px; 
   line-height: 2;
   overflow-wrap: anywhere;
 }
+
+/* Editorial topic tags and shared-tag internal navigation. */
+.article-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 0 0 22px;
+  padding: 0;
+  list-style: none;
+}
+.article-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid rgba(94, 234, 212, .22);
+  border-radius: 999px;
+  background: rgba(94, 234, 212, .07);
+  color: var(--public-accent);
+  font-size: 11px;
+}
+.related-articles {
+  margin-top: 30px;
+  padding: 18px 20px;
+  border: 1px solid var(--public-border);
+  border-radius: 16px;
+  background: var(--public-surface);
+}
+.related-articles h2 { margin: 0 0 12px; font-size: 17px; }
+.related-articles ul { margin: 0; padding: 0; list-style: none; }
+.related-article + .related-article { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--public-border); }
+.related-article a { font-size: 13px; font-weight: 700; }
+.related-article p { margin: 3px 0 0; color: var(--public-muted); font-size: 11px; line-height: 1.7; }
