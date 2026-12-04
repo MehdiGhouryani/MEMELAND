@@ -62,6 +62,16 @@ async def main_async() -> None:
             patch.object(settings, "SITE_URL", "https://www.memeland.example"),
             patch("signal_bot.site.seo.feature_controls.is_enabled", return_value=True),
         ):
+            root = await client.get("/")
+            root_html = await root.text()
+            check("app shell has a descriptive title and Persian description",
+                  "MEMELAND Hub | سیگنال‌ها و آکادمی" in root_html
+                  and 'name="description"' in root_html)
+            check("app shell injects canonical URL and WebSite JSON-LD from SITE_URL",
+                  '<link rel="canonical" href="https://www.memeland.example/">' in root_html
+                  and '"@type":"WebSite"' in root_html
+                  and "<!-- SEO_HEAD_TAGS -->" not in root_html)
+
             academy = await client.get("/academy")
             academy_html = await academy.text()
             check("academy listing returns indexable server-rendered HTML",
