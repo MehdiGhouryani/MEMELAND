@@ -123,8 +123,11 @@ async def main_async() -> None:
 
         with patch.object(settings, "SITE_URL", ""):
             no_host_sitemap = await client.get("/sitemap.xml")
-            check("sitemap refuses to emit relative or host-header-derived URLs when SITE_URL is absent",
-                  no_host_sitemap.status == 503)
+            no_host_xml = await no_host_sitemap.text()
+            check("sitemap stays healthy but emits no URLs when SITE_URL is absent",
+                  no_host_sitemap.status == 200 and "<urlset" in no_host_xml
+                  and "<loc>" not in no_host_xml
+                  and no_host_sitemap.headers.get("X-Robots-Tag") == "noindex")
 
         with patch("signal_bot.site.seo.feature_controls.is_enabled", return_value=False):
             disabled_page = await client.get(f"/academy/articles/{article['id']}")
