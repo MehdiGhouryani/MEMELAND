@@ -473,6 +473,79 @@ const Modals = {
     }).filter(Boolean).join('\n\n');
   },
 
+  _articleEditorToolbarHtml() {
+    return [
+      '<div id="articleEditorToolbar" class="article-editor-toolbar" role="toolbar" aria-label="قالب‌بندی متن مقاله">',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;h2&quot;)">تیتر</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;h3&quot;)">زیرتیتر</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;quote&quot;)">نقل‌قول</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ul&quot;)">فهرست</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ol&quot;)">شماره‌گذاری</button>',
+      '<button type="button" id="articlePreviewToggle" class="btn btn-secondary" onclick="Modals.toggleArticlePreview()">پیش‌نمایش</button>',
+      '</div>',
+      '<small id="articleEditorHelp" class="article-editor-help">متن را انتخاب کنید و قالب دلخواه را بزنید؛ خط خالی پاراگراف جدید می‌سازد.</small>',
+      '<div id="articlePreview" class="article-editor-preview" hidden aria-live="polite">',
+      '<div class="article-editor-preview-heading"><strong>پیش‌نمایش مقاله</strong><span>نمایش امن قبل از ذخیره</span></div>',
+      '<div id="articlePreviewContent" class="article-reader-body"></div>',
+      '</div>'
+    ].join('');
+  },
+
+  applyArticleFormat(kind) {
+    const textarea = document.getElementById('articleBody');
+    if (!textarea) return;
+    const value = String(textarea.value || '');
+    const start = Number.isInteger(textarea.selectionStart) ? textarea.selectionStart : value.length;
+    const end = Number.isInteger(textarea.selectionEnd) ? textarea.selectionEnd : start;
+    const blockStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const newlineAt = value.indexOf('\n', Math.max(start, end));
+    const blockEnd = newlineAt < 0 ? value.length : newlineAt;
+    const selected = value.slice(blockStart, blockEnd);
+    const lines = selected.split('\n');
+    const stripPrefix = line => line.replace(/^(?:#{1,3}\s+|>\s+|[-*]\s+|\d+[.)]\s+)/, '');
+    const formattedLines = lines.map((line, index) => {
+      const text = stripPrefix(line);
+      if (kind === 'h2') return '## ' + text;
+      if (kind === 'h3') return '### ' + text;
+      if (kind === 'quote') return '> ' + text;
+      if (kind === 'ul') return '- ' + text;
+      if (kind === 'ol') return (index + 1) + '. ' + text;
+      if (kind === 'paragraph') return text;
+      return line;
+    });
+    const formatted = formattedLines.join('\n');
+    textarea.value = value.slice(0, blockStart) + formatted + value.slice(blockEnd);
+    textarea.focus();
+    textarea.setSelectionRange(blockStart, blockStart + formatted.length);
+  },
+
+  toggleArticlePreview() {
+    const textarea = document.getElementById('articleBody');
+    const toolbar = document.getElementById('articleEditorToolbar');
+    const help = document.getElementById('articleEditorHelp');
+    const preview = document.getElementById('articlePreview');
+    const previewContent = document.getElementById('articlePreviewContent');
+    const toggle = document.getElementById('articlePreviewToggle');
+    if (!textarea || !preview || !previewContent || !toggle) return;
+
+    if (preview.hidden) {
+      const model = this._articleTextToDocument(textarea.value);
+      previewContent.innerHTML = Views.renderArticleContent(model, '');
+      preview.hidden = false;
+      textarea.hidden = true;
+      if (help) help.hidden = true;
+      if (toolbar) toolbar.querySelectorAll('button:not(#articlePreviewToggle)').forEach(button => { button.disabled = true; });
+      toggle.textContent = 'بازگشت به ویرایش';
+    } else {
+      preview.hidden = true;
+      textarea.hidden = false;
+      if (help) help.hidden = false;
+      if (toolbar) toolbar.querySelectorAll('button:not(#articlePreviewToggle)').forEach(button => { button.disabled = false; });
+      toggle.textContent = 'پیش‌نمایش';
+      textarea.focus();
+    }
+  },
+
   openAddArticleModal() {
     this.haptic('selection');
 
@@ -490,11 +563,8 @@ const Modals = {
       </div>
       <div class="field">
         <label>متن کامل مقاله:</label>
+        <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
         <textarea id="articleBody" rows="7" maxlength="60000" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
-        <small style="display:block;color:var(--text-muted);line-height:1.9;margin-top:6px;">
-          قالب‌بندی ساده: <b>## تیتر</b>، <b>### زیرتیتر</b>، <b>&gt; نقل‌قول</b>،
-          <b>- مورد فهرست</b> یا <b>1. مرحله</b>. خط خالی پاراگراف جدید می‌سازد.
-        </small>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت محتوا:</label>
@@ -536,10 +606,8 @@ const Modals = {
       </div>
       <div class="field">
         <label for="articleBody">متن کامل:</label>
-        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea><small style="display:block;color:var(--text-muted);line-height:1.9;margin-top:6px;">
-          قالب‌بندی ساده: <b>## تیتر</b>، <b>### زیرتیتر</b>، <b>&gt; نقل‌قول</b>،
-          <b>- مورد فهرست</b> یا <b>1. مرحله</b>. خط خالی پاراگراف جدید می‌سازد.
-        </small>
+        <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
+        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت:</label>
