@@ -565,7 +565,7 @@ const Modals = {
 
   _articleSlugPreview(value) {
     return String(value || '').normalize('NFKC').toLowerCase()
-      .replace(/[يى]/g, 'ی').replace(/[كۀة]/g, 'ه')
+      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه')
       .replace(/\p{M}/gu, '')
       .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-+|-+$/g, '').slice(0, 100) || 'article';
