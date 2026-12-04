@@ -218,6 +218,8 @@ async def main_async() -> None:
             legacy_metadata_item = content.add_item(
                 "articles", "ویرایشگر قدیمی", "متن قبلی", status="draft",
                 seo_description="توضیح باید حفظ شود", image_alt="ALT قبلی",
+                author_name="نویسنده قبلی", author_type="Person",
+                sources=[{"label": "مرجع قبلی", "url": "https://legacy.example/source"}],
             )
             legacy_patch = await client.patch(
                 f"/site/content/articles/{legacy_metadata_item['id']}",
@@ -230,8 +232,11 @@ async def main_async() -> None:
                   legacy_patch.status == 200
                   and legacy_patch_item["seo_description"] == "توضیح باید حفظ شود"
                   and legacy_patch_item["image_alt"] == "ALT قبلی"
-                  and legacy_patch_item["author_name"] is None
-                  and legacy_patch_item["sources"] == [])
+                  and legacy_patch_item["author_name"] == "نویسنده قبلی"
+                  and legacy_patch_item["author_type"] == "Person"
+                  and legacy_patch_item["sources"] == [
+                      {"label": "مرجع قبلی", "url": "https://legacy.example/source"}
+                  ])
 
             bad_status = await client.post(
                 "/site/content/articles",
