@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 from unittest.mock import patch
 
 from aiohttp import web
@@ -78,19 +79,30 @@ async def main_async() -> None:
             academy_html = await academy.text()
             check("academy listing returns indexable server-rendered HTML",
                   academy.status == 200 and '<html lang="fa" dir="rtl">' in academy_html)
-            check("academy listing exposes a crawlable article href",
-                  f'href="/academy/articles/{article["id"]}"' in academy_html)
+            article_path = f"/academy/articles/{article['id']}/{quote(article['slug'], safe='-')}"
+            check("academy listing exposes the readable canonical article URL",
+                  f'href="{article_path}"' in academy_html)
             check("academy listing has a canonical URL",
                   '<link rel="canonical" href="https://www.memeland.example/academy">' in academy_html)
             check("academy page has CollectionPage structured data",
                   '"@type":"CollectionPage"' in academy_html)
 
-            page = await client.get(f"/academy/articles/{article['id']}")
+            page = await client.get(article_path)
             page_html = await page.text()
-            check("published article is available at a stable public URL",
+            legacy_page = await client.get(
+                f"/academy/articles/{article['id']}", allow_redirects=False
+            )
+            previous_slug = await client.get(
+                f"/academy/articles/{article['id']}/old-article-slug", allow_redirects=False
+            )
+            check("published article is available at its readable URL",
                   page.status == 200 and f'<h1>{article["title"]}</h1>' in page_html)
+            check("legacy numeric article URLs permanently redirect to the readable URL",
+                  legacy_page.status == 301 and legacy_page.headers.get("Location") == article_path)
+            check("an old slug permanently redirects to the current canonical slug",
+                  previous_slug.status == 301 and previous_slug.headers.get("Location") == article_path)
             check("article contains canonical, Open Graph and Twitter metadata",
-                  f'https://www.memeland.example/academy/articles/{article["id"]}' in page_html
+                  f'https://www.memeland.example{article_path}' in page_html
                   and 'property="og:title"' in page_html
                   and 'name="twitter:card"' in page_html)
             check("custom SEO description is used instead of body excerpt",
@@ -113,7 +125,9 @@ async def main_async() -> None:
             check("article uses only an HTTPS image URL in social metadata",
                   'content="https://cdn.example.test/articles/risk-cover.webp"' in page_html)
 
-            hidden_draft = await client.get(f"/academy/articles/{draft['id']}")
+            hidden_draft = await client.get(
+                f"/academy/articles/{draft['id']}/{quote(draft['slug'], safe='-')}"
+            )
             check("draft article returns HTTP 404", hidden_draft.status == 404)
             oversized_id = await client.get("/academy/articles/9223372036854775808")
             check("article IDs outside SQLite integer range return 404",
@@ -123,8 +137,9 @@ async def main_async() -> None:
             sitemap_xml = await sitemap.text()
             check("sitemap returns XML with absolute canonical URLs",
                   sitemap.status == 200 and "https://www.memeland.example/academy" in sitemap_xml)
-            check("sitemap includes published article and excludes draft",
-                  f"/academy/articles/{article['id']}" in sitemap_xml
+            check("sitemap includes only the encoded canonical article URL",
+                  f"https://www.memeland.example{article_path}" in sitemap_xml
+                  and f"/academy/articles/{article['id']}</loc>" not in sitemap_xml
                   and f"/academy/articles/{draft['id']}" not in sitemap_xml)
 
             robots = await client.get("/robots.txt")
@@ -142,7 +157,7 @@ async def main_async() -> None:
                   and no_host_sitemap.headers.get("X-Robots-Tag") == "noindex")
 
         with patch("signal_bot.site.seo.feature_controls.is_enabled", return_value=False):
-            disabled_page = await client.get(f"/academy/articles/{article['id']}")
+            disabled_page = await client.get(article_path)
             disabled_sitemap = await client.get("/sitemap.xml")
             disabled_listing = await client.get("/academy")
             sitemap_xml = await disabled_sitemap.text()
