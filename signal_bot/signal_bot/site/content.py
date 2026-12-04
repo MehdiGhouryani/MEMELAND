@@ -77,7 +77,7 @@ def _normalize_document(document):
     if not isinstance(document, dict) or set(document) != {"schema_version", "blocks"}:
         raise ContentValidationError("ساختار سند محتوا نامعتبر است")
     version = document.get("schema_version")
-    if isinstance(version, bool) or version != _DOCUMENT_SCHEMA_VERSION:
+    if type(version) is not int or version != _DOCUMENT_SCHEMA_VERSION:
         raise ContentValidationError("نسخه ساختار سند پشتیبانی نمی‌شود")
     blocks = document.get("blocks")
     if not isinstance(blocks, list) or not blocks or len(blocks) > _MAX_DOCUMENT_BLOCKS:
@@ -104,7 +104,7 @@ def _normalize_document(document):
             if set(block) != {"type", "level", "text"} or not isinstance(block.get("text"), str):
                 raise ContentValidationError("بلوک تیتر نامعتبر است")
             level = block.get("level")
-            if isinstance(level, bool) or level not in (2, 3):
+            if type(level) is not int or level not in (2, 3):
                 raise ContentValidationError("سطح تیتر باید ۲ یا ۳ باشد")
             text = block["text"].strip()
             if not text:
