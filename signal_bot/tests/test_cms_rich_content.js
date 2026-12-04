@@ -117,7 +117,7 @@ const check = (name, condition, detail = '') => {
     w.document.getElementById('articleImageAlt').value === 'تصویر قبلی' &&
     w.document.getElementById('articleSlug').value === 'old-article-slug');
   check('edit form preview uses the stable public article path and saved metadata',
-    w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42' &&
+    w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42/old-article-slug' &&
     w.document.getElementById('articleSeoPreviewTitle').textContent === 'مقالهٔ ویرایشی' &&
     w.document.getElementById('articleSeoPreviewDescription').textContent === 'خلاصهٔ قبلی');
   w.document.getElementById('articleSeoDescription').value = 'خلاصهٔ ویرایش‌شده';
