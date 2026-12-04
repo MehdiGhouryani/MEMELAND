@@ -375,8 +375,10 @@ def update_item(key: str, item_id: int, title: str, body: str, image=None, *,
     normalized_document, document_text = _normalize_document(document)
     body = (document_text if document_text is not None else str(body or "").strip())[:60000]
     document_json = json.dumps(normalized_document, ensure_ascii=False, separators=(",", ":")) if normalized_document else None
-    seo_description = _validate_editorial_metadata(seo_description, "توضیح SEO")
-    image_alt = _validate_editorial_metadata(image_alt, "متن جایگزین تصویر")
+    if seo_description is not _FIELD_UNSET:
+        seo_description = _validate_editorial_metadata(seo_description, "توضیح SEO")
+    if image_alt is not _FIELD_UNSET:
+        image_alt = _validate_editorial_metadata(image_alt, "متن جایگزین تصویر")
     image = str(image)[:2000] if image else None
     if not title or not body:
         raise ContentValidationError("عنوان و متن محتوا الزامی است")
