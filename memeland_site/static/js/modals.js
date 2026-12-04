@@ -635,6 +635,7 @@ const Modals = {
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
+    this.updateArticleSeoPreview();
   },
 
 
@@ -681,6 +682,7 @@ const Modals = {
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
+    this.updateArticleSeoPreview(article.id);
   },
 
   submitEditArticle(articleId) {
