@@ -101,7 +101,7 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             check("stale editor receives HTTP 409 without overwriting newer content",
-                  conflict.status == 409 and (await content.get_item("articles", draft["id"]))["title"] == "نسخه دوم")
+                  conflict.status == 409 and content.get_item("articles", draft["id"])["title"] == "نسخه دوم")
 
             versions_resp = await client.get(
                 f"/site/content/articles/{draft['id']}/versions", headers=admin_headers
