@@ -10,7 +10,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from aiohttp import web
@@ -277,7 +277,7 @@ async def handle_article_page(request: web.Request) -> web.Response:
 
     base = _site_base()
     path = _article_path(article_id, item.get("slug"))
-    requested_slug = request.match_info.get("slug")
+    requested_slug = unquote(request.match_info.get("slug") or "")
     if item.get("slug") and requested_slug != item.get("slug"):
         raise web.HTTPMovedPermanently(location=path)
     canonical = f"{base}{path}" if base else None
