@@ -267,6 +267,15 @@ async def main_async() -> None:
             )
             check("FAQ blocks without a non-empty answer are rejected", bad_faq.status == 400)
 
+            empty_faq_question = await client.post(
+                "/site/content/articles",
+                json={"title": "FAQ بدون پرسش", "document": {"schema_version": 1,
+                      "blocks": [{"type": "faq", "question": " ", "answer": "پاسخ معتبر"}]}},
+                headers=admin_headers,
+            )
+            check("FAQ blocks without a non-empty question are rejected",
+                  empty_faq_question.status == 400)
+
             oversized_faq_question = await client.post(
                 "/site/content/articles",
                 json={"title": "پرسش طولانی", "document": {"schema_version": 1,
