@@ -46,8 +46,8 @@ def webapp_root_head_tags() -> str:
         "url": canonical,
     }
     return (
-        f'<link rel="canonical" href="{_escape(canonical)}">\\n'
-        f'<meta property="og:url" content="{_escape(canonical)}">\\n'
+        f'<link rel="canonical" href="{_escape(canonical)}">' + "\n"
+        + f'<meta property="og:url" content="{_escape(canonical)}">' + "\n"
         + _json_ld_script(schema)
     )
 
