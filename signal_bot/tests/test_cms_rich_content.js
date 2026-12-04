@@ -60,13 +60,20 @@ const check = (name, condition, detail = '') => {
   const editor = w.document.getElementById('articleBody');
   const seoInput = w.document.getElementById('articleSeoDescription');
   const altInput = w.document.getElementById('articleImageAlt');
-  check('new article form exposes SEO description and image ALT inputs',
-    Boolean(seoInput && altInput && seoInput.maxLength === 300 && altInput.maxLength === 300));
+  const slugInput = w.document.getElementById('articleSlug');
+  check('new article form exposes SEO, ALT and readable slug inputs',
+    Boolean(seoInput && altInput && slugInput && seoInput.maxLength === 300 &&
+      altInput.maxLength === 300 && slugInput.maxLength === 100));
   const titleInput = w.document.getElementById('articleTitle');
   check('new article form includes live search snippet and character counter',
     Boolean(w.document.getElementById('articleSeoPreviewTitle') &&
       w.document.getElementById('articleSeoPreviewDescription') &&
       w.document.getElementById('articleSeoDescriptionCounter')));
+  slugInput.value = 'custom-article-slug';
+  w.Modals.updateArticleSeoPreview();
+  check('create preview includes the entered readable slug without a guessed hostname',
+    w.document.getElementById('articleSeoPreviewSite').textContent ===
+      '/academy/articles/{شناسه پس از ذخیره}/custom-article-slug');
   titleInput.value = '<svg onload=alert(1)>عنوان</svg>';
   seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
   editor.value = 'متن خلاصه برای زمانی که SEO description خالی باشد';
@@ -90,27 +97,32 @@ const check = (name, condition, detail = '') => {
   titleInput.value = 'مقالهٔ آزمایشی';
   seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
   altInput.value = 'نمودار نمونهٔ آموزشی';
+  slugInput.value = 'custom-article-slug';
   editor.value = 'مرحله اول\nمرحله دوم';
   await w.Modals._submitNewArticle_impl();
   const createRequest = requests.find(item => item.method === 'POST' && item.url === '/site/content/articles');
   check('create form submits SEO description and image ALT to the API',
     createRequest && createRequest.body.seo_description === seoInput.value &&
-    createRequest.body.image_alt === altInput.value);
+    createRequest.body.image_alt === altInput.value &&
+    createRequest.body.slug === slugInput.value);
 
   w.App.state.articles = [{
     id: 42, title: 'مقالهٔ ویرایشی', body: 'متن قبلی', image: null, status: 'published',
-    version: 3, seo_description: 'خلاصهٔ قبلی', image_alt: 'تصویر قبلی'
+    version: 3, seo_description: 'خلاصهٔ قبلی', image_alt: 'تصویر قبلی',
+    slug: 'old-article-slug'
   }];
   w.Modals.openEditArticleModal(42);
   check('edit form restores saved SEO description and image ALT',
     w.document.getElementById('articleSeoDescription').value === 'خلاصهٔ قبلی' &&
-    w.document.getElementById('articleImageAlt').value === 'تصویر قبلی');
+    w.document.getElementById('articleImageAlt').value === 'تصویر قبلی' &&
+    w.document.getElementById('articleSlug').value === 'old-article-slug');
   check('edit form preview uses the stable public article path and saved metadata',
     w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42' &&
     w.document.getElementById('articleSeoPreviewTitle').textContent === 'مقالهٔ ویرایشی' &&
     w.document.getElementById('articleSeoPreviewDescription').textContent === 'خلاصهٔ قبلی');
   w.document.getElementById('articleSeoDescription').value = 'خلاصهٔ ویرایش‌شده';
   w.document.getElementById('articleImageAlt').value = 'تصویر جدید';
+  w.document.getElementById('articleSlug').value = 'new-article-slug';
   w.document.getElementById('articleBody').value = 'متن تازه';
   w.Views.renderAcademy = async () => {};
   w.Views.openArticleReader = () => {};
@@ -118,7 +130,8 @@ const check = (name, condition, detail = '') => {
   const editRequest = requests.find(item => item.method === 'PATCH' && item.url === '/site/content/articles/42');
   check('edit form sends updated editorial metadata with expected version',
     editRequest && editRequest.body.seo_description === 'خلاصهٔ ویرایش‌شده' &&
-    editRequest.body.image_alt === 'تصویر جدید' && editRequest.body.expected_version === 3);
+    editRequest.body.image_alt === 'تصویر جدید' &&
+    editRequest.body.slug === 'new-article-slug' && editRequest.body.expected_version === 3);
 
   w.Modals.openAddArticleModal();
   const editorForToolbar = w.document.getElementById('articleBody');
