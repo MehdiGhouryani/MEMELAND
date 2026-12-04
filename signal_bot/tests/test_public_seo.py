@@ -44,6 +44,7 @@ async def main_async() -> None:
         seo_description="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت.",
         image_alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر",
         slug="old-article-slug",
+        tags=["مدیریت ریسک", "روان‌شناسی معامله‌گری"],
         author_name="تیم مم‌لند <script>alert('author')</script>",
         author_type="Organization",
         sources=[
@@ -123,13 +124,15 @@ async def main_async() -> None:
                       == f"https://www.memeland.example{article_path}"
                   and atom_entries[0].find("atom:link", atom_ns).get("href")
                       == f"https://www.memeland.example{article_path}")
-            check("Atom entry contains title, real timestamps, author and plain-text summary",
+            check("Atom entry contains title, real timestamps, author, summary and topic categories",
                   atom_entries[0].findtext("atom:title", namespaces=atom_ns) == article["title"]
                   and atom_entries[0].findtext("atom:updated", namespaces=atom_ns)
                   and atom_entries[0].findtext("atom:published", namespaces=atom_ns)
                   and atom_entries[0].findtext("atom:author/atom:name", namespaces=atom_ns)
                       == article["author_name"]
-                  and "مدیریت ریسک" in atom_entries[0].findtext("atom:summary", namespaces=atom_ns))
+                  and "مدیریت ریسک" in atom_entries[0].findtext("atom:summary", namespaces=atom_ns)
+                  and {category.get("term") for category in atom_entries[0].findall("atom:category", atom_ns)}
+                      == {"مدیریت ریسک", "روان‌شناسی معامله‌گری"})
             atom_content = atom_entries[0].findtext("atom:content", namespaces=atom_ns) or ""
             check("Atom HTML content retains visible FAQ and escaped user markup",
                   '<details class="article-faq">' in atom_content
@@ -139,6 +142,15 @@ async def main_async() -> None:
                   all(draft["title"] != entry.findtext("atom:title", namespaces=atom_ns)
                       for entry in atom_entries))
 
+            related = content.add_item(
+                "articles", "راهنمای تعیین حد ضرر", "چگونه حد ضرر تعیین کنیم؟",
+                seo_description="روش‌های تعیین حد ضرر و مدیریت ریسک.",
+                tags=["مدیریت ریسک"],
+            )
+            unrelated = content.add_item(
+                "articles", "راهنمای بازارهای دیگر", "موضوعی مستقل",
+                tags=["بازارهای دیگر"],
+            )
             page = await client.get(article_path)
             page_html = await page.text()
             legacy_page = await client.get(
@@ -157,6 +169,20 @@ async def main_async() -> None:
                   f'https://www.memeland.example{article_path}' in page_html
                   and 'property="og:title"' in page_html
                   and 'name="twitter:card"' in page_html)
+            check("article topic tags are visible and included in BlogPosting keywords",
+                  '<ul class="article-tags" aria-label="برچسب‌های موضوعی">' in page_html
+                  and '<span class="article-tag">مدیریت ریسک</span>' in page_html
+                  and '"keywords":["مدیریت ریسک","روان‌شناسی معامله‌گری"]' in page_html)
+            related_path = f"/academy/articles/{related['id']}/{quote(related['slug'], safe='-')}"
+            unrelated_path = f"/academy/articles/{unrelated['id']}/{quote(unrelated['slug'], safe='-')}"
+            related_section_start = page_html.find('<section class="related-articles"')
+            related_section_end = page_html.find("</section>", related_section_start)
+            related_section = page_html[related_section_start:related_section_end] if related_section_start >= 0 else ""
+            check("related articles are linked by shared tags and unrelated articles are excluded",
+                  f'href="{related_path}"' in related_section
+                  and related["title"] in related_section
+                  and unrelated_path not in related_section
+                  and unrelated["title"] not in related_section)
             check("custom SEO description is used instead of body excerpt",
                   'name="description" content="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت."' in page_html
                   and '"description":"راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت."' in page_html)
