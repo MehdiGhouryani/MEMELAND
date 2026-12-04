@@ -546,6 +546,49 @@ const Modals = {
     }
   },
 
+  _articleSeoSnippetPreviewHtml(articleId = null) {
+    return [
+      '<section class="article-seo-snippet" aria-label="پیش‌نمایش تقریبی نتیجه جست‌وجو">',
+      '<div class="article-seo-snippet__header"><strong>پیش‌نمایش نتیجهٔ جست‌وجو</strong><span>تقریبی</span></div>',
+      '<div class="article-seo-snippet__result">',
+      '<div id="articleSeoPreviewSite" class="article-seo-snippet__site">آدرس صفحهٔ عمومی</div>',
+      '<div id="articleSeoPreviewTitle" class="article-seo-snippet__title">عنوان مقاله</div>',
+      '<div id="articleSeoPreviewDescription" class="article-seo-snippet__description">خلاصهٔ مقاله اینجا نمایش داده می‌شود.</div>',
+      '</div>',
+      '<div class="article-seo-snippet__footer">',
+      '<span id="articleSeoDescriptionCounter">۰ از ۳۰۰ نویسه</span>',
+      '<span>گوگل ممکن است snippet دیگری انتخاب کند.</span>',
+      '</div>',
+      '</section>'
+    ].join('');
+  },
+
+  updateArticleSeoPreview(articleId = null) {
+    const title = document.getElementById('articleTitle')?.value?.trim() || '';
+    const description = document.getElementById('articleSeoDescription')?.value?.trim() || '';
+    const body = document.getElementById('articleBody')?.value || '';
+    const fallback = body.replace(/\s+/g, ' ').trim().slice(0, 160);
+    const titleNode = document.getElementById('articleSeoPreviewTitle');
+    const descriptionNode = document.getElementById('articleSeoPreviewDescription');
+    const siteNode = document.getElementById('articleSeoPreviewSite');
+    const counter = document.getElementById('articleSeoDescriptionCounter');
+
+    if (titleNode) titleNode.textContent = title || 'عنوان مقاله';
+    if (descriptionNode) {
+      descriptionNode.textContent = description || fallback || 'خلاصهٔ مقاله اینجا نمایش داده می‌شود.';
+    }
+    if (siteNode) {
+      siteNode.textContent = articleId
+        ? '/academy/articles/' + Number(articleId)
+        : '/academy/articles/{شناسه پس از ذخیره}';
+    }
+    if (counter) {
+      const length = String(document.getElementById('articleSeoDescription')?.value || '').length;
+      counter.textContent = length.toLocaleString('fa-IR') + ' از ۳۰۰ نویسه';
+      counter.classList.toggle('is-near-limit', length >= 270);
+    }
+  },
+
   openAddArticleModal() {
     this.haptic('selection');
 
@@ -553,12 +596,13 @@ const Modals = {
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
         <label>عنوان مقاله:</label>
-        <input id="articleTitle" maxlength="300" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+        <input id="articleTitle" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
       </div>
       <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
+        ${this._articleSeoSnippetPreviewHtml()}
       </div>
       <div class="field">
         <label>تصویر شاخص مقاله:</label>
@@ -571,7 +615,7 @@ const Modals = {
       <div class="field">
         <label>متن کامل مقاله:</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="7" maxlength="60000" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
+        <textarea id="articleBody" rows="7" maxlength="60000" oninput="Modals.updateArticleSeoPreview()" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت محتوا:</label>
@@ -591,6 +635,7 @@ const Modals = {
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
+    this.updateArticleSeoPreview();
   },
 
 
@@ -603,12 +648,13 @@ const Modals = {
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
         <label for="articleTitle">عنوان مقاله:</label>
-        <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300">
+        <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">
       </div>
       <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300">${escapeHtml(article.seo_description || '')}</textarea>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(article.seo_description || '')}</textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
+        ${this._articleSeoSnippetPreviewHtml(article.id)}
       </div>
       <div class="field">
         <label>تصویر شاخص:</label>
@@ -621,7 +667,7 @@ const Modals = {
       <div class="field">
         <label for="articleBody">متن کامل:</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
+        <textarea id="articleBody" rows="8" maxlength="60000" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت:</label>
@@ -636,6 +682,7 @@ const Modals = {
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
+    this.updateArticleSeoPreview(article.id);
   },
 
   submitEditArticle(articleId) {
