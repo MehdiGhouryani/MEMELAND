@@ -1287,3 +1287,19 @@ details.form-more[open] > summary::after { content: '▴'; }
   line-height: 1.6;
 }
 #articleSeoDescriptionCounter.is-near-limit { color: var(--gold); }
+
+.article-source-history {
+  margin: 8px 0 12px;
+  padding-inline-start: 22px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.8;
+}
+.article-source-history li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.article-source-history span[dir="ltr"] {
+  font-size: 9px;
+  font-family: 'JetBrains Mono', monospace;
+}
