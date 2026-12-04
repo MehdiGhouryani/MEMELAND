@@ -568,7 +568,7 @@ body {
   padding: 9px 12px;
   border-inline-start: 3px solid var(--accent);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--bg-surface);
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
