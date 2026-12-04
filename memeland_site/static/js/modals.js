@@ -412,6 +412,8 @@ const Modals = {
     let paragraph = [];
     let listItems = [];
     let listOrdered = false;
+    let faqQuestion = null;
+    let faqAnswer = null;
 
     const flushParagraph = () => {
       const text = paragraph.join('\n').trim();
@@ -423,24 +425,65 @@ const Modals = {
       listItems = [];
     };
     const flushText = () => { flushParagraph(); flushList(); };
+    const flushFaq = () => {
+      if (!faqQuestion) return;
+      if (faqAnswer && faqAnswer.trim()) {
+        blocks.push({ type: 'faq', question: faqQuestion.trim(), answer: faqAnswer.trim() });
+      } else {
+        blocks.push({ type: 'paragraph', text: 'پرسش: ' + faqQuestion.trim() });
+      }
+      faqQuestion = null;
+      faqAnswer = null;
+    };
 
     for (const rawLine of lines) {
       const line = rawLine.trim();
-      if (!line) { flushText(); continue; }
+      if (!line) {
+        flushFaq();
+        flushText();
+        continue;
+      }
+
+      const faqQ = line.match(/^(?:پرسش|سوال|سؤال|Q)\s*[:：]\s*(.+)$/i);
+      const faqA = line.match(/^(?:پاسخ|جواب|A)\s*[:：]\s*(.+)$/i);
+      if (faqQ) {
+        flushFaq();
+        flushText();
+        faqQuestion = faqQ[1].trim();
+        faqAnswer = '';
+        continue;
+      }
+      if (faqA && faqQuestion && !faqAnswer) {
+        faqAnswer = faqA[1].trim();
+        continue;
+      }
 
       const heading = line.match(/^(#{2,3})\s+(.+)$/);
+      const bullet = line.match(/^[-*]\s+(.+)$/);
+      const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+      const quote = line.startsWith('> ');
+      if (faqQuestion) {
+        if (faqAnswer && !heading && !bullet && !numbered && !quote) {
+          faqAnswer += '\n' + rawLine;
+          continue;
+        }
+        if (!faqAnswer && !heading && !bullet && !numbered && !quote) {
+          faqAnswer = rawLine.trim();
+          continue;
+        }
+        flushFaq();
+      }
+
       if (heading) {
         flushText();
         blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
         continue;
       }
-      if (line.startsWith('> ')) {
+      if (quote) {
         flushText();
         blocks.push({ type: 'quote', text: line.slice(2).trim() });
         continue;
       }
-      const bullet = line.match(/^[-*]\s+(.+)$/);
-      const numbered = line.match(/^\d+[.)]\s+(.+)$/);
       if (bullet || numbered) {
         flushParagraph();
         const ordered = Boolean(numbered);
@@ -452,6 +495,7 @@ const Modals = {
       flushList();
       paragraph.push(rawLine);
     }
+    flushFaq();
     flushText();
     return { schema_version: 1, blocks };
   },
@@ -464,6 +508,7 @@ const Modals = {
       if (!block || typeof block !== 'object') return '';
       if (block.type === 'heading') return '#'.repeat(block.level === 3 ? 3 : 2) + ' ' + (block.text || '');
       if (block.type === 'quote') return '> ' + (block.text || '');
+      if (block.type === 'faq') return 'پرسش: ' + (block.question || '') + '\nپاسخ: ' + (block.answer || '');
       if (block.type === 'list') {
         return (Array.isArray(block.items) ? block.items : []).map((item, index) =>
           block.ordered ? (index + 1) + '. ' + item : '- ' + item).join('\n');
