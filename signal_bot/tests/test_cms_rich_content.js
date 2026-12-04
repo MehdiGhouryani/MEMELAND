@@ -11,7 +11,7 @@ const check = (name, condition, detail = '') => {
 };
 
 (async () => {
-  const { w } = await createApp();
+  const { w, requests } = await createApp();
   await settle();
 
   const source = [
