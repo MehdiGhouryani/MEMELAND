@@ -39,6 +39,8 @@ async def main_async() -> None:
         "راهنمای مدیریت ریسک",
         "",
         image="https://cdn.example.test/articles/risk-cover.webp",
+        seo_description="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت.",
+        image_alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر",
         document={
             "schema_version": 1,
             "blocks": [
@@ -91,6 +93,12 @@ async def main_async() -> None:
                   f'https://www.memeland.example/academy/articles/{article["id"]}' in page_html
                   and 'property="og:title"' in page_html
                   and 'name="twitter:card"' in page_html)
+            check("custom SEO description is used instead of body excerpt",
+                  'name="description" content="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت."' in page_html
+                  and '"description":"راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت."' in page_html)
+            check("custom image ALT is used in social metadata and visible image",
+                  'property="og:image:alt" content="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر"' in page_html
+                  and 'alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر"' in page_html)
             check("article JSON-LD contains BlogPosting and publication dates",
                   '"@type":"BlogPosting"' in page_html
                   and '"datePublished":' in page_html
