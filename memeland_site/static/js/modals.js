@@ -446,6 +446,7 @@ const Modals = {
 
       const faqQ = line.match(/^(?:پرسش|سوال|سؤال|Q)\s*[:：]\s*(.+)$/i);
       const faqA = line.match(/^(?:پاسخ|جواب|A)\s*[:：]\s*(.+)$/i);
+      const faqAEmpty = line.match(/^(?:پاسخ|جواب|A)\s*[:：]\s*$/i);
       if (faqQ) {
         flushFaq();
         flushText();
@@ -455,6 +456,9 @@ const Modals = {
       }
       if (faqA && faqQuestion && !faqAnswer) {
         faqAnswer = faqA[1].trim();
+        continue;
+      }
+      if (faqAEmpty && faqQuestion && !faqAnswer) {
         continue;
       }
 
