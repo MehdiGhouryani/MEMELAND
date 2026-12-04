@@ -565,7 +565,8 @@ const Modals = {
 
   _articleSlugPreview(value) {
     return String(value || '').normalize('NFKC').toLowerCase()
-      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
+      .replace(/[يى]/g, 'ی').replace(/[كۀة]/g, 'ه')
+      .replace(/\p{M}/gu, '')
       .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-+|-+$/g, '').slice(0, 100) || 'article';
   },
@@ -575,7 +576,7 @@ const Modals = {
     const description = document.getElementById('articleSeoDescription')?.value?.trim() || '';
     const body = document.getElementById('articleBody')?.value || '';
     const slugInput = document.getElementById('articleSlug')?.value?.trim() || '';
-    const previewSlug = slugInput || this._articleSlugPreview(title);
+    const previewSlug = slugInput || (title ? this._articleSlugPreview(title) : '');
     const fallback = body.replace(/\s+/g, ' ').trim().slice(0, 160);
     const titleNode = document.getElementById('articleSeoPreviewTitle');
     const descriptionNode = document.getElementById('articleSeoPreviewDescription');
