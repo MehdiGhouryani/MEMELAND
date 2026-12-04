@@ -35,11 +35,16 @@ def _site_base() -> str:
 
 
 def webapp_root_head_tags() -> str:
-    """Canonical and WebSite metadata for the Telegram app shell."""
+    """Canonical, WebSite and feed discovery metadata for the app shell."""
     base = _site_base()
     if not base:
         return ""
     canonical = base + "/"
+    feed_url = base + "/academy/feed.xml" if _academy_enabled() else None
+    feed_tag = (
+        f'<link rel="alternate" type="application/atom+xml" title="آکادمی MEMELAND" href="{_escape(feed_url)}">'
+        if feed_url else ""
+    )
     schema = {
         "@context": "https://schema.org",
         "@type": "WebSite",
@@ -51,6 +56,7 @@ def webapp_root_head_tags() -> str:
     return (
         f'<link rel="canonical" href="{_escape(canonical)}">' + "\n"
         + f'<meta property="og:url" content="{_escape(canonical)}">' + "\n"
+        + feed_tag + "\n"
         + _json_ld_script(schema)
     )
 
@@ -95,6 +101,23 @@ def _description(item: dict) -> str:
     if len(plain) > 160:
         return plain[:157].rstrip() + "…"
     return plain or str(item.get("title") or "مقاله آموزشی در آکادمی مم‌لند")
+
+
+def _atom_datetime(value) -> str | None:
+    normalized = _iso_datetime(value)
+    if not normalized:
+        return None
+    try:
+        parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _xml_attr(value) -> str:
+    return xml_escape(str(value or ""), {'"': "&quot;", "'": "&apos;"})
 
 
 def _image_url(value, base: str) -> str | None:
@@ -162,9 +185,14 @@ def _json_ld_script(payload: dict) -> str:
 
 
 def _head(*, title: str, description: str, canonical: str | None,
-          image: str | None, json_ld: dict | None, image_alt: str | None = None) -> str:
+          image: str | None, json_ld: dict | None, image_alt: str | None = None,
+          feed_url: str | None = "/academy/feed.xml") -> str:
     canonical_tag = f'<link rel="canonical" href="{_escape(canonical)}">' if canonical else ""
     canonical_og = f'<meta property="og:url" content="{_escape(canonical)}">' if canonical else ""
+    feed_tag = (
+        f'<link rel="alternate" type="application/atom+xml" title="آکادمی MEMELAND" href="{_escape(feed_url)}">'
+        if feed_url else ""
+    )
     image_og = (
         f'<meta property="og:image" content="{_escape(image)}">' + "\n"
         + f'<meta property="og:image:alt" content="{_escape(image_alt or title)}">' + "\n"
@@ -182,6 +210,7 @@ def _head(*, title: str, description: str, canonical: str | None,
 <meta name="description" content="{_escape(description)}">
 <meta name="robots" content="index,follow,max-image-preview:large">
 {canonical_tag}
+{feed_tag}
 <meta property="og:type" content="article">
 <meta property="og:locale" content="fa_IR">
 <meta property="og:site_name" content="MEMELAND">
@@ -379,6 +408,102 @@ async def handle_article_page(request: web.Request) -> web.Response:
     return _html_response(body)
 
 
+async def handle_atom_feed(_request: web.Request) -> web.Response:
+    """Atom 1.0 feed of published academy articles only."""
+    if not _academy_enabled():
+        raise web.HTTPNotFound()
+
+    base = _site_base()
+    feed_url = f"{base}/academy/feed.xml" if base else None
+    feed_id = feed_url or "urn:memeland:feed:academy"
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    items = content.list_items("articles")
+    entries = []
+    for item in items:
+        try:
+            item_id = int(item["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        path = _article_path(item_id, item.get("slug"))
+        article_url = f"{base}{path}" if base else None
+        updated = (
+            _atom_datetime(item.get("updated_at"))
+            or _atom_datetime(item.get("published_at"))
+            or _atom_datetime(item.get("created_at"))
+            or now
+        )
+        published = _atom_datetime(item.get("published_at"))
+        title = str(item.get("title") or "مقاله آموزشی")
+        parts = [
+            "<entry>",
+            f"<id>{xml_escape(article_url or f'urn:memeland:article:{item_id}')}</id>",
+            f"<title type=\"text\">{xml_escape(title)}</title>",
+            f"<updated>{xml_escape(updated)}</updated>",
+        ]
+        if article_url:
+            parts.append(
+                f'<link rel="alternate" type="text/html" href="{_xml_attr(article_url)}"/>'
+            )
+        if published:
+            parts.append(f"<published>{xml_escape(published)}</published>")
+        parts.append(f"<summary type=\"text\">{xml_escape(_description(item))}</summary>")
+
+        author_name = str(item.get("author_name") or "").strip()
+        if author_name:
+            parts.append(f"<author><name>{xml_escape(author_name)}</name></author>")
+
+        content_html = _render_document(item)
+        sources = item.get("sources") if isinstance(item.get("sources"), list) else []
+        source_rows = []
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            label, url = source.get("label"), source.get("url")
+            if not isinstance(label, str) or not isinstance(url, str) or not url.startswith("https://"):
+                continue
+            source_rows.append(
+                f'<li><a href="{_escape(url)}" rel="noopener noreferrer">{_escape(label)}</a></li>'
+            )
+        if source_rows:
+            content_html += (
+                '<section><h2>منابع و مراجع</h2><ol>'
+                + "".join(source_rows)
+                + "</ol></section>"
+            )
+        parts.append(f'<content type="html">{xml_escape(content_html)}</content>')
+        parts.append("</entry>")
+        entries.append((updated, "".join(parts)))
+
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    feed_updated = max((updated for updated, _ in entries), default=now)
+    feed_parts = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="fa">',
+        f"<id>{xml_escape(feed_id)}</id>",
+        "<title>آکادمی MEMELAND</title>",
+        "<subtitle>مقالات آموزشی و راهنماهای کاربردی در آکادمی مم‌لند</subtitle>",
+        f"<updated>{xml_escape(feed_updated)}</updated>",
+    ]
+    if feed_url:
+        feed_parts.extend([
+            f'<link rel="self" type="application/atom+xml" href="{_xml_attr(feed_url)}"/>',
+            f'<link rel="alternate" type="text/html" href="{_xml_attr(base + "/academy")}"/>',
+        ])
+    feed_parts.extend(entry for _, entry in entries)
+    feed_parts.append("</feed>")
+    xml = "".join(feed_parts)
+    return web.Response(
+        text=xml,
+        content_type="application/atom+xml",
+        charset="utf-8",
+        headers={
+            "Cache-Control": "public, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Language": "fa",
+        },
+    )
+
+
 async def handle_robots(_request: web.Request) -> web.Response:
     base = _site_base()
     lines = [
@@ -453,6 +578,7 @@ async def handle_sitemap(request: web.Request) -> web.Response:
 def register(app: web.Application) -> None:
     app.router.add_get("/robots.txt", handle_robots)
     app.router.add_get("/sitemap.xml", handle_sitemap)
+    app.router.add_get("/academy/feed.xml", handle_atom_feed)
     app.router.add_get("/academy", handle_academy_index)
     app.router.add_get(r"/academy/articles/{item_id:\d+}/{slug}", handle_article_page)
     app.router.add_get(r"/academy/articles/{item_id:\d+}", handle_article_page)
