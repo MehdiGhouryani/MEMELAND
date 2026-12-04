@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from signal_bot.site import content, db as site_db, routes
+from signal_bot.services import announce
 
 
 def check(name: str, condition: bool) -> None:
@@ -56,6 +57,17 @@ async def main_async() -> None:
             draft = (await draft_resp.json())["item"]
             check("draft starts at version 1 and remains unpublished",
                   draft["status"] == "draft" and draft["version"] == 1 and not draft["published_at"])
+            check("drafts cannot enter the article broadcast queue",
+                  announce.announce_article(draft["id"])["status"] == "not-published")
+            check("drafts cannot be marked as announced",
+                  content.mark_announced(draft["id"]) is False)
+
+            guest_create = await client.post(
+                "/site/content/articles",
+                json={"title": "غیرمجاز", "body": "نباید ذخیره شود", "status": "draft"},
+                headers=guest_headers,
+            )
+            check("anonymous users cannot create drafts", guest_create.status == 403)
 
             public = await client.get("/site/content/articles", headers=guest_headers)
             public_items = await public.json()
@@ -140,6 +152,10 @@ async def main_async() -> None:
             finally:
                 integrity.close()
             check("SQLite integrity and revision FK remain valid", result == "ok" and version_count == 3)
+            content.init_table()
+            repeated = content.list_versions("articles", draft["id"])
+            check("schema upgrade is idempotent and does not duplicate revisions",
+                  len(repeated) == 3)
 
         resources = [resource.canonical for resource in app.router.resources()]
         check("all lifecycle endpoints are registered",
