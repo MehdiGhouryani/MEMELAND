@@ -10,7 +10,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from aiohttp import web
@@ -65,6 +65,13 @@ def _academy_enabled() -> bool:
 
 def _escape(value) -> str:
     return html.escape(str(value or ""), quote=True)
+
+
+def _article_path(item_id, slug=None) -> str:
+    path = f"/academy/articles/{int(item_id)}"
+    if slug:
+        path += "/" + quote(str(slug), safe="-")
+    return path
 
 
 def _iso_datetime(value) -> str | None:
@@ -205,12 +212,13 @@ async def handle_academy_index(_request: web.Request) -> web.Response:
     cards = []
     list_items = []
     for position, item in enumerate(items, start=1):
-        item_url = f"{base}/academy/articles/{int(item['id'])}" if base else None
-        link = f'<a href="/academy/articles/{int(item["id"])}">{_escape(item.get("title"))}</a>'
+        article_path = _article_path(item["id"], item.get("slug"))
+        item_url = f"{base}{article_path}" if base else None
+        link = f'<a href="{_escape(article_path)}">{_escape(item.get("title"))}</a>'
         cards.append(
             f'<article class="academy-card"><h2>{link}</h2>'
             f'<p>{_escape(_description(item))}</p>'
-            f'<a class="read-link" href="/academy/articles/{int(item["id"])}">مطالعه مقاله</a></article>'
+            f'<a class="read-link" href="{_escape(article_path)}">مطالعه مقاله</a></article>'
         )
         if item_url:
             list_items.append({
@@ -268,7 +276,10 @@ async def handle_article_page(request: web.Request) -> web.Response:
         raise web.HTTPNotFound()
 
     base = _site_base()
-    path = f"/academy/articles/{article_id}"
+    path = _article_path(article_id, item.get("slug"))
+    requested_slug = unquote(request.match_info.get("slug") or "")
+    if item.get("slug") and requested_slug != item.get("slug"):
+        raise web.HTTPMovedPermanently(location=path)
     canonical = f"{base}{path}" if base else None
     title_text = str(item.get("title") or "مقاله آموزشی")
     page_title = f"{title_text} | آکادمی MEMELAND"
@@ -377,7 +388,7 @@ async def handle_sitemap(request: web.Request) -> web.Response:
             except (KeyError, TypeError, ValueError):
                 continue
             lastmod = _iso_datetime(item.get("updated_at"))
-            urls.append((f"{base}/academy/articles/{item_id}", lastmod))
+            urls.append((f"{base}{_article_path(item_id, item.get('slug'))}", lastmod))
 
     entries = []
     for loc, lastmod in urls:
@@ -401,4 +412,5 @@ def register(app: web.Application) -> None:
     app.router.add_get("/robots.txt", handle_robots)
     app.router.add_get("/sitemap.xml", handle_sitemap)
     app.router.add_get("/academy", handle_academy_index)
+    app.router.add_get(r"/academy/articles/{item_id:\d+}/{slug}", handle_article_page)
     app.router.add_get(r"/academy/articles/{item_id:\d+}", handle_article_page)

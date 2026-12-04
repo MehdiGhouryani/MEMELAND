@@ -563,10 +563,20 @@ const Modals = {
     ].join('');
   },
 
+  _articleSlugPreview(value) {
+    return String(value || '').normalize('NFKC').toLowerCase()
+      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه')
+      .replace(/\p{M}/gu, '')
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '').slice(0, 100) || 'article';
+  },
+
   updateArticleSeoPreview(articleId = null) {
     const title = document.getElementById('articleTitle')?.value?.trim() || '';
     const description = document.getElementById('articleSeoDescription')?.value?.trim() || '';
     const body = document.getElementById('articleBody')?.value || '';
+    const slugInput = document.getElementById('articleSlug')?.value?.trim() || '';
+    const previewSlug = slugInput || (title ? this._articleSlugPreview(title) : '');
     const fallback = body.replace(/\s+/g, ' ').trim().slice(0, 160);
     const titleNode = document.getElementById('articleSeoPreviewTitle');
     const descriptionNode = document.getElementById('articleSeoPreviewDescription');
@@ -578,9 +588,10 @@ const Modals = {
       descriptionNode.textContent = description || fallback || 'خلاصهٔ مقاله اینجا نمایش داده می‌شود.';
     }
     if (siteNode) {
+      const slugPath = previewSlug ? '/' + encodeURIComponent(previewSlug) : '';
       siteNode.textContent = articleId
-        ? '/academy/articles/' + Number(articleId)
-        : '/academy/articles/{شناسه پس از ذخیره}';
+        ? '/academy/articles/' + Number(articleId) + slugPath
+        : '/academy/articles/{شناسه پس از ذخیره}' + slugPath;
     }
     if (counter) {
       const length = String(document.getElementById('articleSeoDescription')?.value || '').length;
@@ -597,6 +608,11 @@ const Modals = {
       <div class="field">
         <label>عنوان مقاله:</label>
         <input id="articleTitle" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+      </div>
+      <div class="field">
+        <label for="articleSlug">نشانی خوانای مقاله (Slug)</label>
+        <input id="articleSlug" maxlength="100" oninput="Modals.updateArticleSeoPreview()" placeholder="خالی بگذارید تا از عنوان ساخته شود">
+        <small class="article-editor-help">حروف فارسی و لاتین، عدد و خط تیره مجاز است. نشانی پس از انتشار با تغییر عنوان خودکار عوض نمی‌شود.</small>
       </div>
       <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
@@ -651,6 +667,11 @@ const Modals = {
         <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">
       </div>
       <div class="field">
+        <label for="articleSlug">نشانی خوانای مقاله (Slug)</label>
+        <input id="articleSlug" value="${escapeHtml(article.slug || '')}" maxlength="100" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})" placeholder="نشانی یکتا">
+        <small class="article-editor-help">برای حفظ نشانی فعلی، مقدار را تغییر ندهید. نشانی قبلی خودکار به نشانی جدید هدایت می‌شود.</small>
+      </div>
+      <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
         <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(article.seo_description || '')}</textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
@@ -697,6 +718,7 @@ const Modals = {
     const image = document.getElementById('articleHeaderImg')?.value || null;
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
+    const slug = document.getElementById('articleSlug')?.value.trim() || '';
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
 
@@ -710,7 +732,7 @@ const Modals = {
         method: 'PATCH', headers,
         body: JSON.stringify({
           title, body, document: documentModel, image, status,
-          seo_description: seoDescription, image_alt: imageAlt,
+          seo_description: seoDescription, image_alt: imageAlt, slug,
           expected_version: expectedVersion
         })
       });
@@ -789,6 +811,7 @@ const Modals = {
                 <span style="display:block;font-size:10px;color:var(--text-muted);font-weight:400;margin-top:4px;">${escapeHtml(item.created_at || '')}</span>
               </summary>
               <h4 style="margin:12px 0 6px;">${escapeHtml(item.title || '')}</h4>
+              ${item.slug ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>Slug:</b> <span dir="ltr">${escapeHtml(item.slug)}</span></p>` : ''}
               ${item.seo_description ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>توضیح SEO:</b> ${escapeHtml(item.seo_description)}</p>` : ''}
               ${item.image_alt ? `<p style="font-size:11px;line-height:1.8;color:var(--text-muted);"><b>متن ALT:</b> ${escapeHtml(item.image_alt)}</p>` : ''}
               <div class="article-reader-body">${Views.renderArticleContent(item.document, item.body || '')}</div>
@@ -814,6 +837,7 @@ const Modals = {
     const image = document.getElementById('articleHeaderImg').value || null;
     const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
     const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
+    const slug = document.getElementById('articleSlug')?.value.trim() || '';
     const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
@@ -839,6 +863,7 @@ const Modals = {
       image: image,
       seo_description: seoDescription,
       image_alt: imageAlt,
+      slug: slug || null,
       status: status,
       init_data: initData,
       telegram_id: telegramId
