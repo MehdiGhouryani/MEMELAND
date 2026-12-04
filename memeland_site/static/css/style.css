@@ -1334,3 +1334,32 @@ details.form-more[open] > summary::after { content: '▴'; }
   overflow-wrap: anywhere;
 }
 .article-reader-sources a { color: var(--accent-light); text-decoration: underline; }
+
+.article-reader-body .article-faq {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: clip;
+}
+.article-reader-body .article-faq summary {
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.8;
+  cursor: pointer;
+}
+.article-reader-body .article-faq summary::marker { color: var(--accent-light); }
+.article-reader-body .article-faq summary:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -3px;
+}
+.article-reader-body .article-faq-answer {
+  padding: 0 12px 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
