@@ -6,6 +6,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote
 from unittest.mock import patch
@@ -89,6 +90,9 @@ async def main_async() -> None:
                   '<link rel="canonical" href="https://www.memeland.example/">' in root_html
                   and '"@type":"WebSite"' in root_html
                   and "<!-- SEO_HEAD_TAGS -->" not in root_html)
+            check("app shell advertises the public academy Atom feed",
+                  'type="application/atom+xml"' in root_html
+                  and 'href="https://www.memeland.example/academy/feed.xml"' in root_html)
 
             academy = await client.get("/academy")
             academy_html = await academy.text()
@@ -101,6 +105,39 @@ async def main_async() -> None:
                   '<link rel="canonical" href="https://www.memeland.example/academy">' in academy_html)
             check("academy page has CollectionPage structured data",
                   '"@type":"CollectionPage"' in academy_html)
+            check("academy page advertises its Atom feed",
+                  'type="application/atom+xml"' in academy_html
+                  and 'href="/academy/feed.xml"' in academy_html)
+
+            feed = await client.get("/academy/feed.xml")
+            feed_text = await feed.text()
+            atom = ET.fromstring(feed_text)
+            atom_ns = {"atom": "http://www.w3.org/2005/Atom"}
+            atom_entries = atom.findall("atom:entry", atom_ns)
+            check("Atom endpoint returns well-formed Atom 1.0 XML",
+                  feed.status == 200 and feed.content_type == "application/atom+xml"
+                  and atom.tag == "{http://www.w3.org/2005/Atom}feed")
+            check("Atom feed contains only the published article with canonical ID and URL",
+                  len(atom_entries) == 1
+                  and atom_entries[0].findtext("atom:id", namespaces=atom_ns)
+                      == f"https://www.memeland.example{article_path}"
+                  and atom_entries[0].find("atom:link", atom_ns).get("href")
+                      == f"https://www.memeland.example{article_path}")
+            check("Atom entry contains title, real timestamps, author and plain-text summary",
+                  atom_entries[0].findtext("atom:title", namespaces=atom_ns) == article["title"]
+                  and atom_entries[0].findtext("atom:updated", namespaces=atom_ns)
+                  and atom_entries[0].findtext("atom:published", namespaces=atom_ns)
+                  and atom_entries[0].findtext("atom:author/atom:name", namespaces=atom_ns)
+                      == article["author_name"]
+                  and "مدیریت ریسک" in atom_entries[0].findtext("atom:summary", namespaces=atom_ns))
+            atom_content = atom_entries[0].findtext("atom:content", namespaces=atom_ns) or ""
+            check("Atom HTML content retains visible FAQ and escaped user markup",
+                  '<details class="article-faq">' in atom_content
+                  and '&lt;script&gt;' in atom_content
+                  and "<script>alert('x')</script>" not in atom_content)
+            check("Atom feed does not include draft articles",
+                  all(draft["title"] != entry.findtext("atom:title", namespaces=atom_ns)
+                      for entry in atom_entries))
 
             page = await client.get(article_path)
             page_html = await page.text()
@@ -188,14 +225,25 @@ async def main_async() -> None:
                   no_host_sitemap.status == 200 and "<urlset" in no_host_xml
                   and "<loc>" not in no_host_xml
                   and no_host_sitemap.headers.get("X-Robots-Tag") == "noindex")
+            no_host_feed = await client.get("/academy/feed.xml")
+            no_host_atom = ET.fromstring(await no_host_feed.text())
+            check("Atom feed remains valid without SITE_URL and never derives a fake host",
+                  no_host_feed.status == 200
+                  and no_host_atom.findtext("atom:id", namespaces=atom_ns)
+                      == "urn:memeland:feed:academy"
+                  and no_host_feed.url.host == "127.0.0.1"
+                  and all(entry.find("atom:link", atom_ns) is None
+                          for entry in no_host_atom.findall("atom:entry", atom_ns)))
 
         with patch("signal_bot.site.seo.feature_controls.is_enabled", return_value=False):
             disabled_page = await client.get(article_path)
             disabled_sitemap = await client.get("/sitemap.xml")
             disabled_listing = await client.get("/academy")
+            disabled_feed = await client.get("/academy/feed.xml")
             sitemap_xml = await disabled_sitemap.text()
-            check("disabled academy feature hides public article and listing",
-                  disabled_page.status == 404 and disabled_listing.status == 404)
+            check("disabled academy feature hides public article, listing and Atom feed",
+                  disabled_page.status == 404 and disabled_listing.status == 404
+                  and disabled_feed.status == 404)
             check("disabled academy does not publish academy URLs in sitemap",
                   disabled_sitemap.status == 200 and "/academy" not in sitemap_xml)
     finally:
