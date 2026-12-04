@@ -270,6 +270,27 @@ async def main_async() -> None:
             )
             check("non-HTTPS source URLs are rejected", bad_sources.status == 400)
 
+            duplicate_normalized_sources = await client.post(
+                "/site/content/articles",
+                json={"title": "منابع تکراری", "body": "متن",
+                      "sources": [
+                          {"label": "مرجع اول", "url": "https://EXAMPLE.org"},
+                          {"label": "مرجع دوم", "url": "https://example.org/"},
+                      ]},
+                headers=admin_headers,
+            )
+            check("URLs that normalize to the same HTTPS address are rejected",
+                  duplicate_normalized_sources.status == 400)
+
+            credential_source = await client.post(
+                "/site/content/articles",
+                json={"title": "منبع با اعتبارنامه", "body": "متن",
+                      "sources": [{"label": "مرجع", "url": "https://user:pass@example.org/"}]},
+                headers=admin_headers,
+            )
+            check("source URLs containing embedded credentials are rejected",
+                  credential_source.status == 400)
+
             too_many_sources = await client.post(
                 "/site/content/articles",
                 json={"title": "منابع زیاد", "body": "متن",
@@ -285,6 +306,14 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             check("unknown author schema types are rejected", invalid_author.status == 400)
+
+            long_author = await client.post(
+                "/site/content/articles",
+                json={"title": "نام نویسنده طولانی", "body": "متن",
+                      "author_name": "ن" * 121, "author_type": "Person"},
+                headers=admin_headers,
+            )
+            check("author names above 120 characters are rejected", long_author.status == 400)
 
             unknown = await client.patch(
                 "/site/content/articles/999999",
