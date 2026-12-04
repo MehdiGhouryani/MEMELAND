@@ -105,6 +105,7 @@ async def main_async() -> None:
                     {"type": "paragraph", "text": "متن آموزشی <script>alert('x')</script>"},
                     {"type": "quote", "text": "پیش از معامله برنامه داشته باش"},
                     {"type": "list", "ordered": False, "items": ["ریسک را محدود کن", "تصمیم‌ها را ثبت کن"]},
+                    {"type": "faq", "question": "آیا حد ضرر ضروری است؟", "answer": "بله؛ ریسک هر معامله باید از قبل مشخص باشد."},
                 ],
             }
             update = await client.patch(
@@ -124,7 +125,9 @@ async def main_async() -> None:
             updated = (await update.json())["item"]
             check("successful edit increments version", update.status == 200 and updated["version"] == 2)
             check("structured document is normalized and projects to legacy plain text",
-                  updated["document"] == rich_document and "ریسک را محدود کن" in updated["body"])
+                  updated["document"] == rich_document and "ریسک را محدود کن" in updated["body"]
+                  and "پرسش: آیا حد ضرر ضروری است؟" in updated["body"]
+                  and "پاسخ: بله؛ ریسک هر معامله باید از قبل مشخص باشد." in updated["body"])
             check("editorial metadata and explicit slug are updated with the article revision",
                   updated["seo_description"] == "خلاصهٔ نسخهٔ دوم"
                   and updated["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
@@ -150,8 +153,11 @@ async def main_async() -> None:
             check("version history preserves both immutable snapshots",
                   versions_resp.status == 200 and [x["version"] for x in versions] == [2, 1]
                   and versions[1]["title"] == "پیش‌نویس اول")
-            check("structured document is retained in immutable version history",
-                  versions[0]["document"] == rich_document and versions[1]["document"] is None)
+            check("structured document including FAQ is retained in immutable version history",
+                  versions[0]["document"] == rich_document and versions[0]["document"]["blocks"][-1] == {
+                      "type": "faq", "question": "آیا حد ضرر ضروری است؟",
+                      "answer": "بله؛ ریسک هر معامله باید از قبل مشخص باشد."
+                  } and versions[1]["document"] is None)
             check("each immutable version retains its editorial metadata and slug",
                   versions[0]["seo_description"] == "خلاصهٔ نسخهٔ دوم"
                   and versions[0]["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
@@ -252,6 +258,23 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             check("unknown or HTML-based document blocks are rejected", bad_document.status == 400)
+
+            bad_faq = await client.post(
+                "/site/content/articles",
+                json={"title": "FAQ ناقص", "document": {"schema_version": 1,
+                      "blocks": [{"type": "faq", "question": "پرسش بدون پاسخ", "answer": ""}]}},
+                headers=admin_headers,
+            )
+            check("FAQ blocks without a non-empty answer are rejected", bad_faq.status == 400)
+
+            oversized_faq_question = await client.post(
+                "/site/content/articles",
+                json={"title": "پرسش طولانی", "document": {"schema_version": 1,
+                      "blocks": [{"type": "faq", "question": "پ" * 501, "answer": "پاسخ"}]}},
+                headers=admin_headers,
+            )
+            check("FAQ questions above 500 characters are rejected",
+                  oversized_faq_question.status == 400)
 
             bad_metadata = await client.post(
                 "/site/content/articles",
