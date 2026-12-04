@@ -305,6 +305,18 @@ async def handle_article_page(request: web.Request) -> web.Response:
         schema["dateModified"] = modified
     if image:
         schema["image"] = [image]
+    author_name = str(item.get("author_name") or "").strip()
+    author_type = item.get("author_type") if item.get("author_type") in ("Person", "Organization") else "Organization"
+    sources = item.get("sources") if isinstance(item.get("sources"), list) else []
+    if author_name:
+        schema["author"] = {"@type": author_type, "name": author_name}
+    if sources:
+        schema["citation"] = [
+            {"@type": "CreativeWork", "name": source["label"], "url": source["url"]}
+            for source in sources
+            if isinstance(source, dict) and isinstance(source.get("label"), str)
+            and isinstance(source.get("url"), str) and source["url"].startswith("https://")
+        ]
 
     head = _head(
         title=page_title,
@@ -322,6 +334,28 @@ async def handle_article_page(request: web.Request) -> web.Response:
         f'<p class="article-date"><time datetime="{_escape(published)}">انتشار: {_escape(published[:10])}</time></p>'
         if published else ""
     )
+    author_html = (
+        f'<p class="article-author">نویسنده: <span>{_escape(author_name)}</span></p>'
+        if author_name else ""
+    )
+    source_entries = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        label = source.get("label")
+        url = source.get("url")
+        if not isinstance(label, str) or not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        source_entries.append(
+            f'<li><a href="{_escape(url)}" rel="noopener noreferrer">{_escape(label)}</a></li>'
+        )
+    sources_html = (
+        '<section class="article-sources" aria-labelledby="article-sources-title">'
+        '<h2 id="article-sources-title">منابع و مراجع</h2><ol>'
+        + "".join(source_entries)
+        + '</ol></section>'
+        if source_entries else ""
+    )
     article_html = _render_document(item)
     body = (
         f"{head}<body><main class=\"public-shell\">"
@@ -329,8 +363,8 @@ async def handle_article_page(request: web.Request) -> web.Response:
         f"<a href=\"/\">ورود به وب‌اپ</a></header>"
         f"<article class=\"public-article\"><nav aria-label=\"مسیر صفحه\"><a href=\"/academy\">آکادمی</a>"
         f"<span aria-hidden=\"true\"> / </span><span>{_escape(title_text)}</span></nav>"
-        f"<header class=\"article-heading\"><h1>{_escape(title_text)}</h1>{published_html}</header>"
-        f"{image_html}<div class=\"article-content\">{article_html}</div></article>"
+        f"<header class=\"article-heading\"><h1>{_escape(title_text)}</h1>{published_html}{author_html}</header>"
+        f"{image_html}<div class=\"article-content\">{article_html}</div>{sources_html}</article>"
         f"<footer class=\"public-footer\"><a href=\"/academy\">مقالات بیشتر</a> · "
         f"<a href=\"/\">بازگشت به MEMELAND</a></footer></main></body></html>"
     )
