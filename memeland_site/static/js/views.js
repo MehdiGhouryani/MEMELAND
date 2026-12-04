@@ -766,6 +766,31 @@ const Views = {
     }
   },
 
+  renderArticleContent(documentModel, fallback = '') {
+    const safeText = value => escapeHtml(String(value || '')).replace(/\n/g, '<br>');
+    if (!documentModel || documentModel.schema_version !== 1 || !Array.isArray(documentModel.blocks)) {
+      return safeText(fallback);
+    }
+    return documentModel.blocks.map(block => {
+      if (!block || typeof block !== 'object') return '';
+      if (block.type === 'paragraph') {
+        return '<p>' + safeText(block.text) + '</p>';
+      }
+      if (block.type === 'heading') {
+        const tag = block.level === 3 ? 'h3' : 'h2';
+        return '<' + tag + '>' + safeText(block.text) + '</' + tag + '>';
+      }
+      if (block.type === 'quote') {
+        return '<blockquote>' + safeText(block.text) + '</blockquote>';
+      }
+      if (block.type === 'list' && Array.isArray(block.items)) {
+        const tag = block.ordered === true ? 'ol' : 'ul';
+        return '<' + tag + '>' + block.items.map(item => '<li>' + safeText(item) + '</li>').join('') + '</' + tag + '>';
+      }
+      return '';
+    }).join('');
+  },
+
   openArticleReader(articleId) {
     this.haptic('light');
     const art = (App.state.articles || []).find(item => Number(item.id) === Number(articleId));
@@ -782,7 +807,7 @@ const Views = {
     // HTML) مستقیم به‌عنوان HTML رندر می‌شد. حالا escape می‌شه و فقط خط‌های
     // جدید (که خودمون اضافه می‌کنیم، نه از ورودی کاربر) به <br> تبدیل می‌شن تا
     // ظاهر چندخطی مقاله حفظ بشه.
-    const fullText = escapeHtml(art.body || art.desc || '').replace(/\n/g, '<br>');
+    const fullText = this.renderArticleContent(art.document, art.body || art.desc || '');
     const title = escapeHtml(art.title || 'مقاله آموزشی');
     const dateStr = escapeHtml(art.created_at || '—');
     const statusLabel = art.status === 'draft' ? 'پیش‌نویس' : 'منتشرشده';
