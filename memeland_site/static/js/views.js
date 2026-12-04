@@ -849,6 +849,7 @@ const Views = {
     const currentTagKeys = new Set(tags.map(tagKey));
     const related = (App.state.articles || []).filter(candidate =>
       Number(candidate.id) !== Number(art.id) &&
+      candidate.status === 'published' &&
       Array.isArray(candidate.tags) &&
       candidate.tags.some(tag => currentTagKeys.has(tagKey(tag)))
     ).map(candidate => ({
