@@ -166,6 +166,22 @@ async def main_async() -> None:
             check("legacy create calls still publish by default",
                   content.add_item("articles", "سازگاری", "متن")["status"] == "published")
 
+            legacy_metadata_item = content.add_item(
+                "articles", "ویرایشگر قدیمی", "متن قبلی", status="draft",
+                seo_description="توضیح باید حفظ شود", image_alt="ALT قبلی",
+            )
+            legacy_patch = await client.patch(
+                f"/site/content/articles/{legacy_metadata_item['id']}",
+                json={"title": "ویرایشگر قدیمی", "body": "متن تازه",
+                      "expected_version": 1, "status": "draft"},
+                headers=admin_headers,
+            )
+            legacy_patch_item = (await legacy_patch.json())["item"]
+            check("legacy PATCH requests that omit editorial fields preserve existing metadata",
+                  legacy_patch.status == 200
+                  and legacy_patch_item["seo_description"] == "توضیح باید حفظ شود"
+                  and legacy_patch_item["image_alt"] == "ALT قبلی")
+
             bad_status = await client.post(
                 "/site/content/articles",
                 json={"title": "نامعتبر", "body": "متن", "status": "hidden"},
