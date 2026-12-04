@@ -553,13 +553,20 @@ const Modals = {
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
         <label>عنوان مقاله:</label>
-        <input id="articleTitle" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+        <input id="articleTitle" maxlength="300" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+      </div>
+      <div class="field">
+        <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
+        <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
       </div>
       <div class="field">
         <label>تصویر شاخص مقاله:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg">
         <div id="articleUploadStatus" style="font-size:11px; color:var(--text-muted); margin-top:5px;">فرمت‌های مجاز: JPG, PNG</div>
+        <label for="articleImageAlt" style="margin-top:10px;">متن جایگزین تصویر (ALT)</label>
+        <input id="articleImageAlt" maxlength="300" placeholder="توصیف کوتاه و دقیق تصویر برای دسترس‌پذیری">
       </div>
       <div class="field">
         <label>متن کامل مقاله:</label>
@@ -599,10 +606,17 @@ const Modals = {
         <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300">
       </div>
       <div class="field">
+        <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300">${escapeHtml(article.seo_description || '')}</textarea>
+        <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
+      </div>
+      <div class="field">
         <label>تصویر شاخص:</label>
         <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
         <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
         <div id="articleUploadStatus" style="font-size:11px;color:var(--text-muted);margin-top:5px;">در صورت انتخاب تصویر جدید، تصویر قبلی جایگزین می‌شود.</div>
+        <label for="articleImageAlt" style="margin-top:10px;">متن جایگزین تصویر (ALT)</label>
+        <input id="articleImageAlt" maxlength="300" value="${escapeHtml(article.image_alt || '')}" placeholder="توصیف کوتاه و دقیق تصویر برای دسترس‌پذیری">
       </div>
       <div class="field">
         <label for="articleBody">متن کامل:</label>
@@ -634,6 +648,8 @@ const Modals = {
     const body = document.getElementById('articleBody')?.value.trim() || '';
     const documentModel = this._articleTextToDocument(body);
     const image = document.getElementById('articleHeaderImg')?.value || null;
+    const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
+    const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const status = document.getElementById('articleStatus')?.value || 'draft';
     const expectedVersion = Number(document.getElementById('articleExpectedVersion')?.value);
 
@@ -645,7 +661,11 @@ const Modals = {
     try {
       const resp = await fetch(`/site/content/articles/${articleId}`, {
         method: 'PATCH', headers,
-        body: JSON.stringify({ title, body, document: documentModel, image, status, expected_version: expectedVersion })
+        body: JSON.stringify({
+          title, body, document: documentModel, image, status,
+          seo_description: seoDescription, image_alt: imageAlt,
+          expected_version: expectedVersion
+        })
       });
       const result = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -743,6 +763,8 @@ const Modals = {
     const body = document.getElementById('articleBody').value.trim();
     const documentModel = this._articleTextToDocument(body);
     const image = document.getElementById('articleHeaderImg').value || null;
+    const seoDescription = document.getElementById('articleSeoDescription')?.value.trim() || '';
+    const imageAlt = document.getElementById('articleImageAlt')?.value.trim() || '';
     const status = document.getElementById('articleStatus')?.value || 'published';
 
     if (!title || !body) {
@@ -766,6 +788,8 @@ const Modals = {
       body: body,
       document: documentModel,
       image: image,
+      seo_description: seoDescription,
+      image_alt: imageAlt,
       status: status,
       init_data: initData,
       telegram_id: telegramId
