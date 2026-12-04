@@ -62,7 +62,32 @@ const check = (name, condition, detail = '') => {
   const altInput = w.document.getElementById('articleImageAlt');
   check('new article form exposes SEO description and image ALT inputs',
     Boolean(seoInput && altInput && seoInput.maxLength === 300 && altInput.maxLength === 300));
-  w.document.getElementById('articleTitle').value = 'مقالهٔ آزمایشی';
+  const titleInput = w.document.getElementById('articleTitle');
+  check('new article form includes live search snippet and character counter',
+    Boolean(w.document.getElementById('articleSeoPreviewTitle') &&
+      w.document.getElementById('articleSeoPreviewDescription') &&
+      w.document.getElementById('articleSeoDescriptionCounter')));
+  titleInput.value = '<svg onload=alert(1)>عنوان</svg>';
+  seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
+  editor.value = 'متن خلاصه برای زمانی که SEO description خالی باشد';
+  w.Modals.updateArticleSeoPreview();
+  const previewTitle = w.document.getElementById('articleSeoPreviewTitle');
+  const previewDescription = w.document.getElementById('articleSeoPreviewDescription');
+  const previewSite = w.document.getElementById('articleSeoPreviewSite');
+  const counter = w.document.getElementById('articleSeoDescriptionCounter');
+  check('snippet preview uses text nodes and does not interpret admin input as HTML',
+    previewTitle.textContent === titleInput.value && !previewTitle.querySelector('svg'));
+  check('snippet preview displays the custom SEO description',
+    previewDescription.textContent === seoInput.value);
+  check('new article preview uses a placeholder public URL, not a guessed host',
+    previewSite.textContent === '/academy/articles/{شناسه پس از ذخیره}');
+  check('SEO description counter reflects the 300-character limit',
+    counter.textContent.includes('از ۳۰۰ نویسه'));
+  seoInput.value = '';
+  w.Modals.updateArticleSeoPreview();
+  check('empty SEO description previews a plain-text excerpt from the article body',
+    previewDescription.textContent === editor.value.replace(/\\s+/g, ' ').trim().slice(0, 160));
+  titleInput.value = 'مقالهٔ آزمایشی';
   seoInput.value = 'خلاصهٔ اختصاصی مقاله برای موتور جست‌وجو';
   altInput.value = 'نمودار نمونهٔ آموزشی';
   editor.value = 'مرحله اول\nمرحله دوم';
@@ -80,6 +105,10 @@ const check = (name, condition, detail = '') => {
   check('edit form restores saved SEO description and image ALT',
     w.document.getElementById('articleSeoDescription').value === 'خلاصهٔ قبلی' &&
     w.document.getElementById('articleImageAlt').value === 'تصویر قبلی');
+  check('edit form preview uses the stable public article path and saved metadata',
+    w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42' &&
+    w.document.getElementById('articleSeoPreviewTitle').textContent === 'مقالهٔ ویرایشی' &&
+    w.document.getElementById('articleSeoPreviewDescription').textContent === 'خلاصهٔ قبلی');
   w.document.getElementById('articleSeoDescription').value = 'خلاصهٔ ویرایش‌شده';
   w.document.getElementById('articleImageAlt').value = 'تصویر جدید';
   w.document.getElementById('articleBody').value = 'متن تازه';
