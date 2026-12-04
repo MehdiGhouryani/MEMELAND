@@ -87,6 +87,8 @@ def _validate_editorial_metadata(value, label: str):
 
 
 def _normalize_author(name, author_type):
+    if author_type is not None and not isinstance(author_type, str):
+        raise ContentValidationError("نوع نویسنده باید متن باشد")
     if name is None:
         clean_name = None
     elif not isinstance(name, str):
@@ -98,8 +100,10 @@ def _normalize_author(name, author_type):
         clean_name = clean_name or None
 
     if not clean_name:
+        if author_type and author_type not in _ALLOWED_AUTHOR_TYPES:
+            raise ContentValidationError("نوع نویسنده نامعتبر است")
         return None, None
-    kind = author_type or "Organization"
+    kind = (author_type or "Organization").strip()
     if kind not in _ALLOWED_AUTHOR_TYPES:
         raise ContentValidationError("نوع نویسنده نامعتبر است")
     return clean_name, kind
