@@ -56,6 +56,8 @@ async def main_async() -> None:
                 {"type": "paragraph", "text": "متن امن <script>alert('x')</script>"},
                 {"type": "quote", "text": "اول از سرمایه محافظت کن"},
                 {"type": "list", "ordered": False, "items": ["حد ضرر مشخص", "اندازه موقعیت محدود"]},
+                {"type": "faq", "question": "آیا تعیین حد ضرر ضروری است؟",
+                 "answer": "بله؛ ریسک معامله باید قبل از ورود مشخص باشد <script>alert('faq')</script>."},
             ],
         },
     )
@@ -133,6 +135,13 @@ async def main_async() -> None:
                   "<h2>اصل اول</h2>" in page_html
                   and "<blockquote>" in page_html
                   and "<ul>" in page_html)
+            check("FAQ is visible as native disclosure content and safely escaped",
+                  '<details class="article-faq">' in page_html
+                  and "<summary>آیا تعیین حد ضرر ضروری است؟</summary>" in page_html
+                  and "بله؛ ریسک معامله باید قبل از ورود مشخص باشد &lt;script&gt;" in page_html
+                  and "<script>alert('faq')</script>" not in page_html)
+            check("editorial FAQ does not emit FAQPage structured data",
+                  '"@type":"FAQPage"' not in page_html and "FAQPage" not in page_html)
             check("article body text is escaped and cannot inject a script element",
                   "&lt;script&gt;" in page_html and "<script>alert('x')</script>" not in page_html)
             check("admin-provided author is visible and represented in BlogPosting schema",
