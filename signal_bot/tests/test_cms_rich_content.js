@@ -87,7 +87,7 @@ const check = (name, condition, detail = '') => {
   check('snippet preview displays the custom SEO description',
     previewDescription.textContent === seoInput.value);
   check('new article preview uses a placeholder public URL, not a guessed host',
-    previewSite.textContent === '/academy/articles/{شناسه پس از ذخیره}');
+    previewSite.textContent === '/academy/articles/{شناسه پس از ذخیره}/custom-article-slug');
   check('SEO description counter reflects the 300-character limit',
     counter.textContent.includes('از ۳۰۰ نویسه'));
   seoInput.value = '';
