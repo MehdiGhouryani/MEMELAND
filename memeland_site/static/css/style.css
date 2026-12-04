@@ -1303,3 +1303,34 @@ details.form-more[open] > summary::after { content: '▴'; }
   font-size: 9px;
   font-family: 'JetBrains Mono', monospace;
 }
+
+.article-reader-author {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.article-reader-author strong { color: var(--text); }
+.article-reader-sources {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.article-reader-sources h3 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 12px;
+}
+.article-reader-sources ol {
+  margin: 0;
+  padding-inline-start: 22px;
+}
+.article-reader-sources li {
+  margin: 5px 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.article-reader-sources a { color: var(--accent-light); text-decoration: underline; }
