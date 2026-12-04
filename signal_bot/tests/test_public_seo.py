@@ -106,6 +106,9 @@ async def main_async() -> None:
 
             hidden_draft = await client.get(f"/academy/articles/{draft['id']}")
             check("draft article returns HTTP 404", hidden_draft.status == 404)
+            oversized_id = await client.get("/academy/articles/9223372036854775808")
+            check("article IDs outside SQLite integer range return 404",
+                  oversized_id.status == 404)
 
             sitemap = await client.get("/sitemap.xml")
             sitemap_xml = await sitemap.text()
