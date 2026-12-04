@@ -42,6 +42,7 @@ async def main_async() -> None:
         image="https://cdn.example.test/articles/risk-cover.webp",
         seo_description="راهنمای عملی مدیریت ریسک برای معامله‌گران؛ شامل حد ضرر و اندازه موقعیت.",
         image_alt="نمودار نمونهٔ مدیریت ریسک و تعیین حد ضرر",
+        slug="old-article-slug",
         document={
             "schema_version": 1,
             "blocks": [
@@ -51,6 +52,12 @@ async def main_async() -> None:
                 {"type": "list", "ordered": False, "items": ["حد ضرر مشخص", "اندازه موقعیت محدود"]},
             ],
         },
+    )
+    article = content.update_item(
+        "articles", article["id"], article["title"], article["body"], article["image"],
+        expected_version=1, document=article["document"],
+        seo_description=article["seo_description"], image_alt=article["image_alt"],
+        slug="new-article-slug",
     )
     draft = content.add_item(
         "articles", "مقاله محرمانه", "این متن نباید عمومی شود", status="draft"
