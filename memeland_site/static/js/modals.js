@@ -596,12 +596,13 @@ const Modals = {
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
         <label>عنوان مقاله:</label>
-        <input id="articleTitle" maxlength="300" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+        <input id="articleTitle" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
       </div>
       <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
+        ${this._articleSeoSnippetPreviewHtml()}
       </div>
       <div class="field">
         <label>تصویر شاخص مقاله:</label>
@@ -614,7 +615,7 @@ const Modals = {
       <div class="field">
         <label>متن کامل مقاله:</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="7" maxlength="60000" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
+        <textarea id="articleBody" rows="7" maxlength="60000" oninput="Modals.updateArticleSeoPreview()" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت محتوا:</label>
@@ -646,12 +647,13 @@ const Modals = {
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
         <label for="articleTitle">عنوان مقاله:</label>
-        <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300">
+        <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">
       </div>
       <div class="field">
         <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300">${escapeHtml(article.seo_description || '')}</textarea>
+        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(article.seo_description || '')}</textarea>
         <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
+        ${this._articleSeoSnippetPreviewHtml(article.id)}
       </div>
       <div class="field">
         <label>تصویر شاخص:</label>
@@ -664,7 +666,7 @@ const Modals = {
       <div class="field">
         <label for="articleBody">متن کامل:</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="8" maxlength="60000">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
+        <textarea id="articleBody" rows="8" maxlength="60000" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
       </div>
       <div class="field">
         <label for="articleStatus">وضعیت:</label>
