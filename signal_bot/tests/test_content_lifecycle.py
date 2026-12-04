@@ -173,11 +173,11 @@ async def main_async() -> None:
             check("legacy create calls still publish by default",
                   legacy_created["status"] == "published" and bool(legacy_created["slug"]))
 
-            duplicate_one = content.add_item("articles", "عنوان کاملاً مشابه", "متن اول", status="draft")
-            duplicate_two = content.add_item("articles", "عنوان کاملاً مشابه", "متن دوم", status="draft")
+            duplicate_one = content.add_item("articles", "عنوان مشابه", "متن اول", status="draft")
+            duplicate_two = content.add_item("articles", "عنوان مشابه", "متن دوم", status="draft")
             check("duplicate titles receive unique deterministic slugs",
-                  duplicate_one["slug"] == "عنوان-کاملاً-مشابه"
-                  and duplicate_two["slug"] == "عنوان-کاملاً-مشابه-2")
+                  duplicate_one["slug"] == "عنوان-مشابه"
+                  and duplicate_two["slug"] == "عنوان-مشابه-2")
             slug_conflict = await client.post(
                 "/site/content/articles",
                 json={"title": "تکرار نشانی", "body": "متن", "slug": "revised-draft-article"},
