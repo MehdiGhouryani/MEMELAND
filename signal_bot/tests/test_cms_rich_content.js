@@ -43,6 +43,11 @@ const check = (name, condition, detail = '') => {
     documentModel.blocks[3].type === 'faq' &&
     documentModel.blocks[3].question === 'آیا ثبت حد ضرر ضروری است؟' &&
     documentModel.blocks[3].answer === 'بله؛ حد ضرر باید قبل از ورود به معامله مشخص شود.');
+  const incompleteFaq = w.Modals._articleTextToDocument('پرسش: سوال ناقص؟\nپاسخ:\n\nمتن عادی');
+  check('empty FAQ answer is not silently accepted as a valid answer',
+    !incompleteFaq.blocks.some(block => block.type === 'faq') &&
+    incompleteFaq.blocks[0].type === 'paragraph' &&
+    incompleteFaq.blocks[0].text === 'پرسش: سوال ناقص؟');
 
   const roundTrip = w.Modals._articleDocumentToText(documentModel);
   const reparsed = w.Modals._articleTextToDocument(roundTrip);
