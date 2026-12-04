@@ -227,11 +227,12 @@ async def main_async() -> None:
                   and no_host_sitemap.headers.get("X-Robots-Tag") == "noindex")
             no_host_feed = await client.get("/academy/feed.xml")
             no_host_atom = ET.fromstring(await no_host_feed.text())
+            no_host_atom_text = await no_host_feed.text()
             check("Atom feed remains valid without SITE_URL and never derives a fake host",
                   no_host_feed.status == 200
                   and no_host_atom.findtext("atom:id", namespaces=atom_ns)
                       == "urn:memeland:feed:academy"
-                  and no_host_feed.url.host == "127.0.0.1"
+                  and "www.memeland.example" not in no_host_atom_text
                   and all(entry.find("atom:link", atom_ns) is None
                           for entry in no_host_atom.findall("atom:entry", atom_ns)))
 
