@@ -53,16 +53,17 @@ async def main_async() -> None:
                 "/site/content/articles",
                 json={"title": "پیش‌نویس اول", "body": "متن اولیه", "status": "draft",
                       "seo_description": "خلاصهٔ اولیه برای موتور جست‌وجو",
-                      "image_alt": "تصویر نمودار مدیریت ریسک"},
+                      "image_alt": "تصویر نمودار مدیریت ریسک", "slug": "first-draft-article"},
                 headers=admin_headers,
             )
             check("admin can create a draft", draft_resp.status == 200)
             draft = (await draft_resp.json())["item"]
             check("draft starts at version 1 and remains unpublished",
                   draft["status"] == "draft" and draft["version"] == 1 and not draft["published_at"])
-            check("SEO description and image ALT are stored on new content",
+            check("SEO description, image ALT and explicit slug are stored on new content",
                   draft["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
-                  and draft["image_alt"] == "تصویر نمودار مدیریت ریسک")
+                  and draft["image_alt"] == "تصویر نمودار مدیریت ریسک"
+                  and draft["slug"] == "first-draft-article")
             check("drafts cannot enter the article broadcast queue",
                   announce.announce_article(draft["id"])["status"] == "not-published")
             check("drafts cannot be marked as announced",
@@ -106,16 +107,18 @@ async def main_async() -> None:
                 json={"title": "نسخه دوم", "body": "متن ویرایش‌شده", "document": rich_document,
                       "image": None, "expected_version": 1, "status": "draft",
                       "seo_description": "خلاصهٔ نسخهٔ دوم",
-                      "image_alt": "نمودار به‌روزشدهٔ کنترل ریسک"},
+                      "image_alt": "نمودار به‌روزشدهٔ کنترل ریسک",
+                      "slug": "revised-draft-article"},
                 headers=admin_headers,
             )
             updated = (await update.json())["item"]
             check("successful edit increments version", update.status == 200 and updated["version"] == 2)
             check("structured document is normalized and projects to legacy plain text",
                   updated["document"] == rich_document and "ریسک را محدود کن" in updated["body"])
-            check("editorial metadata is updated with the article revision",
+            check("editorial metadata and explicit slug are updated with the article revision",
                   updated["seo_description"] == "خلاصهٔ نسخهٔ دوم"
-                  and updated["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک")
+                  and updated["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
+                  and updated["slug"] == "revised-draft-article")
             check("edit keeps draft unpublished", updated["status"] == "draft" and not updated["published_at"])
 
             conflict = await client.patch(
@@ -136,11 +139,13 @@ async def main_async() -> None:
                   and versions[1]["title"] == "پیش‌نویس اول")
             check("structured document is retained in immutable version history",
                   versions[0]["document"] == rich_document and versions[1]["document"] is None)
-            check("each immutable version retains its editorial metadata",
+            check("each immutable version retains its editorial metadata and slug",
                   versions[0]["seo_description"] == "خلاصهٔ نسخهٔ دوم"
                   and versions[0]["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
+                  and versions[0]["slug"] == "revised-draft-article"
                   and versions[1]["seo_description"] == "خلاصهٔ اولیه برای موتور جست‌وجو"
-                  and versions[1]["image_alt"] == "تصویر نمودار مدیریت ریسک")
+                  and versions[1]["image_alt"] == "تصویر نمودار مدیریت ریسک"
+                  and versions[1]["slug"] == "first-draft-article")
             check("version history is never cached",
                   "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
@@ -156,15 +161,37 @@ async def main_async() -> None:
                   and published["status"] == "published" and published["version"] == 3
                   and bool(published["published_at"]))
             check("publishing keeps the structured document intact", published["document"] == rich_document)
-            check("publishing preserves SEO description and image ALT",
+            check("publishing preserves SEO metadata and the canonical slug",
                   published["seo_description"] == "خلاصهٔ نسخهٔ دوم"
-                  and published["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک")
+                  and published["image_alt"] == "نمودار به‌روزشدهٔ کنترل ریسک"
+                  and published["slug"] == "revised-draft-article")
             public_after = await client.get("/site/content/articles")
             exposed = await public_after.json()
             check("published content becomes publicly visible", any(x["id"] == draft["id"] for x in exposed))
 
+            legacy_created = content.add_item("articles", "سازگاری", "متن")
             check("legacy create calls still publish by default",
-                  content.add_item("articles", "سازگاری", "متن")["status"] == "published")
+                  legacy_created["status"] == "published" and bool(legacy_created["slug"]))
+
+            duplicate_one = content.add_item("articles", "عنوان کاملاً مشابه", "متن اول", status="draft")
+            duplicate_two = content.add_item("articles", "عنوان کاملاً مشابه", "متن دوم", status="draft")
+            check("duplicate titles receive unique deterministic slugs",
+                  duplicate_one["slug"] == "عنوان-کاملاً-مشابه"
+                  and duplicate_two["slug"] == "عنوان-کاملاً-مشابه-2")
+            slug_conflict = await client.post(
+                "/site/content/articles",
+                json={"title": "تکرار نشانی", "body": "متن", "slug": "revised-draft-article"},
+                headers=admin_headers,
+            )
+            check("explicit duplicate slugs are rejected",
+                  slug_conflict.status == 400)
+            slug_invalid = await client.post(
+                "/site/content/articles",
+                json={"title": "نشانی ناامن", "body": "متن", "slug": "../unsafe/path"},
+                headers=admin_headers,
+            )
+            check("path separators in slugs are rejected",
+                  slug_invalid.status == 400)
 
             legacy_metadata_item = content.add_item(
                 "articles", "ویرایشگر قدیمی", "متن قبلی", status="draft",
@@ -226,6 +253,8 @@ async def main_async() -> None:
             repeated = content.list_versions("articles", draft["id"])
             check("schema upgrade is idempotent and does not duplicate revisions",
                   len(repeated) == 3)
+            check("legacy rows are assigned stable readable slugs during migration",
+                  all(item.get("slug") for item in content.list_items("articles", include_unpublished=True)))
 
             legacy_conn = sqlite3.connect(":memory:")
             try:
@@ -246,8 +275,8 @@ async def main_async() -> None:
                 item_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_items)")}
                 version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
                 check("existing databases gain document and editorial metadata columns without table recreation",
-                      {"document_json", "seo_description", "image_alt"}.issubset(item_columns)
-                      and {"document_json", "seo_description", "image_alt"}.issubset(version_columns))
+                      {"document_json", "seo_description", "image_alt", "slug"}.issubset(item_columns)
+                      and {"document_json", "seo_description", "image_alt", "slug"}.issubset(version_columns))
             finally:
                 legacy_conn.close()
 
