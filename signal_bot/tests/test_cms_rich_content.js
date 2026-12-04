@@ -23,6 +23,9 @@ const check = (name, condition, detail = '') => {
     '',
     '> یک نقل‌قول آموزشی',
     '',
+    'پرسش: آیا ثبت حد ضرر ضروری است؟',
+    'پاسخ: بله؛ حد ضرر باید قبل از ورود به معامله مشخص شود.',
+    '',
     '- نکته اول',
     '- نکته دوم',
     '',
@@ -34,8 +37,17 @@ const check = (name, condition, detail = '') => {
 
   const documentModel = w.Modals._articleTextToDocument(source);
   const types = documentModel.blocks.map(block => block.type);
-  check('syntax maps to heading, paragraphs, quote and two list blocks',
-    types.join(',') === 'heading,paragraph,quote,list,list,paragraph', types.join(','));
+  check('syntax maps to heading, paragraphs, quote, FAQ and two list blocks',
+    types.join(',') === 'heading,paragraph,quote,faq,list,list,paragraph', types.join(','));
+  check('FAQ parser stores one distinct question and answer block',
+    documentModel.blocks[3].type === 'faq' &&
+    documentModel.blocks[3].question === 'آیا ثبت حد ضرر ضروری است؟' &&
+    documentModel.blocks[3].answer === 'بله؛ حد ضرر باید قبل از ورود به معامله مشخص شود.');
+  const incompleteFaq = w.Modals._articleTextToDocument('پرسش: سوال ناقص؟\nپاسخ:\n\nمتن عادی');
+  check('empty FAQ answer is not silently accepted as a valid answer',
+    !incompleteFaq.blocks.some(block => block.type === 'faq') &&
+    incompleteFaq.blocks[0].type === 'paragraph' &&
+    incompleteFaq.blocks[0].text === 'پرسش: سوال ناقص؟');
 
   const roundTrip = w.Modals._articleDocumentToText(documentModel);
   const reparsed = w.Modals._articleTextToDocument(roundTrip);
@@ -48,6 +60,10 @@ const check = (name, condition, detail = '') => {
   check('renderer emits only expected semantic block tags',
     html.includes('<h2>') && html.includes('<blockquote>') &&
     html.includes('<ul>') && html.includes('<ol>'));
+  check('FAQ renderer uses native disclosure HTML and escapes both fields',
+    html.includes('<details class="article-faq">') && html.includes('<summary>آیا ثبت حد ضرر ضروری است؟</summary>') &&
+    html.includes('<div class="article-faq-answer">بله؛ حد ضرر باید قبل از ورود به معامله مشخص شود.</div>') &&
+    !html.includes('FAQPage'));
 
   const legacyHtml = w.Views.renderArticleContent(null, 'متن قدیمی <img src=x onerror=alert(1)>');
   check('legacy plain-text articles remain visible but escaped',
@@ -195,6 +211,17 @@ const check = (name, condition, detail = '') => {
   check('returning from preview restores the editor and toolbar',
     preview.hidden === true && editorForToolbar.hidden === false &&
     [...w.document.querySelectorAll('#articleEditorToolbar button:not(#articlePreviewToggle)')].every(button => !button.disabled));
+
+  editorForToolbar.value = 'آیا ثبت اطلاعات منبع ضروری است؟';
+  editorForToolbar.setSelectionRange(0, editorForToolbar.value.length);
+  w.Modals.applyArticleFormat('faq');
+  const faqToolbarModel = w.Modals._articleTextToDocument(editorForToolbar.value);
+  check('FAQ toolbar inserts an editable question and answer template',
+    faqToolbarModel.blocks.length === 1 && faqToolbarModel.blocks[0].type === 'faq' &&
+    faqToolbarModel.blocks[0].question === 'آیا ثبت اطلاعات منبع ضروری است؟' &&
+    faqToolbarModel.blocks[0].answer === 'پاسخ را اینجا بنویسید');
+  check('FAQ formatting button is available in the article toolbar',
+    Boolean(w.document.querySelector('#articleEditorToolbar button[onclick*="faq"]')));
 
   w.App.state.articles = [{
     id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',

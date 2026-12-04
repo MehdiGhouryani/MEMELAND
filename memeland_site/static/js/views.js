@@ -784,6 +784,10 @@ const Views = {
       if (block.type === 'quote') {
         return '<blockquote>' + safeText(block.text) + '</blockquote>';
       }
+      if (block.type === 'faq') {
+        return '<details class="article-faq"><summary>' + safeText(block.question) +
+          '</summary><div class="article-faq-answer">' + safeText(block.answer) + '</div></details>';
+      }
       if (block.type === 'list' && Array.isArray(block.items)) {
         const tag = block.ordered === true ? 'ol' : 'ul';
         return '<' + tag + '>' + block.items.map(item => '<li>' + safeText(item) + '</li>').join('') + '</' + tag + '>';

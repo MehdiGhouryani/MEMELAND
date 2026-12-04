@@ -107,3 +107,34 @@ a:focus-visible { outline: 2px solid var(--public-accent); outline-offset: 4px; 
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Editorial FAQ blocks are visible content, not FAQ rich-result markup. */
+.article-faq {
+  margin: 16px 0;
+  border: 1px solid var(--public-border);
+  border-radius: 12px;
+  background: var(--public-surface);
+  overflow: clip;
+}
+.article-faq summary {
+  position: relative;
+  padding: 13px 16px;
+  color: var(--public-text);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.8;
+  cursor: pointer;
+}
+.article-faq summary::marker { color: var(--public-accent); }
+.article-faq summary:focus-visible {
+  outline: 2px solid var(--public-accent);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+.article-faq-answer {
+  padding: 0 16px 15px;
+  color: var(--public-muted);
+  font-size: 13px;
+  line-height: 2;
+  overflow-wrap: anywhere;
+}

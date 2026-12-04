@@ -412,6 +412,8 @@ const Modals = {
     let paragraph = [];
     let listItems = [];
     let listOrdered = false;
+    let faqQuestion = null;
+    let faqAnswer = null;
 
     const flushParagraph = () => {
       const text = paragraph.join('\n').trim();
@@ -423,24 +425,69 @@ const Modals = {
       listItems = [];
     };
     const flushText = () => { flushParagraph(); flushList(); };
+    const flushFaq = () => {
+      if (!faqQuestion) return;
+      if (faqAnswer && faqAnswer.trim()) {
+        blocks.push({ type: 'faq', question: faqQuestion.trim(), answer: faqAnswer.trim() });
+      } else {
+        blocks.push({ type: 'paragraph', text: 'پرسش: ' + faqQuestion.trim() });
+      }
+      faqQuestion = null;
+      faqAnswer = null;
+    };
 
     for (const rawLine of lines) {
       const line = rawLine.trim();
-      if (!line) { flushText(); continue; }
+      if (!line) {
+        flushFaq();
+        flushText();
+        continue;
+      }
+
+      const faqQ = line.match(/^(?:پرسش|سوال|سؤال|Q)\s*[:：]\s*(.+)$/i);
+      const faqA = line.match(/^(?:پاسخ|جواب|A)\s*[:：]\s*(.+)$/i);
+      const faqAEmpty = line.match(/^(?:پاسخ|جواب|A)\s*[:：]\s*$/i);
+      if (faqQ) {
+        flushFaq();
+        flushText();
+        faqQuestion = faqQ[1].trim();
+        faqAnswer = '';
+        continue;
+      }
+      if (faqA && faqQuestion && !faqAnswer) {
+        faqAnswer = faqA[1].trim();
+        continue;
+      }
+      if (faqAEmpty && faqQuestion && !faqAnswer) {
+        continue;
+      }
 
       const heading = line.match(/^(#{2,3})\s+(.+)$/);
+      const bullet = line.match(/^[-*]\s+(.+)$/);
+      const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+      const quote = line.startsWith('> ');
+      if (faqQuestion) {
+        if (faqAnswer && !heading && !bullet && !numbered && !quote) {
+          faqAnswer += '\n' + rawLine;
+          continue;
+        }
+        if (!faqAnswer && !heading && !bullet && !numbered && !quote) {
+          faqAnswer = rawLine.trim();
+          continue;
+        }
+        flushFaq();
+      }
+
       if (heading) {
         flushText();
         blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
         continue;
       }
-      if (line.startsWith('> ')) {
+      if (quote) {
         flushText();
         blocks.push({ type: 'quote', text: line.slice(2).trim() });
         continue;
       }
-      const bullet = line.match(/^[-*]\s+(.+)$/);
-      const numbered = line.match(/^\d+[.)]\s+(.+)$/);
       if (bullet || numbered) {
         flushParagraph();
         const ordered = Boolean(numbered);
@@ -452,6 +499,7 @@ const Modals = {
       flushList();
       paragraph.push(rawLine);
     }
+    flushFaq();
     flushText();
     return { schema_version: 1, blocks };
   },
@@ -464,6 +512,7 @@ const Modals = {
       if (!block || typeof block !== 'object') return '';
       if (block.type === 'heading') return '#'.repeat(block.level === 3 ? 3 : 2) + ' ' + (block.text || '');
       if (block.type === 'quote') return '> ' + (block.text || '');
+      if (block.type === 'faq') return 'پرسش: ' + (block.question || '') + '\nپاسخ: ' + (block.answer || '');
       if (block.type === 'list') {
         return (Array.isArray(block.items) ? block.items : []).map((item, index) =>
           block.ordered ? (index + 1) + '. ' + item : '- ' + item).join('\n');
@@ -481,9 +530,10 @@ const Modals = {
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;quote&quot;)">نقل‌قول</button>',
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ul&quot;)">فهرست</button>',
       '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;ol&quot;)">شماره‌گذاری</button>',
+      '<button type="button" class="btn btn-secondary" onclick="Modals.applyArticleFormat(&quot;faq&quot;)">پرسش/پاسخ</button>',
       '<button type="button" id="articlePreviewToggle" class="btn btn-secondary" onclick="Modals.toggleArticlePreview()">پیش‌نمایش</button>',
       '</div>',
-      '<small id="articleEditorHelp" class="article-editor-help">متن را انتخاب کنید و قالب دلخواه را بزنید؛ خط خالی پاراگراف جدید می‌سازد.</small>',
+      '<small id="articleEditorHelp" class="article-editor-help">متن را انتخاب کنید و قالب دلخواه را بزنید؛ برای FAQ از «پرسش: ...» و خط بعد «پاسخ: ...» استفاده کنید.</small>',
       '<div id="articlePreview" class="article-editor-preview" hidden aria-live="polite">',
       '<div class="article-editor-preview-heading"><strong>پیش‌نمایش مقاله</strong><span>نمایش امن قبل از ذخیره</span></div>',
       '<div id="articlePreviewContent" class="article-reader-body"></div>',
@@ -501,6 +551,16 @@ const Modals = {
     const newlineAt = value.indexOf('\n', Math.max(start, end));
     const blockEnd = newlineAt < 0 ? value.length : newlineAt;
     const selected = value.slice(blockStart, blockEnd);
+    if (kind === 'faq') {
+      const question = selected.replace(/\s+/g, ' ').trim();
+      const formattedFaq = question
+        ? 'پرسش: ' + question + '\nپاسخ: پاسخ را اینجا بنویسید'
+        : 'پرسش: سوال خود را وارد کنید\nپاسخ: پاسخ را اینجا بنویسید';
+      textarea.value = value.slice(0, blockStart) + formattedFaq + value.slice(blockEnd);
+      textarea.focus();
+      textarea.setSelectionRange(blockStart, blockStart + formattedFaq.length);
+      return;
+    }
     const lines = selected.split('\n');
     const stripPrefix = line => line.replace(/^(?:#{1,3}\s+|>\s+|[-*]\s+|\d+[.)]\s+)/, '');
     const formattedLines = lines.map((line, index) => {

@@ -130,6 +130,14 @@ def _render_document(item: dict) -> str:
                 else:
                     tag = "h3" if block.get("level") == 3 else "h2"
                     rendered.append(f"<{tag}>{text}</{tag}>")
+            elif kind == "faq":
+                question = _escape(block.get("question", ""))
+                answer = _escape(block.get("answer", "")).replace("\n", "<br>\n")
+                if question and answer:
+                    rendered.append(
+                        f'<details class="article-faq"><summary>{question}</summary>'
+                        f'<div class="article-faq-answer">{answer}</div></details>'
+                    )
             elif kind == "list" and isinstance(block.get("items"), list):
                 tag = "ol" if block.get("ordered") is True else "ul"
                 items = "".join(f"<li>{_escape(value)}</li>" for value in block["items"])
