@@ -138,10 +138,15 @@ def _normalize_sources(sources):
         if (parsed.scheme.lower() != "https" or not parsed.netloc or not hostname
                 or parsed.username is not None or parsed.password is not None):
             raise ContentValidationError("منابع باید URL معتبر HTTPS داشته باشند")
-        if url in seen_urls:
+        normalized_url = parsed._replace(
+            scheme="https",
+            netloc=parsed.netloc.lower(),
+            path=parsed.path or "/",
+        ).geturl()
+        if normalized_url in seen_urls:
             raise ContentValidationError("URL تکراری در فهرست منابع وجود دارد")
-        seen_urls.add(url)
-        normalized.append({"label": label, "url": url})
+        seen_urls.add(normalized_url)
+        normalized.append({"label": label, "url": normalized_url})
     return normalized
 
 
