@@ -341,11 +341,23 @@ async def handle_robots(_request: web.Request) -> web.Response:
 async def handle_sitemap(request: web.Request) -> web.Response:
     base = _site_base()
     if not base:
+        # Never derive canonical hosts from an untrusted request Host header.
+        # An empty sitemap is safer than a 5xx response or fabricated URLs in
+        # development/test environments where SITE_URL is intentionally blank.
+        empty_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>'
+        )
         return web.Response(
-            text="SITE_URL must be configured before generating absolute sitemap URLs.",
-            status=503,
-            content_type="text/plain",
-            headers={"Cache-Control": "no-store"},
+            text=empty_xml,
+            status=200,
+            content_type="application/xml",
+            charset="utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Robots-Tag": "noindex",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     urls = []
