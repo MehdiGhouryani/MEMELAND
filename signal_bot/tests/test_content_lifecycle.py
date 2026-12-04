@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -86,14 +87,25 @@ async def main_async() -> None:
             )
             check("invalid optimistic version is rejected", stale.status == 400)
 
+            rich_document = {
+                "schema_version": 1,
+                "blocks": [
+                    {"type": "heading", "level": 2, "text": "اصول اولیه"},
+                    {"type": "paragraph", "text": "متن آموزشی <script>alert('x')</script>"},
+                    {"type": "quote", "text": "پیش از معامله برنامه داشته باش"},
+                    {"type": "list", "ordered": False, "items": ["ریسک را محدود کن", "تصمیم‌ها را ثبت کن"]},
+                ],
+            }
             update = await client.patch(
                 f"/site/content/articles/{draft['id']}",
-                json={"title": "نسخه دوم", "body": "متن ویرایش‌شده", "image": None,
-                      "expected_version": 1, "status": "draft"},
+                json={"title": "نسخه دوم", "body": "متن ویرایش‌شده", "document": rich_document,
+                      "image": None, "expected_version": 1, "status": "draft"},
                 headers=admin_headers,
             )
             updated = (await update.json())["item"]
             check("successful edit increments version", update.status == 200 and updated["version"] == 2)
+            check("structured document is normalized and projects to legacy plain text",
+                  updated["document"] == rich_document and "ریسک را محدود کن" in updated["body"])
             check("edit keeps draft unpublished", updated["status"] == "draft" and not updated["published_at"])
 
             conflict = await client.patch(
@@ -112,6 +124,8 @@ async def main_async() -> None:
             check("version history preserves both immutable snapshots",
                   versions_resp.status == 200 and [x["version"] for x in versions] == [2, 1]
                   and versions[1]["title"] == "پیش‌نویس اول")
+            check("structured document is retained in immutable version history",
+                  versions[0]["document"] == rich_document and versions[1]["document"] is None)
             check("version history is never cached",
                   "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
@@ -126,6 +140,7 @@ async def main_async() -> None:
             check("explicit publish creates a new revision", publish.status == 200
                   and published["status"] == "published" and published["version"] == 3
                   and bool(published["published_at"]))
+            check("publishing keeps the structured document intact", published["document"] == rich_document)
             public_after = await client.get("/site/content/articles")
             exposed = await public_after.json()
             check("published content becomes publicly visible", any(x["id"] == draft["id"] for x in exposed))
@@ -139,6 +154,14 @@ async def main_async() -> None:
                 headers=admin_headers,
             )
             check("unknown lifecycle values are rejected", bad_status.status == 400)
+
+            bad_document = await client.post(
+                "/site/content/articles",
+                json={"title": "سند نامعتبر", "document": {"schema_version": 1,
+                      "blocks": [{"type": "raw_html", "html": "<script>alert(1)</script>"}]}},
+                headers=admin_headers,
+            )
+            check("unknown or HTML-based document blocks are rejected", bad_document.status == 400)
 
             unknown = await client.patch(
                 "/site/content/articles/999999",
@@ -160,6 +183,29 @@ async def main_async() -> None:
             repeated = content.list_versions("articles", draft["id"])
             check("schema upgrade is idempotent and does not duplicate revisions",
                   len(repeated) == 3)
+
+            legacy_conn = sqlite3.connect(":memory:")
+            try:
+                legacy_conn.execute("""CREATE TABLE content_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, title TEXT NOT NULL,
+                    body TEXT NOT NULL, image TEXT, created_at TEXT NOT NULL, created_label TEXT,
+                    announced_at TEXT, status TEXT NOT NULL DEFAULT 'published',
+                    version INTEGER NOT NULL DEFAULT 1, updated_at TEXT, published_at TEXT
+                )""")
+                legacy_conn.execute("""CREATE TABLE content_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, content_id INTEGER NOT NULL,
+                    content_key TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+                    body TEXT NOT NULL, image TEXT, status TEXT NOT NULL, changed_by INTEGER,
+                    change_reason TEXT NOT NULL, created_at TEXT NOT NULL,
+                    UNIQUE(content_id, version)
+                )""")
+                content.init_table(legacy_conn)
+                item_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_items)")}
+                version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
+                check("existing databases gain document columns without table recreation",
+                      "document_json" in item_columns and "document_json" in version_columns)
+            finally:
+                legacy_conn.close()
 
         resources = [resource.canonical for resource in app.router.resources()]
         check("all lifecycle endpoints are registered",
