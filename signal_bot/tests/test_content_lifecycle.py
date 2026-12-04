@@ -55,7 +55,8 @@ async def main_async() -> None:
                       "seo_description": "خلاصهٔ اولیه برای موتور جست‌وجو",
                       "image_alt": "تصویر نمودار مدیریت ریسک", "slug": "first-draft-article",
                       "author_name": "تیم تحریریه مم‌لند", "author_type": "Organization",
-                      "sources": [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}]},
+                      "sources": [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}],
+                      "tags": ["مدیریت ریسک", "روان‌شناسی معامله‌گری"]},
                 headers=admin_headers,
             )
             check("admin can create a draft", draft_resp.status == 200)
@@ -68,7 +69,8 @@ async def main_async() -> None:
                   and draft["slug"] == "first-draft-article"
                   and draft["author_name"] == "تیم تحریریه مم‌لند"
                   and draft["author_type"] == "Organization"
-                  and draft["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}])
+                  and draft["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}]
+                  and draft["tags"] == ["مدیریت ریسک", "روان‌شناسی معامله‌گری"])
             check("drafts cannot enter the article broadcast queue",
                   announce.announce_article(draft["id"])["status"] == "not-published")
             check("drafts cannot be marked as announced",
@@ -119,7 +121,8 @@ async def main_async() -> None:
                       "sources": [
                           {"label": "مقاله مرجع", "url": "https://example.net/reference"},
                           {"label": "مستند فنی", "url": "https://docs.example.com/spec"},
-                      ]},
+                      ],
+                      "tags": ["مدیریت ریسک", "تحلیل تکنیکال"]},
                 headers=admin_headers,
             )
             updated = (await update.json())["item"]
@@ -134,7 +137,8 @@ async def main_async() -> None:
                   and updated["slug"] == "revised-draft-article"
                   and updated["author_name"] == "نویسندهٔ تأییدشده"
                   and updated["author_type"] == "Person"
-                  and len(updated["sources"]) == 2)
+                  and len(updated["sources"]) == 2
+                  and updated["tags"] == ["مدیریت ریسک", "تحلیل تکنیکال"])
             check("edit keeps draft unpublished", updated["status"] == "draft" and not updated["published_at"])
 
             conflict = await client.patch(
@@ -170,7 +174,9 @@ async def main_async() -> None:
                   and len(versions[0]["sources"]) == 2
                   and versions[1]["author_name"] == "تیم تحریریه مم‌لند"
                   and versions[1]["author_type"] == "Organization"
-                  and versions[1]["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}])
+                  and versions[1]["sources"] == [{"label": "راهنمای ریسک", "url": "https://example.org/risk-guide"}]
+                  and versions[0]["tags"] == ["مدیریت ریسک", "تحلیل تکنیکال"]
+                  and versions[1]["tags"] == ["مدیریت ریسک", "روان‌شناسی معامله‌گری"])
             check("version history is never cached",
                   "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
@@ -192,7 +198,8 @@ async def main_async() -> None:
                   and published["slug"] == "revised-draft-article"
                   and published["author_name"] == "نویسندهٔ تأییدشده"
                   and published["author_type"] == "Person"
-                  and len(published["sources"]) == 2)
+                  and len(published["sources"]) == 2
+                  and published["tags"] == ["مدیریت ریسک", "تحلیل تکنیکال"])
             public_after = await client.get("/site/content/articles")
             exposed = await public_after.json()
             check("published content becomes publicly visible", any(x["id"] == draft["id"] for x in exposed))
@@ -226,6 +233,7 @@ async def main_async() -> None:
                 seo_description="توضیح باید حفظ شود", image_alt="ALT قبلی",
                 author_name="نویسنده قبلی", author_type="Person",
                 sources=[{"label": "مرجع قبلی", "url": "https://legacy.example/source"}],
+                tags=["برچسب قبلی"],
             )
             legacy_patch = await client.patch(
                 f"/site/content/articles/{legacy_metadata_item['id']}",
@@ -242,7 +250,8 @@ async def main_async() -> None:
                   and legacy_patch_item["author_type"] == "Person"
                   and legacy_patch_item["sources"] == [
                       {"label": "مرجع قبلی", "url": "https://legacy.example/source"}
-                  ])
+                  ]
+                  and legacy_patch_item["tags"] == ["برچسب قبلی"])
 
             bad_status = await client.post(
                 "/site/content/articles",
@@ -331,6 +340,38 @@ async def main_async() -> None:
             )
             check("more than ten sources are rejected", too_many_sources.status == 400)
 
+            bad_tags = await client.post(
+                "/site/content/articles",
+                json={"title": "برچسب نامعتبر", "body": "متن",
+                      "tags": ["مدیریت ریسک", "../unsafe"]},
+                headers=admin_headers,
+            )
+            check("unsafe tag punctuation is rejected", bad_tags.status == 400)
+
+            duplicate_tags = await client.post(
+                "/site/content/articles",
+                json={"title": "برچسب تکراری", "body": "متن",
+                      "tags": ["مدیریت ریسک", "مدیریت  ریسک"]},
+                headers=admin_headers,
+            )
+            check("normalized duplicate tags are rejected", duplicate_tags.status == 400)
+
+            too_many_tags = await client.post(
+                "/site/content/articles",
+                json={"title": "برچسب زیاد", "body": "متن",
+                      "tags": [f"موضوع {i}" for i in range(9)]},
+                headers=admin_headers,
+            )
+            check("more than eight tags are rejected", too_many_tags.status == 400)
+
+            long_tag = await client.post(
+                "/site/content/articles",
+                json={"title": "برچسب طولانی", "body": "متن",
+                      "tags": ["الف" * 41]},
+                headers=admin_headers,
+            )
+            check("tags above 40 characters are rejected", long_tag.status == 400)
+
             invalid_author = await client.post(
                 "/site/content/articles",
                 json={"title": "نویسنده نامعتبر", "body": "متن",
@@ -396,20 +437,25 @@ async def main_async() -> None:
                 version_columns = {row[1] for row in legacy_conn.execute("PRAGMA table_info(content_versions)")}
                 check("existing databases gain document and editorial metadata columns without table recreation",
                       {"document_json", "seo_description", "image_alt", "slug",
-                       "author_name", "author_type", "sources_json"}.issubset(item_columns)
+                       "author_name", "author_type", "sources_json", "tags_json"}.issubset(item_columns)
                       and {"document_json", "seo_description", "image_alt", "slug",
-                           "author_name", "author_type", "sources_json"}.issubset(version_columns))
+                           "author_name", "author_type", "sources_json", "tags_json"}.issubset(version_columns))
                 migrated_item = legacy_conn.execute(
                     "SELECT id, slug FROM content_items WHERE title=?",
                     ("مقاله قدیمی برای مهاجرت",),
                 ).fetchone()
                 migrated_version = legacy_conn.execute(
-                    "SELECT slug FROM content_versions WHERE content_id=? AND version=1",
+                    "SELECT slug, tags_json FROM content_versions WHERE content_id=? AND version=1",
                     (migrated_item[0],),
                 ).fetchone()
-                check("existing articles receive stable slugs and version 1 records the migrated slug",
+                migrated_tags = legacy_conn.execute(
+                    "SELECT tags_json FROM content_items WHERE id=?", (migrated_item[0],)
+                ).fetchone()
+                check("existing articles receive slugs and empty tag defaults in item and revision",
                       migrated_item[1] == "مقاله-قدیمی-برای-مهاجرت"
-                      and migrated_version[0] == migrated_item[1])
+                      and migrated_version[0] == migrated_item[1]
+                      and migrated_version[1] == "[]"
+                      and migrated_tags[0] == "[]")
             finally:
                 legacy_conn.close()
 

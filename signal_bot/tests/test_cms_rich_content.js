@@ -81,10 +81,12 @@ const check = (name, condition, detail = '') => {
   const authorNameInput = w.document.getElementById('articleAuthorName');
   const authorTypeInput = w.document.getElementById('articleAuthorType');
   const sourcesInput = w.document.getElementById('articleSources');
-  check('new article form exposes SEO, ALT, slug, author and source fields',
+  const tagsInput = w.document.getElementById('articleTags');
+  check('new article form exposes SEO, ALT, slug, author, source and tag fields',
     Boolean(seoInput && altInput && slugInput && authorNameInput && authorTypeInput && sourcesInput &&
-      seoInput.maxLength === 300 && altInput.maxLength === 300 && slugInput.maxLength === 100 &&
-      authorNameInput.maxLength === 120));
+      tagsInput && seoInput.maxLength === 300 && altInput.maxLength === 300 &&
+      slugInput.maxLength === 100 && authorNameInput.maxLength === 120 &&
+      tagsInput.maxLength === 400));
   const titleInput = w.document.getElementById('articleTitle');
   check('new article form includes live search snippet and character counter',
     Boolean(w.document.getElementById('articleSeoPreviewTitle') &&
@@ -123,6 +125,15 @@ const check = (name, condition, detail = '') => {
     Boolean(w.Modals._articleSourcesFromText(
       Array.from({length: 11}, (_, i) => 'S' + i + ' | https://s' + i + '.example').join('\n')
     ).error));
+  const tagParse = w.Modals._articleTagsFromText('مدیریت ریسک\nتحلیل تکنیکال');
+  check('tag editor parses valid Persian tags',
+    !tagParse.error && tagParse.tags.length === 2 && tagParse.tags[0] === 'مدیریت ریسک');
+  check('tag editor rejects normalized duplicates, unsafe punctuation and oversized lists',
+    Boolean(w.Modals._articleTagsFromText('مدیریت ریسک\nمدیریت  ریسک').error) &&
+    Boolean(w.Modals._articleTagsFromText('ریسک/خطر').error) &&
+    Boolean(w.Modals._articleTagsFromText(Array.from({length: 9}, (_, i) => 'موضوع ' + i).join('\n')).error));
+  check('tag editor rejects a tag above forty characters',
+    Boolean(w.Modals._articleTagsFromText('الف'.repeat(41)).error));
   const historySourcesHtml = w.Modals._articleSourcesHtml([
     { label: '<img src=x onerror=alert(1)>', url: 'https://safe.example/source' }
   ]);
@@ -141,6 +152,7 @@ const check = (name, condition, detail = '') => {
   authorNameInput.value = 'تیم تحریریه';
   authorTypeInput.value = 'Organization';
   sourcesInput.value = 'راهنمای معتبر | https://example.org/guide';
+  tagsInput.value = 'مدیریت ریسک\nتحلیل تکنیکال';
   editor.value = 'مرحله اول\nمرحله دوم';
   await w.Modals._submitNewArticle_impl();
   const createRequest = requests.find(item => item.method === 'POST' && item.url === '/site/content/articles');
@@ -150,6 +162,8 @@ const check = (name, condition, detail = '') => {
     createRequest.body.slug === slugInput.value &&
     createRequest.body.author_name === 'تیم تحریریه' &&
     createRequest.body.author_type === 'Organization' &&
+    createRequest.body.tags.length === 2 &&
+    createRequest.body.tags[0] === 'مدیریت ریسک' &&
     createRequest.body.sources.length === 1 &&
     createRequest.body.sources[0].url === 'https://example.org/guide');
 
@@ -157,7 +171,8 @@ const check = (name, condition, detail = '') => {
     id: 42, title: 'مقالهٔ ویرایشی', body: 'متن قبلی', image: null, status: 'published',
     version: 3, seo_description: 'خلاصهٔ قبلی', image_alt: 'تصویر قبلی',
     slug: 'old-article-slug', author_name: 'نویسنده قبلی', author_type: 'Person',
-    sources: [{ label: 'مرجع قبلی', url: 'https://old.example/reference' }]
+    sources: [{ label: 'مرجع قبلی', url: 'https://old.example/reference' }],
+    tags: ['مدیریت ریسک', 'تحلیل تکنیکال']
   }];
   w.Modals.openEditArticleModal(42);
   check('edit form restores saved SEO description and image ALT',
@@ -166,7 +181,8 @@ const check = (name, condition, detail = '') => {
     w.document.getElementById('articleSlug').value === 'old-article-slug' &&
     w.document.getElementById('articleAuthorName').value === 'نویسنده قبلی' &&
     w.document.getElementById('articleAuthorType').value === 'Person' &&
-    w.document.getElementById('articleSources').value === 'مرجع قبلی | https://old.example/reference');
+    w.document.getElementById('articleSources').value === 'مرجع قبلی | https://old.example/reference' &&
+    w.document.getElementById('articleTags').value === 'مدیریت ریسک\nتحلیل تکنیکال');
   check('edit form preview uses the stable public article path and saved metadata',
     w.document.getElementById('articleSeoPreviewSite').textContent === '/academy/articles/42/old-article-slug' &&
     w.document.getElementById('articleSeoPreviewTitle').textContent === 'مقالهٔ ویرایشی' &&
@@ -177,6 +193,7 @@ const check = (name, condition, detail = '') => {
   w.document.getElementById('articleAuthorName').value = 'نویسنده تازه';
   w.document.getElementById('articleAuthorType').value = 'Person';
   w.document.getElementById('articleSources').value = 'منبع تازه | https://new.example/source';
+  w.document.getElementById('articleTags').value = 'مدیریت ریسک\nروان‌شناسی معامله‌گری';
   w.document.getElementById('articleBody').value = 'متن تازه';
   w.Views.renderAcademy = async () => {};
   w.Views.openArticleReader = () => {};
@@ -190,6 +207,8 @@ const check = (name, condition, detail = '') => {
     editRequest.body.author_type === 'Person' &&
     editRequest.body.sources.length === 1 &&
     editRequest.body.sources[0].label === 'منبع تازه' &&
+    editRequest.body.tags.length === 2 &&
+    editRequest.body.tags[1] === 'روان‌شناسی معامله‌گری' &&
     editRequest.body.expected_version === 3);
 
   w.Modals.openAddArticleModal();
@@ -225,18 +244,39 @@ const check = (name, condition, detail = '') => {
 
   w.App.state.articles = [{
     id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',
+    tags: ['مدیریت ریسک', '<img src=x onerror=alert(2)>'],
     author_name: 'نویسنده <script>alert(1)</script>', author_type: 'Person',
     sources: [
       { label: 'مرجع امن', url: 'https://safe.example/reference' },
       { label: '<img src=x onerror=alert(1)>', url: 'https://safe.example/escaped-label' },
       { label: 'لینک ناامن', url: 'javascript:alert(1)' }
     ]
+  }, {
+    id: 78, title: 'مقاله مرتبط', body: 'محتوای مرتبط', status: 'published',
+    tags: ['مدیریت ریسک']
+  }, {
+    id: 79, title: 'پیش‌نویس هم‌برچسب', body: 'پیش‌نویس', status: 'draft',
+    tags: ['مدیریت ریسک']
+  }, {
+    id: 80, title: 'مقاله نامرتبط', body: 'محتوای دیگر', status: 'published',
+    tags: ['بازارهای دیگر']
   }];
   openArticleReader(77);
   const readerHtml = w.document.getElementById('sheetContent').innerHTML;
   check('Telegram article reader displays an escaped author byline',
     readerHtml.includes('نویسنده &lt;script&gt;alert(1)&lt;/script&gt;') &&
     !readerHtml.includes('<script>alert(1)</script>'));
+  check('Telegram article reader renders escaped topic tags',
+    readerHtml.includes('article-reader-tags') &&
+    readerHtml.includes('مدیریت ریسک') &&
+    readerHtml.includes('&lt;img src=x onerror=alert(2)&gt;') &&
+    !readerHtml.includes('<img src=x onerror=alert(2)>'));
+  check('Telegram article reader links only published shared-tag articles',
+    readerHtml.includes('article-reader-related') &&
+    readerHtml.includes('مقاله مرتبط') &&
+    readerHtml.includes('Views.openArticleReader(78)') &&
+    !readerHtml.includes('پیش‌نویس هم‌برچسب') &&
+    !readerHtml.includes('Views.openArticleReader(80)'));
   check('Telegram article reader exposes safe HTTPS source links',
     readerHtml.includes('href="https://safe.example/reference"') &&
     readerHtml.includes('rel="noopener noreferrer"') &&

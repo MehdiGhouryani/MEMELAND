@@ -80,6 +80,34 @@ def _article_path(item_id, slug=None) -> str:
     return path
 
 
+def _tag_keys(tags) -> set[str]:
+    if not isinstance(tags, list):
+        return set()
+    return {
+        key for tag in tags if isinstance(tag, str)
+        if (key := content._slugify(tag))
+    }
+
+
+def _related_articles(item: dict, limit: int = 3) -> list[dict]:
+    current_id = item.get("id")
+    current_tags = _tag_keys(item.get("tags"))
+    if not current_tags:
+        return []
+    matches = []
+    for candidate in content.list_items("articles"):
+        if candidate.get("id") == current_id:
+            continue
+        shared = current_tags & _tag_keys(candidate.get("tags"))
+        if not shared:
+            continue
+        # Prefer the highest topical overlap; stable recency/ID break ties.
+        updated = _iso_datetime(candidate.get("updated_at")) or ""
+        matches.append((len(shared), updated, int(candidate.get("id") or 0), candidate))
+    matches.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
+    return [row[3] for row in matches[:max(0, min(int(limit), 5))]]
+
+
 def _iso_datetime(value) -> str | None:
     raw = str(value or "").strip()
     if not raw:
@@ -354,6 +382,10 @@ async def handle_article_page(request: web.Request) -> web.Response:
             if isinstance(source, dict) and isinstance(source.get("label"), str)
             and isinstance(source.get("url"), str) and source["url"].startswith("https://")
         ]
+    tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+    clean_tags = [tag for tag in tags if isinstance(tag, str) and tag.strip()]
+    if clean_tags:
+        schema["keywords"] = clean_tags
 
     head = _head(
         title=page_title,
@@ -393,6 +425,31 @@ async def handle_article_page(request: web.Request) -> web.Response:
         + '</ol></section>'
         if source_entries else ""
     )
+    tags_html = (
+        '<ul class="article-tags" aria-label="برچسب‌های موضوعی">'
+        + "".join(f'<li><span class="article-tag">{_escape(tag)}</span></li>' for tag in clean_tags)
+        + '</ul>'
+        if clean_tags else ""
+    )
+    related_items = _related_articles(item)
+    related_entries = []
+    for related in related_items:
+        try:
+            related_id = int(related["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        related_path = _article_path(related_id, related.get("slug"))
+        related_entries.append(
+            f'<li class="related-article"><a href="{_escape(related_path)}">{_escape(related.get("title"))}</a>'
+            f'<p>{_escape(_description(related))}</p></li>'
+        )
+    related_html = (
+        '<section class="related-articles" aria-labelledby="related-articles-title">'
+        '<h2 id="related-articles-title">مطالب مرتبط</h2><ul>'
+        + "".join(related_entries)
+        + '</ul></section>'
+        if related_entries else ""
+    )
     article_html = _render_document(item)
     body = (
         f"{head}<body><main class=\"public-shell\">"
@@ -401,7 +458,7 @@ async def handle_article_page(request: web.Request) -> web.Response:
         f"<article class=\"public-article\"><nav aria-label=\"مسیر صفحه\"><a href=\"/academy\">آکادمی</a>"
         f"<span aria-hidden=\"true\"> / </span><span>{_escape(title_text)}</span></nav>"
         f"<header class=\"article-heading\"><h1>{_escape(title_text)}</h1>{published_html}{author_html}</header>"
-        f"{image_html}<div class=\"article-content\">{article_html}</div>{sources_html}</article>"
+        f"{image_html}{tags_html}<div class=\"article-content\">{article_html}</div>{sources_html}{related_html}</article>"
         f"<footer class=\"public-footer\"><a href=\"/academy\">مقالات بیشتر</a> · "
         f"<a href=\"/\">بازگشت به MEMELAND</a></footer></main></body></html>"
     )
@@ -447,6 +504,9 @@ async def handle_atom_feed(_request: web.Request) -> web.Response:
         if published:
             parts.append(f"<published>{xml_escape(published)}</published>")
         parts.append(f"<summary type=\"text\">{xml_escape(_description(item))}</summary>")
+        for tag in item.get("tags", []) if isinstance(item.get("tags"), list) else []:
+            if isinstance(tag, str) and tag.strip():
+                parts.append(f'<category term="{_xml_attr(tag)}"/>')
 
         author_name = str(item.get("author_name") or "").strip()
         if author_name:

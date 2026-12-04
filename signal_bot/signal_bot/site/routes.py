@@ -1464,6 +1464,7 @@ async def handle_content_post(request: web.Request) -> web.Response:
             author_name=body.get("author_name"),
             author_type=body.get("author_type"),
             sources=body.get("sources"),
+            tags=body.get("tags"),
         )
     except content.ContentValidationError as exc:
         return _json_error(400, str(exc))
@@ -1538,6 +1539,8 @@ async def handle_content_patch(request: web.Request) -> web.Response:
             metadata_fields["author_type"] = body.get("author_type")
         if "sources" in body:
             metadata_fields["sources"] = body.get("sources")
+        if "tags" in body:
+            metadata_fields["tags"] = body.get("tags")
         item = content.update_item(
             key, item_id, title, text, body.get("image"),
             actor_id=session.get("telegram_id"),
