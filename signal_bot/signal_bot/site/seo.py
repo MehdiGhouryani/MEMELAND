@@ -19,6 +19,9 @@ from signal_bot.config import settings
 from signal_bot.site import content, feature_controls
 
 
+_MAX_SQLITE_INT = (1 << 63) - 1
+
+
 def _site_base() -> str:
     raw = str(getattr(settings, "SITE_URL", "") or "").strip().rstrip("/")
     if not raw:
@@ -254,7 +257,7 @@ async def handle_article_page(request: web.Request) -> web.Response:
         article_id = int(request.match_info["item_id"])
     except (KeyError, TypeError, ValueError):
         raise web.HTTPNotFound()
-    if article_id <= 0:
+    if article_id <= 0 or article_id > _MAX_SQLITE_INT:
         raise web.HTTPNotFound()
     item = content.get_item("articles", article_id)
     if not item or item.get("status") != "published":
