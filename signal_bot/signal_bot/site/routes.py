@@ -1412,7 +1412,10 @@ async def handle_content_get(request: web.Request) -> web.Response:
     # Authenticated admins may inspect drafts; public readers only receive published content.
     session = _require_admin(request)
     include_unpublished = bool(session and session.get("is_admin"))
-    return web.json_response(content.list_items(key, include_unpublished=include_unpublished))
+    return web.json_response(
+        content.list_items(key, include_unpublished=include_unpublished),
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 async def handle_content_post(request: web.Request) -> web.Response:
@@ -1478,7 +1481,10 @@ async def handle_content_versions(request: web.Request) -> web.Response:
         return _json_error(400, "شناسه محتوا نامعتبر است")
     if not content.get_item(key, item_id):
         return _json_error(404, "محتوا یافت نشد")
-    return web.json_response({"items": content.list_versions(key, item_id)})
+    return web.json_response(
+        {"items": content.list_versions(key, item_id)},
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 async def handle_content_patch(request: web.Request) -> web.Response:
@@ -1522,7 +1528,10 @@ async def handle_content_patch(request: web.Request) -> web.Response:
         "ContentUpdate: key=%s id=%s version=%s by=%s status=%s",
         key, item_id, item["version"], session.get("telegram_id"), item["status"],
     )
-    return web.json_response({"ok": True, "item": item})
+    return web.json_response(
+        {"ok": True, "item": item},
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 async def handle_content_publish(request: web.Request) -> web.Response:

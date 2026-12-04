@@ -76,6 +76,8 @@ async def main_async() -> None:
             admin_list = await client.get("/site/content/articles", headers=admin_headers)
             admin_items = await admin_list.json()
             check("admins can inspect drafts", any(x["id"] == draft["id"] for x in admin_items))
+            check("admin content response cannot be cached",
+                  "no-store" in admin_list.headers.get("Cache-Control", "").lower())
 
             stale = await client.patch(
                 f"/site/content/articles/{draft['id']}",
@@ -110,6 +112,8 @@ async def main_async() -> None:
             check("version history preserves both immutable snapshots",
                   versions_resp.status == 200 and [x["version"] for x in versions] == [2, 1]
                   and versions[1]["title"] == "پیش‌نویس اول")
+            check("version history is never cached",
+                  "no-store" in versions_resp.headers.get("Cache-Control", "").lower())
             guest_versions = await client.get(f"/site/content/articles/{draft['id']}/versions")
             check("version history is admin-only", guest_versions.status == 403)
 
