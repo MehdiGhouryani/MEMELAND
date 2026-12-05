@@ -447,17 +447,24 @@ const App = {
     this.syncFab();
 
     if (window.Views && typeof Views.closeBottomSheet === 'function') {
-      Views.closeBottomSheet();
+      Views.closeBottomSheet({ restoreFocus: false });
     }
 
     document.querySelectorAll('.tab-view').forEach(el => el.classList.remove('active'));
-    document.querySelectorAll('.bottom-nav .nav-btn').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.bottom-nav .nav-btn').forEach(el => {
+      el.classList.remove('active');
+      el.removeAttribute('aria-current');
+    });
 
     const activeView = document.getElementById(`tab-${tabName}`);
     if (activeView) activeView.classList.add('active');
 
     const navBtn = document.querySelector(`.bottom-nav .nav-btn[data-tab-name="${tabName}"]`);
-    if (navBtn) navBtn.classList.add('active');
+    if (navBtn) {
+      navBtn.classList.add('active');
+      navBtn.setAttribute('aria-current', 'page');
+      navBtn.focus();
+    }
 
     if (window.TGBridge) TGBridge.syncBackButton(tabName !== 'signals');
     if (window.Views && typeof Views.renderCurrent === 'function') {

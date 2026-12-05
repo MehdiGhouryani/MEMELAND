@@ -487,7 +487,7 @@ const Views = {
     (focusables[0] || surface).focus();
   },
 
-  closeBottomSheet() {
+  closeBottomSheet(options = {}) {
     const sheet = document.getElementById('bottomSheet');
     if (sheet) {
       sheet.classList.remove('show');
@@ -496,7 +496,8 @@ const Views = {
 
     const returnFocus = this._bottomSheetReturnFocus;
     this._bottomSheetReturnFocus = null;
-    if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
+    if (options.restoreFocus !== false && returnFocus &&
+        returnFocus.isConnected && typeof returnFocus.focus === 'function') {
       returnFocus.focus();
     }
 

@@ -452,6 +452,35 @@ async function t14_card_redesign() {
 
 }
 
+async function t32_navigation_current_page_semantics() {
+  console.log('\n=== ۳۲) ناوبری اصلی: وضعیت تب فعال برای صفحه‌خوان ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  const nav = w.document.querySelector('.bottom-nav');
+  const currentTabs = () => [...nav.querySelectorAll('.nav-btn[aria-current="page"]')]
+    .map(button => button.getAttribute('data-tab-name'));
+
+  check('ناوبری اصلی یک نام قابل‌فهم برای landmark دارد',
+    nav.getAttribute('aria-label') === 'ناوبری اصلی');
+  check('در شروع فقط تب سیگنال‌ها به‌عنوان صفحه‌ی جاری اعلام می‌شود',
+    currentTabs().length === 1 && currentTabs()[0] === 'signals');
+
+  w.App.switchTab('leaderboard');
+  check('با تغییر تب، aria-current به لیدربورد منتقل می‌شود',
+    currentTabs().length === 1 && currentTabs()[0] === 'leaderboard' &&
+      nav.querySelector('[data-tab-name="leaderboard"]').classList.contains('active') &&
+      w.document.activeElement === nav.querySelector('[data-tab-name="leaderboard"]'));
+
+  w.App.switchTab('academy');
+  check('وضعیت جاری همگام با تب آکادمی به‌روز می‌شود',
+    currentTabs().length === 1 && currentTabs()[0] === 'academy');
+
+  w.App.state.featureControls['web.nav.profile'] = { visible: false, enabled: false };
+  const accepted = w.App.switchTab('profile');
+  check('تب غیرفعال نه باز می‌شود و نه وضعیت جاری را تغییر می‌دهد',
+    accepted === false && currentTabs().length === 1 && currentTabs()[0] === 'academy');
+}
+
 async function t31_bottom_sheet_accessibility() {
   console.log('\n=== ۳۱) باتم‌شیت: معنای دیالوگ، تله‌ی فوکوس و بازگشت فوکوس ===');
   const { w } = await createApp({ route: baseRoute() });
@@ -696,7 +725,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
