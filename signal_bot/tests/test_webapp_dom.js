@@ -452,6 +452,27 @@ async function t14_card_redesign() {
 
 }
 
+async function t34_mobile_signal_layout_contracts() {
+  console.log('\n=== ۳۴) موبایل: شکست خط کارت، اهداف لمسی و کش CSS ===');
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
+  check('CSS جدید با نسخه‌ی مستقل بارگذاری می‌شود', /style\.css\?v=9\.3\.1/.test(html));
+  check('ردیف نماد و نتیجه روی صفحه‌ی باریک اجازه‌ی شکست خط دارد',
+    /\.card-atomic-top\s*\{[^}]*flex-wrap:\s*wrap/s.test(css));
+  check('اطلاعات نماد فضای قابل‌کوچک‌شدن دارد و در عرض کم می‌شکند',
+    /\.token-meta\s*\{[^}]*min-width:\s*0[^}]*flex-wrap:\s*wrap/s.test(css));
+  check('نتیجه‌ی سود/ضرر روی دو خط تقسیم نمی‌شود',
+    /\.roi-badge\s*\{[^}]*white-space:\s*nowrap/s.test(css));
+  check('اقدام اصلی کارت حداقل ۴۴px ارتفاع دارد',
+    /\.card-main-action\s*\{[^}]*min-height:\s*44px/s.test(css));
+  check('دکمه‌های کپی و پرونده حداقل ۴۴px واقعی دارند',
+    /\.ca-chip,\s*\.caller-chip\s*\{[^}]*min-height:\s*44px/s.test(css));
+  check('ناوبری پایین در هر چهار تب هدف لمسی حداقل ۴۴px دارد',
+    /\.nav-btn\s*\{[^}]*min-height:\s*44px/s.test(css));
+  check('گسترش پنهان pseudo-element که هدف‌های مجاور را هم‌پوشانی کند حذف شده',
+    !/\.ca-chip::after,\s*\.caller-chip::after/.test(css));
+}
+
 async function t33_signal_card_actions_are_semantic() {
   console.log('\n=== ۳۳) کارت سیگنال: سه اقدام مستقل و قابل‌دسترسی ===');
   const signal = {
@@ -780,7 +801,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
