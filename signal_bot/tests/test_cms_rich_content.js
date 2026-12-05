@@ -91,7 +91,8 @@ const check = (name, condition, detail = '') => {
       advancedFields.contains(sourcesInput) && advancedFields.contains(tagsInput)));
   check('new articles start as private drafts with an explicit save action',
     createStatus.value === 'draft' && createSubmit.textContent.trim() === 'ذخیرهٔ پیش‌نویس' &&
-      createStatusHelp.textContent.includes('فقط مدیران'));
+      createStatusHelp.textContent.includes('فقط مدیران'),
+    [createStatus.value, createSubmit.textContent.trim(), createStatusHelp.textContent].join(' | '));
   createStatus.value = 'published';
   w.Modals.updateArticleSubmitLabel();
   check('choosing public status makes the all-users action explicit',
