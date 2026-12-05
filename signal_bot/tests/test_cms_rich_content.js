@@ -91,7 +91,7 @@ const check = (name, condition, detail = '') => {
       advancedFields.contains(sourcesInput) && advancedFields.contains(tagsInput)));
   check('new articles start as private drafts with an explicit save action',
     createStatus.value === 'draft' && createSubmit.textContent.trim() === 'ذخیرهٔ پیش‌نویس' &&
-      createStatusHelp.textContent.includes('فقط مدیران'),
+      createStatusHelp.textContent.includes('فقط برای مدیران'),
     [createStatus.value, createSubmit.textContent.trim(), createStatusHelp.textContent].join(' | '));
   createStatus.value = 'published';
   w.Modals.updateArticleSubmitLabel();
@@ -207,7 +207,7 @@ const check = (name, condition, detail = '') => {
   w.Modals.updateArticleSubmitLabel('published');
   check('changing a published article to draft is labelled clearly',
     editSubmit.textContent.trim() === 'ذخیره به‌صورت پیش‌نویس' &&
-      w.document.getElementById('articleStatusHelp').textContent.includes('فقط مدیران'));
+      w.document.getElementById('articleStatusHelp').textContent.includes('فقط برای مدیران'));
   editStatus.value = 'published';
   w.Modals.updateArticleSubmitLabel('published');
   check('edit form restores saved SEO description and image ALT',

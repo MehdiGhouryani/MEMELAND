@@ -804,7 +804,7 @@ const Modals = {
           <option value="draft" selected>پیش‌نویس — فقط مدیران می‌بینند</option>
           <option value="published">انتشار برای همهٔ کاربران</option>
         </select>
-        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite">پیش‌نویس فقط برای مدیران نمایش داده می‌شود؛ هر زمان آماده بودید، آن را منتشر کنید.</small>
+        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite"></small>
       </div>
       ${this.isSuperAdmin() ? `
       <label style="display:flex; gap:8px; align-items:flex-start; margin:4px 0 12px; font-size:12px; cursor:pointer;">
@@ -885,7 +885,7 @@ const Modals = {
           <option value="draft" ${originalStatus === 'draft' ? 'selected' : ''}>پیش‌نویس — فقط مدیران می‌بینند</option>
           <option value="published" ${originalStatus === 'published' ? 'selected' : ''}>انتشار برای همهٔ کاربران</option>
         </select>
-        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite">${originalStatus === 'draft' ? 'پیش‌نویس فقط برای مدیران نمایش داده می‌شود؛ هر زمان آماده بودید، آن را منتشر کنید.' : 'این مقاله برای همهٔ کاربران آکادمی نمایش داده می‌شود.'}</small>
+        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite"></small>
       </div>
       <input type="hidden" id="articleExpectedVersion" value="${Number(article.version) || 1}">
       <div id="artFormMsg" role="alert" style="display:none;font-size:12px;line-height:1.7;padding:8px 10px;border-radius:var(--radius-sm);background:var(--red-subtle);color:var(--red);margin-bottom:10px;"></div>
