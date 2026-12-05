@@ -124,6 +124,7 @@ const Views = {
   renderSignalsList() {
     const listEl = document.getElementById('signalsFeedList');
     if (!listEl) return;
+    if (window.App && typeof App.updateFilterActiveDot === 'function') App.updateFilterActiveDot();
 
     const isClosed = App.state.signalSubTab === 'closed';
     const allSignals = App.state.signals || [];

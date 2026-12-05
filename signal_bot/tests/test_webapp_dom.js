@@ -443,6 +443,12 @@ async function t14_card_redesign() {
   check('پاک‌کردن جست‌وجو ورودی و فهرست را به حالت عادی برمی‌گرداند',
     w.App.state.searchQuery === '' && w.document.getElementById('tokenSearchInput').value === '' &&
       w.document.querySelectorAll('#signalsFeedList .card-atomic').length === 4);
+  w.App.state.signalFilters = { sort: 'oldest', timeRange: 'all', channel: 'all', risk: 'all' };
+  w.Views.renderSignalsList();
+  check('فیلتر ذخیره‌شده از نخستین رندر شمارندهٔ فعال را نشان می‌دهد',
+    w.document.getElementById('filterActiveDot').textContent === '۱' &&
+      w.document.getElementById('filterActiveDot').hidden === false);
+  w.Views.clearAllFilters();
 
 }
 
