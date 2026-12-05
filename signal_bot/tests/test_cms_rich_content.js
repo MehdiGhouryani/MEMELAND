@@ -82,6 +82,23 @@ const check = (name, condition, detail = '') => {
   const authorTypeInput = w.document.getElementById('articleAuthorType');
   const sourcesInput = w.document.getElementById('articleSources');
   const tagsInput = w.document.getElementById('articleTags');
+  const advancedFields = w.document.getElementById('articleAdvancedFields');
+  const createStatus = w.document.getElementById('articleStatus');
+  const createSubmit = w.document.getElementById('btnSubmitArticle');
+  const createStatusHelp = w.document.getElementById('articleStatusHelp');
+  check('optional article metadata stays inside one collapsed advanced section',
+    Boolean(advancedFields && !advancedFields.open && advancedFields.contains(slugInput) &&
+      advancedFields.contains(sourcesInput) && advancedFields.contains(tagsInput)));
+  check('new articles start as private drafts with an explicit save action',
+    createStatus.value === 'draft' && createSubmit.textContent.trim() === 'ذخیرهٔ پیش‌نویس' &&
+      createStatusHelp.textContent.includes('فقط مدیران'));
+  createStatus.value = 'published';
+  w.Modals.updateArticleSubmitLabel();
+  check('choosing public status makes the all-users action explicit',
+    createSubmit.textContent.trim() === 'انتشار برای همهٔ کاربران' &&
+      createStatusHelp.textContent.includes('برای همهٔ کاربران'));
+  createStatus.value = 'draft';
+  w.Modals.updateArticleSubmitLabel();
   check('new article form exposes SEO, ALT, slug, author, source and tag fields',
     Boolean(seoInput && altInput && slugInput && authorNameInput && authorTypeInput && sourcesInput &&
       tagsInput && seoInput.maxLength === 300 && altInput.maxLength === 300 &&
@@ -165,7 +182,8 @@ const check = (name, condition, detail = '') => {
     createRequest.body.tags.length === 2 &&
     createRequest.body.tags[0] === 'مدیریت ریسک' &&
     createRequest.body.sources.length === 1 &&
-    createRequest.body.sources[0].url === 'https://example.org/guide');
+    createRequest.body.sources[0].url === 'https://example.org/guide' &&
+    createRequest.body.status === 'draft');
 
   w.App.state.articles = [{
     id: 42, title: 'مقالهٔ ویرایشی', body: 'متن قبلی', image: null, status: 'published',
@@ -175,6 +193,22 @@ const check = (name, condition, detail = '') => {
     tags: ['مدیریت ریسک', 'تحلیل تکنیکال']
   }];
   w.Modals.openEditArticleModal(42);
+  const editAdvancedFields = w.document.getElementById('articleAdvancedFields');
+  const editStatus = w.document.getElementById('articleStatus');
+  const editSubmit = w.document.getElementById('btnSubmitArticle');
+  check('edit form keeps advanced metadata collapsed without losing saved values',
+    Boolean(editAdvancedFields && !editAdvancedFields.open &&
+      editAdvancedFields.contains(w.document.getElementById('articleTags')) &&
+      w.document.getElementById('articleTags').value === 'مدیریت ریسک\nتحلیل تکنیکال'));
+  check('editing a published article describes the action as saving changes',
+    editStatus.value === 'published' && editSubmit.textContent.trim() === 'ذخیرهٔ تغییرات');
+  editStatus.value = 'draft';
+  w.Modals.updateArticleSubmitLabel('published');
+  check('changing a published article to draft is labelled clearly',
+    editSubmit.textContent.trim() === 'ذخیره به‌صورت پیش‌نویس' &&
+      w.document.getElementById('articleStatusHelp').textContent.includes('فقط مدیران'));
+  editStatus.value = 'published';
+  w.Modals.updateArticleSubmitLabel('published');
   check('edit form restores saved SEO description and image ALT',
     w.document.getElementById('articleSeoDescription').value === 'خلاصهٔ قبلی' &&
     w.document.getElementById('articleImageAlt').value === 'تصویر قبلی' &&
@@ -241,6 +275,16 @@ const check = (name, condition, detail = '') => {
     faqToolbarModel.blocks[0].answer === 'پاسخ را اینجا بنویسید');
   check('FAQ formatting button is available in the article toolbar',
     Boolean(w.document.querySelector('#articleEditorToolbar button[onclick*="faq"]')));
+
+  w.App.state.academyTab = 'articles';
+  w.App.state.articles = [{
+    id: 81, title: 'مقالهٔ دسترس‌پذیر', body: 'متن مقاله', status: 'published'
+  }];
+  await w.Views.renderAcademy();
+  const articleCard = w.document.querySelector('.article-grid-card');
+  check('academy article cards are semantic buttons with an accessible name',
+    Boolean(articleCard && articleCard.tagName === 'BUTTON' && articleCard.type === 'button' &&
+      articleCard.getAttribute('aria-label') === 'مطالعه مقاله: مقالهٔ دسترس‌پذیر'));
 
   w.App.state.articles = [{
     id: 77, title: 'مقاله با منابع', body: 'متن مقاله', image: null, status: 'published',

@@ -723,150 +723,178 @@ const Modals = {
     }
   },
 
+  updateArticleSubmitLabel(originalStatus = null) {
+    const status = document.getElementById('articleStatus')?.value || 'draft';
+    const button = document.getElementById('btnSubmitArticle');
+    const help = document.getElementById('articleStatusHelp');
+
+    if (button) {
+      if (originalStatus === null) {
+        button.textContent = status === 'published' ? 'انتشار برای همهٔ کاربران' : 'ذخیرهٔ پیش‌نویس';
+      } else if (status === 'draft') {
+        button.textContent = originalStatus === 'published' ? 'ذخیره به‌صورت پیش‌نویس' : 'ذخیرهٔ پیش‌نویس';
+      } else {
+        button.textContent = originalStatus === 'draft' ? 'انتشار برای همهٔ کاربران' : 'ذخیرهٔ تغییرات';
+      }
+    }
+    if (help) {
+      help.textContent = status === 'draft'
+        ? 'پیش‌نویس فقط برای مدیران نمایش داده می‌شود؛ هر زمان آماده بودید، آن را منتشر کنید.'
+        : 'پس از ذخیره، مقاله برای همهٔ کاربران آکادمی نمایش داده می‌شود.';
+    }
+  },
+
+
   openAddArticleModal() {
     this.haptic('selection');
-
-    document.getElementById('modalTitle').textContent = 'انتشار مقاله در آکادمی';
+    document.getElementById('modalTitle').textContent = 'نوشتن مقاله جدید';
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
-        <label>عنوان مقاله:</label>
-        <input id="articleTitle" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="مثلاً روانشناسی رفتار تریدر در میم‌کوین‌ها...">
+        <label for="articleTitle">عنوان مقاله</label>
+        <input id="articleTitle" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="عنوان روشن و دقیق مقاله را بنویسید">
       </div>
       <div class="field">
-        <label for="articleSlug">نشانی خوانای مقاله (Slug)</label>
-        <input id="articleSlug" maxlength="100" oninput="Modals.updateArticleSeoPreview()" placeholder="خالی بگذارید تا از عنوان ساخته شود">
-        <small class="article-editor-help">حروف فارسی و لاتین، عدد و خط تیره مجاز است. نشانی پس از انتشار با تغییر عنوان خودکار عوض نمی‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="خلاصهٔ دقیق مقاله برای نتایج جست‌وجو (حداکثر ۳۰۰ نویسه)"></textarea>
-        <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
-        ${this._articleSeoSnippetPreviewHtml()}
-      </div>
-      <div class="field">
-        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
-        <input id="articleAuthorName" maxlength="120" placeholder="نام شخص یا سازمان تأییدشده">
-        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
-        <select id="articleAuthorType">
-          <option value="Organization" selected>سازمان</option>
-          <option value="Person">شخص</option>
-        </select>
-        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
-        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article"></textarea>
-        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
-        <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک\nروان‌شناسی معامله‌گری"></textarea>
-        <small class="article-editor-help">هر برچسب در یک خط؛ برچسب‌های مشترک برای نمایش مقاله‌های مرتبط استفاده می‌شوند.</small>
-      </div>
-      <div class="field">
-        <label>تصویر شاخص مقاله:</label>
-        <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
-        <input type="hidden" id="articleHeaderImg">
-        <div id="articleUploadStatus" style="font-size:11px; color:var(--text-muted); margin-top:5px;">فرمت‌های مجاز: JPG, PNG</div>
-        <label for="articleImageAlt" style="margin-top:10px;">متن جایگزین تصویر (ALT)</label>
-        <input id="articleImageAlt" maxlength="300" placeholder="توصیف کوتاه و دقیق تصویر برای دسترس‌پذیری">
-      </div>
-      <div class="field">
-        <label>متن کامل مقاله:</label>
+        <label for="articleBody">متن مقاله</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="7" maxlength="60000" oninput="Modals.updateArticleSeoPreview()" placeholder="محتوای آموزشی، تجربیات تحلیلی، استراتژی‌های مدیریت ریسک..."></textarea>
+        <textarea id="articleBody" rows="9" maxlength="60000" oninput="Modals.updateArticleSeoPreview()" placeholder="محتوای مقاله را اینجا بنویسید..." aria-required="true"></textarea>
       </div>
-      <div class="field">
-        <label for="articleStatus">وضعیت محتوا:</label>
-        <select id="articleStatus">
-          <option value="published">انتشار برای کاربران</option>
-          <option value="draft">ذخیره به‌صورت پیش‌نویس</option>
+      <details id="articleAdvancedFields" class="article-editor-advanced">
+        <summary><span class="article-editor-advanced__summary"><strong>تنظیمات تکمیلی (اختیاری)</strong><small>تصویر، نشانی، توضیح جست‌وجو، نویسنده، منابع و برچسب‌ها</small></span></summary>
+        <div class="article-editor-advanced__content">
+          <div class="field">
+            <label for="articlePhotoInput">تصویر شاخص مقاله</label>
+            <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
+            <input type="hidden" id="articleHeaderImg">
+            <div id="articleUploadStatus" class="article-editor-help">افزودن تصویر اختیاری است.</div>
+            <label for="articleImageAlt" style="margin-top:10px;">توضیح تصویر (ALT)</label>
+            <input id="articleImageAlt" maxlength="300" placeholder="توصیف کوتاه تصویر برای دسترس‌پذیری">
+          </div>
+          <div class="field">
+            <label for="articleSlug">نشانی خوانای مقاله</label>
+            <input id="articleSlug" maxlength="100" oninput="Modals.updateArticleSeoPreview()" placeholder="خالی بگذارید تا از عنوان ساخته شود">
+            <small class="article-editor-help">در صورت خالی‌بودن، نشانی از عنوان ساخته می‌شود.</small>
+          </div>
+          <div class="field">
+            <label for="articleSeoDescription">خلاصه برای موتورهای جست‌وجو</label>
+            <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview()" placeholder="خلاصهٔ دقیق مقاله (حداکثر ۳۰۰ نویسه)"></textarea>
+            <small class="article-editor-help">اختیاری است؛ در صورت خالی‌بودن، بخشی از متن مقاله استفاده می‌شود.</small>
+            ${this._articleSeoSnippetPreviewHtml()}
+          </div>
+          <div class="field">
+            <label for="articleAuthorName">نویسنده / ناشر</label>
+            <input id="articleAuthorName" maxlength="120" placeholder="نام شخص یا سازمان">
+            <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+            <select id="articleAuthorType"><option value="Organization" selected>سازمان</option><option value="Person">شخص</option></select>
+          </div>
+          <div class="field">
+            <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+            <textarea id="articleSources" rows="3" maxlength="23000" placeholder="عنوان منبع | https://example.com/article"></textarea>
+            <small class="article-editor-help">هر منبع در یک خط؛ فقط نشانی HTTPS پذیرفته می‌شود.</small>
+          </div>
+          <div class="field">
+            <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
+            <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک&#10;روان‌شناسی معامله‌گری"></textarea>
+            <small class="article-editor-help">هر برچسب در یک خط نوشته شود.</small>
+          </div>
+        </div>
+      </details>
+      <div class="field article-publish-state">
+        <label for="articleStatus">وضعیت مقاله</label>
+        <select id="articleStatus" onchange="Modals.updateArticleSubmitLabel()">
+          <option value="draft" selected>پیش‌نویس — فقط مدیران می‌بینند</option>
+          <option value="published">انتشار برای همهٔ کاربران</option>
         </select>
+        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite"></small>
       </div>
       ${this.isSuperAdmin() ? `
       <label style="display:flex; gap:8px; align-items:flex-start; margin:4px 0 12px; font-size:12px; cursor:pointer;">
         <input type="checkbox" id="articleAnnounce" style="margin-top:2px; width:22px; height:22px; flex-shrink:0; accent-color:var(--accent);">
-        <span>📣 ارسال به همه‌ی کاربران بات در پیام خصوصی<br>
-          <small style="color:var(--text-muted);">پیش‌فرض خاموش — برای هر مقاله جدا. قبل از ارسال، تعداد دقیق و تأییدیه نشان داده می‌شود.</small></span>
+        <span>📣 ارسال به همه‌ی کاربران بات در پیام خصوصی<br><small style="color:var(--text-muted);">پیش‌فرض خاموش است؛ پیش از ارسال، تعداد کاربران و تأییدیه نمایش داده می‌شود.</small></span>
       </label>` : ''}
       <div id="artFormMsg" role="alert" style="display:none; font-size:12px; line-height:1.7; padding:8px 10px; border-radius:var(--radius-sm); background:var(--red-subtle); color:var(--red); margin-bottom:10px;"></div>
-      <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitNewArticle()">انتشار مقاله</button>
+      <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitNewArticle()">ذخیرهٔ پیش‌نویس</button>
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
     this.updateArticleSeoPreview();
+    this.updateArticleSubmitLabel();
   },
-
-
 
   openEditArticleModal(articleId) {
     const article = (App.state.articles || []).find(item => Number(item.id) === Number(articleId));
     if (!article) return;
     this.haptic('selection');
+    const originalStatus = article.status === 'published' ? 'published' : 'draft';
     document.getElementById('modalTitle').textContent = 'ویرایش مقاله';
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
-        <label for="articleTitle">عنوان مقاله:</label>
+        <label for="articleTitle">عنوان مقاله</label>
         <input id="articleTitle" value="${escapeHtml(article.title || '')}" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">
       </div>
       <div class="field">
-        <label for="articleSlug">نشانی خوانای مقاله (Slug)</label>
-        <input id="articleSlug" value="${escapeHtml(article.slug || '')}" maxlength="100" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})" placeholder="نشانی یکتا">
-        <small class="article-editor-help">برای حفظ نشانی فعلی، مقدار را تغییر ندهید. نشانی قبلی خودکار به نشانی جدید هدایت می‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleSeoDescription">توضیح اختصاصی SEO</label>
-        <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(article.seo_description || '')}</textarea>
-        <small class="article-editor-help">خلاصه باید با محتوای مقاله منطبق باشد؛ موتور جست‌وجو ممکن است متن دیگری از صفحه انتخاب کند.</small>
-        ${this._articleSeoSnippetPreviewHtml(article.id)}
-      </div>
-      <div class="field">
-        <label for="articleAuthorName">نویسنده / ناشر (اختیاری)</label>
-        <input id="articleAuthorName" maxlength="120" value="${escapeHtml(article.author_name || '')}" placeholder="نام شخص یا سازمان تأییدشده">
-        <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
-        <select id="articleAuthorType">
-          <option value="Organization" ${!article.author_type || article.author_type === 'Organization' ? 'selected' : ''}>سازمان</option>
-          <option value="Person" ${article.author_type === 'Person' ? 'selected' : ''}>شخص</option>
-        </select>
-        <small class="article-editor-help">فقط نام و وابستگی واقعی را وارد کنید؛ در صورت خالی بودن، نویسنده به صفحه افزوده نمی‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
-        <textarea id="articleSources" rows="4" maxlength="23000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
-        <small class="article-editor-help">هر منبع در یک خط و با قالب «عنوان | URL». فقط نشانی HTTPS پذیرفته می‌شود.</small>
-      </div>
-      <div class="field">
-        <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
-        <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک\nروان‌شناسی معامله‌گری">${escapeHtml(this._articleTagsToText(article.tags))}</textarea>
-        <small class="article-editor-help">هر برچسب در یک خط؛ برچسب‌های مشترک برای نمایش مقاله‌های مرتبط استفاده می‌شوند.</small>
-      </div>
-      <div class="field">
-        <label>تصویر شاخص:</label>
-        <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
-        <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
-        <div id="articleUploadStatus" style="font-size:11px;color:var(--text-muted);margin-top:5px;">در صورت انتخاب تصویر جدید، تصویر قبلی جایگزین می‌شود.</div>
-        <label for="articleImageAlt" style="margin-top:10px;">متن جایگزین تصویر (ALT)</label>
-        <input id="articleImageAlt" maxlength="300" value="${escapeHtml(article.image_alt || '')}" placeholder="توصیف کوتاه و دقیق تصویر برای دسترس‌پذیری">
-      </div>
-      <div class="field">
-        <label for="articleBody">متن کامل:</label>
+        <label for="articleBody">متن مقاله</label>
         <div class="article-editor-toolbar-anchor">${this._articleEditorToolbarHtml()}</div>
-        <textarea id="articleBody" rows="8" maxlength="60000" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
+        <textarea id="articleBody" rows="9" maxlength="60000" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})" aria-required="true">${escapeHtml(this._articleDocumentToText(article.document, article.body || ''))}</textarea>
       </div>
-      <div class="field">
-        <label for="articleStatus">وضعیت:</label>
-        <select id="articleStatus">
-          <option value="published" ${article.status === 'published' ? 'selected' : ''}>انتشار برای کاربران</option>
-          <option value="draft" ${article.status === 'draft' ? 'selected' : ''}>پیش‌نویس</option>
+      <details id="articleAdvancedFields" class="article-editor-advanced">
+        <summary><span class="article-editor-advanced__summary"><strong>تنظیمات تکمیلی (اختیاری)</strong><small>تصویر، نشانی، توضیح جست‌وجو، نویسنده، منابع و برچسب‌ها</small></span></summary>
+        <div class="article-editor-advanced__content">
+          <div class="field">
+            <label for="articlePhotoInput">تصویر شاخص مقاله</label>
+            <input type="file" id="articlePhotoInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'articleHeaderImg', 'articleUploadStatus')">
+            <input type="hidden" id="articleHeaderImg" value="${escapeHtml(article.image || '')}">
+            <div id="articleUploadStatus" class="article-editor-help">در صورت انتخاب تصویر جدید، تصویر فعلی جایگزین می‌شود.</div>
+            <label for="articleImageAlt" style="margin-top:10px;">توضیح تصویر (ALT)</label>
+            <input id="articleImageAlt" maxlength="300" value="${escapeHtml(article.image_alt || '')}" placeholder="توصیف کوتاه تصویر برای دسترس‌پذیری">
+          </div>
+          <div class="field">
+            <label for="articleSlug">نشانی خوانای مقاله</label>
+            <input id="articleSlug" value="${escapeHtml(article.slug || '')}" maxlength="100" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})" placeholder="نشانی یکتا">
+            <small class="article-editor-help">نشانی قبلی پس از تغییر خودکار به نشانی جدید هدایت می‌شود.</small>
+          </div>
+          <div class="field">
+            <label for="articleSeoDescription">خلاصه برای موتورهای جست‌وجو</label>
+            <textarea id="articleSeoDescription" rows="2" maxlength="300" oninput="Modals.updateArticleSeoPreview(${Number(article.id)})">${escapeHtml(article.seo_description || '')}</textarea>
+            <small class="article-editor-help">در صورت خالی‌بودن، بخشی از متن مقاله استفاده می‌شود.</small>
+            ${this._articleSeoSnippetPreviewHtml(article.id)}
+          </div>
+          <div class="field">
+            <label for="articleAuthorName">نویسنده / ناشر</label>
+            <input id="articleAuthorName" maxlength="120" value="${escapeHtml(article.author_name || '')}" placeholder="نام شخص یا سازمان">
+            <label for="articleAuthorType" style="margin-top:8px;">نوع نویسنده</label>
+            <select id="articleAuthorType">
+              <option value="Organization" ${!article.author_type || article.author_type === 'Organization' ? 'selected' : ''}>سازمان</option>
+              <option value="Person" ${article.author_type === 'Person' ? 'selected' : ''}>شخص</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="articleSources">منابع و مراجع (حداکثر ۱۰ مورد)</label>
+            <textarea id="articleSources" rows="3" maxlength="23000" placeholder="عنوان منبع | https://example.com/article">${escapeHtml(this._articleSourcesToText(article.sources))}</textarea>
+            <small class="article-editor-help">هر منبع در یک خط؛ فقط نشانی HTTPS پذیرفته می‌شود.</small>
+          </div>
+          <div class="field">
+            <label for="articleTags">برچسب‌های موضوعی (حداکثر ۸ مورد)</label>
+            <textarea id="articleTags" rows="2" maxlength="400" placeholder="مدیریت ریسک&#10;روان‌شناسی معامله‌گری">${escapeHtml(this._articleTagsToText(article.tags))}</textarea>
+            <small class="article-editor-help">هر برچسب در یک خط نوشته شود.</small>
+          </div>
+        </div>
+      </details>
+      <div class="field article-publish-state">
+        <label for="articleStatus">وضعیت مقاله</label>
+        <select id="articleStatus" onchange="Modals.updateArticleSubmitLabel('${originalStatus}')">
+          <option value="draft" ${originalStatus === 'draft' ? 'selected' : ''}>پیش‌نویس — فقط مدیران می‌بینند</option>
+          <option value="published" ${originalStatus === 'published' ? 'selected' : ''}>انتشار برای همهٔ کاربران</option>
         </select>
+        <small id="articleStatusHelp" class="article-editor-help" role="status" aria-live="polite"></small>
       </div>
       <input type="hidden" id="articleExpectedVersion" value="${Number(article.version) || 1}">
       <div id="artFormMsg" role="alert" style="display:none;font-size:12px;line-height:1.7;padding:8px 10px;border-radius:var(--radius-sm);background:var(--red-subtle);color:var(--red);margin-bottom:10px;"></div>
-      <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitEditArticle(${Number(article.id)})">ذخیرهٔ نسخهٔ جدید</button>
+      <button class="btn btn-primary" id="btnSubmitArticle" onclick="Modals.submitEditArticle(${Number(article.id)})">ذخیرهٔ تغییرات</button>
     `;
     this._enhanceFileInputs();
     document.getElementById('modalOverlay').classList.add('show');
     this.updateArticleSeoPreview(article.id);
+    this.updateArticleSubmitLabel(originalStatus);
   },
 
   submitEditArticle(articleId) {
@@ -1018,7 +1046,7 @@ const Modals = {
     const authorType = document.getElementById('articleAuthorType')?.value || 'Organization';
     const sourcesResult = this._articleSourcesFromText(document.getElementById('articleSources')?.value || '');
     const tagsResult = this._articleTagsFromText(document.getElementById('articleTags')?.value || '');
-    const status = document.getElementById('articleStatus')?.value || 'published';
+    const status = document.getElementById('articleStatus')?.value || 'draft';
 
     if (!title || !body) {
       this._formMsg('artFormMsg', 'عنوان و متن مقاله الزامی است');

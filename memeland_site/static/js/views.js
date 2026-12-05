@@ -696,7 +696,7 @@ const Views = {
         adminActionHeader = `
           <div style="margin-bottom:12px;">
             <button class="btn btn-secondary" style="border-style:dashed; border-color:var(--accent); color:var(--accent-light);" onclick="Modals.openAddArticleModal()">
-              ➕ نگارش و انتشار مقاله جدید
+              ➕ نوشتن مقاله
             </button>
           </div>
         `;
@@ -740,7 +740,7 @@ const Views = {
               : '';
 
             return `
-              <div class="article-grid-card" onclick="Views.openArticleReader(${art.id})">
+              <button type="button" class="article-grid-card" aria-label="مطالعه مقاله: ${title}" onclick="Views.openArticleReader(${art.id})">
                 <div class="article-grid-cover">
                   ${headerImg ? `
                     <img src="${escapeHtml(headerImg)}" alt="${imageAlt}" loading="lazy">
@@ -757,7 +757,7 @@ const Views = {
                     <span class="article-read-badge">مطالعه ↗</span>
                   </div>
                 </div>
-              </div>
+              </button>
             `;
           }).join('')}
         </div>

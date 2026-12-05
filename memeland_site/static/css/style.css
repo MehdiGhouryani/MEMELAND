@@ -1430,3 +1430,75 @@ details.form-more[open] > summary::after { content: '▴'; }
   color: var(--text-muted);
   font-size: 9px;
 }
+
+
+/* Keep optional publishing metadata out of the default writing path. */
+.article-editor-advanced {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: clip;
+}
+.article-editor-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 12px 14px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.article-editor-advanced > summary::-webkit-details-marker { display: none; }
+.article-editor-advanced > summary::after {
+  content: '+';
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+.article-editor-advanced[open] > summary::after { content: '−'; }
+.article-editor-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -3px;
+}
+.article-editor-advanced__summary { display: grid; gap: 3px; }
+.article-editor-advanced__summary small {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.article-editor-advanced__content {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+}
+.article-publish-state { margin-top: 16px; }
+.article-publish-state select { min-height: 44px; }
+
+/* Article cards are real buttons so keyboard and assistive-technology users can open them. */
+.article-grid-card {
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.article-grid-card:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 3px;
+  position: relative;
+  z-index: 1;
+}
