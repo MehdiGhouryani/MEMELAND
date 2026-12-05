@@ -555,9 +555,9 @@ document.addEventListener('click', (e) => {
   if (ov && ov.classList.contains('show')) return;
   const t = e.target && e.target.closest ? e.target.closest('button, a, [onclick]') : null;
   if (!t) return;
+  window.__modalTrigger = t;
   const sheet = document.getElementById('bottomSheet');
   if (sheet && sheet.classList.contains('show') && sheet.contains(t)) return;
-  window.__modalTrigger = t;
   window.__sheetTrigger = t;
 }, true);
 

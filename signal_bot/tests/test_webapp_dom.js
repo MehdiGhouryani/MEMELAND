@@ -472,6 +472,13 @@ async function t31_bottom_sheet_accessibility() {
   check('فوکوس پس از بازشدن داخل باتم‌شیت قرار می‌گیرد',
     surface.contains(w.document.activeElement));
 
+  const nestedAction = w.document.createElement('button');
+  nestedAction.textContent = 'اقدام داخل پنل';
+  surface.appendChild(nestedAction);
+  nestedAction.click();
+  check('کلیک داخل باتم‌شیت، محرک مودال بعدی را ثبت می‌کند',
+    w.__modalTrigger === nestedAction && w.__sheetTrigger === null);
+
   const focusables = [...surface.querySelectorAll('button, input, select, textarea, a[href], summary')]
     .filter(el => !el.disabled && el.type !== 'hidden');
   const first = focusables[0], last = focusables[focusables.length - 1];
