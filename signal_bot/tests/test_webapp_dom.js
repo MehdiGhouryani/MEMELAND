@@ -452,6 +452,59 @@ async function t14_card_redesign() {
 
 }
 
+async function t35_profile_entry_and_mobile_layout() {
+  console.log('\n=== ۳۵) پروفایل: دکمه‌ی هدر، نمایش ثبت از ربات و چیدمان موبایل ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+
+  const profileTrigger = w.document.querySelector('.user-pill');
+  check('میانبر پروفایل در هدر یک دکمه‌ی واقعی با مقصد مشخص است',
+    profileTrigger?.tagName === 'BUTTON' &&
+      profileTrigger.type === 'button' &&
+      profileTrigger.getAttribute('aria-controls') === 'tab-profile');
+  profileTrigger?.click();
+  check('کلیک میانبر هدر تب پروفایل را باز می‌کند', w.App.state.currentTab === 'profile');
+
+  let openedUrl = '';
+  w.Telegram.WebApp.openLink = url => { openedUrl = url; };
+  w.App.state.session = {
+    telegram_id: 555,
+    display_name: 'کاربر آزمایشی با نام بلند برای بررسی شکست خط',
+    username: 'profile_test',
+    bot_username: '@MemeLandBot',
+    can_publish: false,
+    quota: { daily_limit: 5, signals_today: 2 }
+  };
+  w.App.updateUserInterface();
+
+  const botButton = w.document.getElementById('profileBotBtn');
+  check('دکمه‌ی ثبت از ربات فقط برای کاربر غیرمجاز با نام ربات نمایش داده می‌شود',
+    botButton?.style.display === 'inline-flex' &&
+      botButton.classList.contains('profile-bot-link') &&
+      botButton.getAttribute('aria-label').includes('ثبت سیگنال'));
+  botButton?.click();
+  check('دکمه‌ی ثبت از ربات آدرس دقیق ربات را باز می‌کند',
+    openedUrl === 'https://t.me/MemeLandBot', openedUrl);
+
+  w.App.state.session.can_publish = true;
+  w.App.updateUserInterface();
+  check('پس از فعال‌شدن دسترسی وب، میانبر ثبت از ربات پنهان می‌شود',
+    botButton.style.display === 'none');
+
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
+  check('نام بلند پروفایل در چیدمان اجازه‌ی شکستن خط دارد',
+    /\.profile-name\s*\{[^}]*overflow-wrap:\s*anywhere/s.test(css));
+  check('ردیف‌های پروفایل در عرض کم می‌شکنند و مقدار بلند از کارت بیرون نمی‌زند',
+    /\.status-item\s*\{[^}]*flex-wrap:\s*wrap/s.test(css) &&
+      /\.status-val\s*\{[^}]*overflow-wrap:\s*anywhere/s.test(css));
+  check('میانبر هدر و ثبت از ربات حداقل ۴۴px ارتفاع دارند',
+    /\.user-pill\s*\{[^}]*min-height:\s*44px/s.test(css) &&
+      /\.profile-bot-link\s*\{[^}]*min-height:\s*44px/s.test(css));
+  check('کلید کش CSS بعد از تغییر پروفایل به‌روز شده است',
+    /style\.css\?v=9\.3\.2/.test(html));
+}
+
 async function t34_mobile_signal_layout_contracts() {
   console.log('\n=== ۳۴) موبایل: شکست خط کارت، اهداف لمسی و کش CSS ===');
   const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
@@ -801,7 +854,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }

@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="/static/css/style.css?v=9.3.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=9.3.2">
   <link rel="stylesheet" href="/static/css/roles.css?v=9.1.0">
   <link rel="stylesheet" href="/static/css/pull_refresh.css?v=9.1.0">
 </head>
@@ -85,10 +85,10 @@
       <span class="brand-name">MEMELAND<span class="text-teal">.HUB</span></span>
     </div>
     <div class="header-user">
-      <div class="user-pill" onclick="App.switchTab('profile')">
+      <button type="button" class="user-pill" aria-controls="tab-profile" onclick="App.switchTab('profile')">
         <span id="headerUserName" class="user-name">...</span>
         <span id="headerAdminBadge" class="admin-chip" style="display:none;">ADMIN</span>
-      </div>
+      </button>
     </div>
   </header>
 
@@ -161,7 +161,7 @@
           <div class="status-item">
             <span class="status-label">سهمیه سیگنال امروز:</span>
             <span id="profileQuotaText" class="status-val mono text-gold">۰ / ۵</span>
-            <button id="profileBotBtn" class="status-val" style="display:none;background:none;border:0;color:var(--accent,#818cf8);cursor:pointer;font:inherit;">🤖 ثبت از ربات ↗</button>
+            <button id="profileBotBtn" type="button" class="status-val profile-bot-link" aria-label="باز کردن ربات برای ثبت سیگنال" style="display:none;">🤖 ثبت از ربات ↗</button>
           </div>
           <div class="status-item">
             <span class="status-label">شناسه عددی تلگرام:</span>
@@ -226,7 +226,7 @@
     // ببرید (یا بهتر: از CI پرش کنید). با این، خط [BOOT] هر فایل ثابت
     // می‌کنه که نسخه‌ی درست واقعاً رو مرورگر لود شده — به‌جای این‌که فرض
     // کنیم دیپلوی درست بوده.
-    window.__MH_BUILD = '2026-12-06.6';
+    window.__MH_BUILD = '2026-12-06.7';
     window.__MH_SID = Math.random().toString(36).slice(2, 8);
     window.__MH_PREBOOT = [];
     window.logEvent = function (tag, ev, kv) { window.__MH_PREBOOT.push({ lv: 'I', tag: tag, ev: ev, kv: kv }); };

@@ -356,7 +356,7 @@ const App = {
     const botBtn = document.getElementById('profileBotBtn');
     if (botBtn) {
       const bot = String(s?.bot_username || '').replace(/^@/, '');
-      botBtn.style.display = (!canPublish && bot) ? 'inline-block' : 'none';
+      botBtn.style.display = (!canPublish && bot) ? 'inline-flex' : 'none';
       botBtn.onclick = () => { if (bot && window.TGBridge) TGBridge.openLink(`https://t.me/${bot}`); };
     }
     this.syncFab(canPublish);
