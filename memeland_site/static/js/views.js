@@ -200,12 +200,19 @@ const Views = {
       </div>` : '';
 
     if (list.length === 0) {
+      const emptyMessage = hiddenByFilters > 0
+        ? 'هیچ سیگنالی با فیلترهای فعال مطابقت ندارد.'
+        : App.state.searchQuery
+          ? 'نتیجه‌ای برای «' + escapeHtml(App.state.searchQuery) + '» پیدا نشد.'
+          : 'در این بخش هنوز سیگنالی ثبت نشده است.';
+      const emptyAction = App.state.searchQuery
+        ? '<button type="button" class="btn btn-secondary" style="width:auto;margin-top:12px;" onclick="App.clearSignalSearch()">پاک‌کردن جست‌وجو</button>'
+        : '';
       listEl.innerHTML = staleBanner + filterNotice + `
         <div style="text-align:center; padding:44px 20px; color:var(--text-muted); font-size:12px;">
-          <div style="font-size:28px; margin-bottom:8px; opacity:0.6;">⚡</div>
-          ${hiddenByFilters > 0
-            ? 'هیچ سیگنالی با این فیلترها مطابقت نداشت.'
-            : 'سیگنال فعالی در این بخش موجود نیست.'}
+          <div style="font-size:28px; margin-bottom:8px; opacity:0.6;" aria-hidden="true">⌕</div>
+          <div>${emptyMessage}</div>
+          ${emptyAction}
         </div>
       `;
       return;
@@ -480,15 +487,20 @@ const Views = {
   // شد. یه catch محلی همینجا، تو همون فایل/اسکوپ، همیشه به پیام و stack
   // واقعی خطا دسترسی داره، مهم نیست وب‌ویو چیکار می‌کنه.
 
+
   syncFilterChipsUI() {
     try {
       const f = App.state.signalFilters || { sort: 'newest', timeRange: 'all', channel: 'all', risk: 'all' };
-      const sortEl = document.getElementById('chipSort');
-      const timeEl = document.getElementById('chipTimeRange');
-      const chEl = document.getElementById('chipChannel');
-      if (sortEl) sortEl.value = f.sort;
-      if (timeEl) timeEl.value = f.timeRange;
-      if (chEl) chEl.value = f.channel;
+      const controls = {
+        chipSort: f.sort,
+        chipTimeRange: f.timeRange,
+        chipChannel: f.channel,
+        chipRiskModal: f.risk
+      };
+      Object.entries(controls).forEach(([id, value]) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value;
+      });
       App.updateFilterActiveDot();
     } catch (e) {
       window.logEvent('JSERR', 'syncFilterChipsUI', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
@@ -496,43 +508,64 @@ const Views = {
   },
 
   onChipFilterChange() {
-    try {
-      this.haptic('selection');
-      App.state.signalFilters = Object.assign({}, App.state.signalFilters, {
-        sort: document.getElementById('chipSort')?.value || 'newest',
-        timeRange: document.getElementById('chipTimeRange')?.value || 'all',
-        channel: document.getElementById('chipChannel')?.value || 'all',
-      });
-      App.saveSignalFilters();
-      App.updateFilterActiveDot();
-      this.renderSignalsList();
-    } catch (e) {
-      window.logEvent('JSERR', 'onChipFilterChange', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
-    }
+    this.applySignalFilters();
   },
 
-  openRiskFilterPanel() {
+  openSignalFiltersPanel() {
     try {
       this.haptic('selection');
-      const f = App.state.signalFilters || { sort: 'newest', timeRange: 'all', channel: 'all', risk: 'all' };
       const body = document.getElementById('sheetContent');
       if (!body) return;
 
       body.innerHTML = `
-        <h3 style="font-size:15px; font-weight:700; margin-bottom:14px;">فیلتر سطح ریسک</h3>
-        <div class="field">
-          <select id="chipRiskModal">
-            <option value="all" ${f.risk === 'all' ? 'selected' : ''}>همه</option>
-            <option value="low" ${f.risk === 'low' ? 'selected' : ''}>🟢 کم‌ریسک</option>
-            <option value="high" ${f.risk === 'high' ? 'selected' : ''}>🔴 پرریسک</option>
-          </select>
-        </div>
-        <div style="display:flex; gap:8px; margin-top:16px;">
-          <button class="btn btn-secondary" style="flex:1;" onclick="Views.clearAllFilters()">پاک‌کردن همه‌ی فیلترها</button>
-          <button class="btn btn-primary" style="flex:1;" onclick="Views.applyRiskFilter()">اعمال</button>
-        </div>
+        <section class="signal-filter-panel" aria-labelledby="signalFilterTitle">
+          <h3 id="signalFilterTitle">فیلتر سیگنال‌ها</h3>
+          <p class="signal-filter-help">می‌توانید یک یا چند مورد را هم‌زمان انتخاب کنید.</p>
+
+          <div class="field">
+            <label for="chipSort">ترتیب نمایش</label>
+            <select id="chipSort">
+              <option value="newest">جدیدترین ابتدا</option>
+              <option value="oldest">قدیمی‌ترین ابتدا</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="chipTimeRange">بازهٔ زمانی</label>
+            <select id="chipTimeRange">
+              <option value="all">همهٔ زمان‌ها</option>
+              <option value="today">امروز</option>
+              <option value="week">این هفته</option>
+              <option value="month">این ماه</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="chipChannel">کانال</label>
+            <select id="chipChannel">
+              <option value="all">همهٔ کانال‌ها</option>
+              <option value="dex">DEX</option>
+              <option value="alt">آلت‌کوین</option>
+              <option value="stock">بورس جهانی</option>
+              <option value="irbourse">بورس ایران</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="chipRiskModal">سطح ریسک</label>
+            <select id="chipRiskModal">
+              <option value="all">همهٔ سطوح</option>
+              <option value="low">ریسک کم</option>
+              <option value="medium">ریسک متوسط</option>
+              <option value="high">ریسک زیاد</option>
+            </select>
+          </div>
+
+          <div class="signal-filter-actions">
+            <button type="button" class="btn btn-secondary" onclick="Views.clearAllFilters()">حذف فیلترها</button>
+            <button type="button" class="btn btn-primary" onclick="Views.applySignalFilters()">اعمال فیلترها</button>
+          </div>
+        </section>
       `;
 
+      this.syncFilterChipsUI();
       const sheet = document.getElementById('bottomSheet');
       if (sheet) sheet.classList.add('show');
       if (window.TGBridge && typeof TGBridge.syncBackButton === 'function') {
@@ -540,23 +573,35 @@ const Views = {
         if (typeof TGBridge.hideDockActions === 'function') TGBridge.hideDockActions();
       }
     } catch (e) {
-      window.logEvent('JSERR', 'openRiskFilterPanel', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
+      window.logEvent('JSERR', 'openSignalFiltersPanel', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
     }
   },
 
-  applyRiskFilter() {
+  openRiskFilterPanel() {
+    return this.openSignalFiltersPanel();
+  },
+
+  applySignalFilters() {
     try {
       this.haptic('success');
+      const read = (id, fallback) => document.getElementById(id)?.value || fallback;
       App.state.signalFilters = Object.assign({}, App.state.signalFilters, {
-        risk: document.getElementById('chipRiskModal')?.value || 'all',
+        sort: read('chipSort', 'newest'),
+        timeRange: read('chipTimeRange', 'all'),
+        channel: read('chipChannel', 'all'),
+        risk: read('chipRiskModal', 'all')
       });
       App.saveSignalFilters();
       App.updateFilterActiveDot();
       this.closeBottomSheet();
       this.renderSignalsList();
     } catch (e) {
-      window.logEvent('JSERR', 'applyRiskFilter', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
+      window.logEvent('JSERR', 'applySignalFilters', { err: e.message || e, stack: (e.stack || '').slice(0, 200) });
     }
+  },
+
+  applyRiskFilter() {
+    return this.applySignalFilters();
   },
 
   clearAllFilters() {

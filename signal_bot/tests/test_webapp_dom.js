@@ -405,6 +405,45 @@ async function t14_card_redesign() {
   check('جستجو: بدون $ وارونه‌شونده در placeholder', !phTxt.includes('$'), phTxt);
   const chipMin = w.getComputedStyle ? null : null;
   check('کنترل‌های فیلتر در CSS حداقل ۴۴px دارند', /\.filter-chip\s*\{[^}]*min-height:\s*44px/.test(require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8')));
+  const filterTrigger = w.document.getElementById('riskFilterBtn');
+  check('ردیف فیلتر فقط یک کنترل روشن دارد و انتخاب‌گرها در صفحه پخش نیستند',
+    Boolean(filterTrigger && filterTrigger.textContent.includes('فیلترها') &&
+      w.document.querySelectorAll('#filterChipsRow select').length === 0));
+  w.Views.openSignalFiltersPanel();
+  check('پنل واحد هر چهار معیار فیلتر را کنار هم نشان می‌دهد',
+    Boolean(w.document.getElementById('chipSort') && w.document.getElementById('chipTimeRange') &&
+      w.document.getElementById('chipChannel') && w.document.getElementById('chipRiskModal')));
+  w.document.getElementById('chipSort').value = 'oldest';
+  w.document.getElementById('chipTimeRange').value = 'week';
+  w.document.getElementById('chipChannel').value = 'alt';
+  w.document.getElementById('chipRiskModal').value = 'high';
+  w.Views.applySignalFilters();
+  const filteredCards = [...w.document.querySelectorAll('#signalsFeedList .card-atomic')];
+  check('اعمال هم‌زمان فیلترها فقط سیگنال منطبق را نگه می‌دارد',
+    filteredCards.length === 1 && /\$DROP/.test(filteredCards[0].textContent));
+  check('شمارنده تعداد همهٔ فیلترهای فعال را نشان می‌دهد',
+    w.document.getElementById('filterActiveDot').textContent === '۴');
+  w.Views.openSignalFiltersPanel();
+  check('بازکردن دوبارهٔ پنل انتخاب‌های فعلی را حفظ می‌کند',
+    w.document.getElementById('chipSort').value === 'oldest' &&
+      w.document.getElementById('chipTimeRange').value === 'week' &&
+      w.document.getElementById('chipChannel').value === 'alt' &&
+      w.document.getElementById('chipRiskModal').value === 'high');
+  w.document.getElementById('chipChannel').value = 'stock';
+  w.Views.applySignalFilters();
+  check('نتیجه خالی ناشی از فیلتر با پیام درست توضیح داده می‌شود',
+    /با فیلترهای فعال/.test(w.document.getElementById('signalsFeedList').textContent));
+  check('حذف فیلترها همهٔ معیارها را به حالت پیش‌فرض برمی‌گرداند',
+    (w.Views.clearAllFilters(), w.App.isSignalFiltersDefault()) &&
+      w.document.getElementById('filterActiveDot').hidden === true);
+  w.App.onSearchInput('NO_MATCH');
+  check('جست‌وجوی بدون نتیجه از نبود سیگنال تفکیک می‌شود',
+    /برای «no_match» پیدا نشد/.test(w.document.getElementById('signalsFeedList').textContent));
+  w.App.clearSignalSearch();
+  check('پاک‌کردن جست‌وجو ورودی و فهرست را به حالت عادی برمی‌گرداند',
+    w.App.state.searchQuery === '' && w.document.getElementById('tokenSearchInput').value === '' &&
+      w.document.querySelectorAll('#signalsFeedList .card-atomic').length === 4);
+
 }
 
 async function t15_form_progressive_disclosure() {

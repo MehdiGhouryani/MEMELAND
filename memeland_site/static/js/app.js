@@ -80,8 +80,26 @@ const App = {
   // فقط همینو نشون بده، نه هر ۴ تا رو (وگرنه با انتخاب یه کانال خاص، نقطه
   // رو آیکون ریسک روشن می‌شد که گمراه‌کننده‌ست).
   updateFilterActiveDot() {
-    const dot = document.getElementById('filterActiveDot');
-    if (dot) dot.style.display = (this.state.signalFilters.risk === 'all') ? 'none' : 'block';
+    const filters = this.state.signalFilters || {};
+    const activeCount = [
+      filters.sort !== 'newest',
+      filters.timeRange !== 'all',
+      filters.channel !== 'all',
+      filters.risk !== 'all'
+    ].filter(Boolean).length;
+    const count = document.getElementById('filterActiveDot');
+    const trigger = document.getElementById('riskFilterBtn');
+
+    if (count) {
+      count.textContent = activeCount.toLocaleString('fa-IR');
+      count.hidden = activeCount === 0;
+      count.style.display = activeCount === 0 ? 'none' : 'inline-flex';
+    }
+    if (trigger) {
+      trigger.setAttribute('aria-label', activeCount
+        ? activeCount.toLocaleString('fa-IR') + ' فیلتر فعال'
+        : 'فیلترهای سیگنال');
+    }
   },
 
   // یه خط واحد که وضعیت لود همه‌ی ماژول‌ها رو نشون می‌ده. اگه هر کدوم ۰
@@ -463,6 +481,12 @@ const App = {
     if (window.Views && typeof Views.renderSignalsList === 'function') {
       Views.renderSignalsList();
     }
+  },
+
+  clearSignalSearch() {
+    const input = document.getElementById('tokenSearchInput');
+    if (input) input.value = '';
+    this.onSearchInput('');
   },
 
   async loadSignals() {

@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="/static/css/style.css?v=9.2.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=9.3.0">
   <link rel="stylesheet" href="/static/css/roles.css?v=9.1.0">
   <link rel="stylesheet" href="/static/css/pull_refresh.css?v=9.1.0">
 </head>
@@ -108,25 +108,11 @@
       <div class="search-wrap" style="display:flex; flex-direction:column; gap:8px;">
         <input type="text" id="tokenSearchInput" placeholder="🔍 جستجوی نماد، مثلاً PEPE" oninput="App.onSearchInput(this.value)">
         <div id="filterChipsRow" class="filter-chips-row">
-          <select id="chipSort" class="filter-chip" onchange="Views.onChipFilterChange()">
-            <option value="newest">🕐 جدیدترین</option>
-            <option value="oldest">🕓 قدیمی‌ترین</option>
-          </select>
-          <select id="chipTimeRange" class="filter-chip" onchange="Views.onChipFilterChange()">
-            <option value="all">⏱ همه‌ی بازه‌ها</option>
-            <option value="today">امروز</option>
-            <option value="week">این هفته</option>
-            <option value="month">این ماه</option>
-          </select>
-          <select id="chipChannel" class="filter-chip" onchange="Views.onChipFilterChange()">
-            <option value="all">📡 همه‌ی کانال‌ها</option>
-            <option value="dex">🦄 دکس</option>
-            <option value="alt">🪙 آلت‌کوین</option>
-            <option value="stock">📈 بورس جهانی</option>
-            <option value="irbourse">🇮🇷 بورس ایران</option>
-          </select>
-          <button id="riskFilterBtn" class="filter-chip filter-chip-icon" onclick="Views.openRiskFilterPanel()">
-            ⚠️<span id="filterActiveDot" class="filter-active-dot" style="display:none;"></span>
+          <button id="riskFilterBtn" type="button" class="filter-chip filter-trigger"
+                  aria-label="فیلترهای سیگنال" aria-controls="bottomSheet" aria-haspopup="dialog"
+                  onclick="Views.openSignalFiltersPanel()">
+            <span>فیلترها</span>
+            <span id="filterActiveDot" class="filter-active-count" hidden>۰</span>
           </button>
         </div>
       </div>
@@ -240,7 +226,7 @@
     // ببرید (یا بهتر: از CI پرش کنید). با این، خط [BOOT] هر فایل ثابت
     // می‌کنه که نسخه‌ی درست واقعاً رو مرورگر لود شده — به‌جای این‌که فرض
     // کنیم دیپلوی درست بوده.
-    window.__MH_BUILD = '2026-12-03.3';
+    window.__MH_BUILD = '2026-12-06.1';
     window.__MH_SID = Math.random().toString(36).slice(2, 8);
     window.__MH_PREBOOT = [];
     window.logEvent = function (tag, ev, kv) { window.__MH_PREBOOT.push({ lv: 'I', tag: tag, ev: ev, kv: kv }); };
@@ -260,8 +246,8 @@
   <script src="/static/js/avatars.js?v=9.1.0"></script>
   <script src="/static/js/pull_refresh.js?v=9.1.0"></script>
   <script src="/static/js/dossier.js?v=9.1.0"></script>
-  <script src="/static/js/views.js?v=9.2.0"></script>
-  <script src="/static/js/modals.js?v=9.4.0"></script>
-  <script src="/static/js/app.js?v=9.2.0"></script>
+  <script src="/static/js/views.js?v=9.3.0"></script>
+  <script src="/static/js/modals.js?v=9.5.0"></script>
+  <script src="/static/js/app.js?v=9.3.0"></script>
 </body>
 </html>

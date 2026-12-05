@@ -1502,3 +1502,65 @@ details.form-more[open] > summary::after { content: '▴'; }
   position: relative;
   z-index: 1;
 }
+
+
+/* Consolidated signal filters: one predictable entry point instead of four scattered controls. */
+.filter-chips-row {
+  overflow: visible;
+  margin-bottom: 4px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.filter-trigger {
+  min-width: 104px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding-inline: 14px;
+}
+.filter-active-count {
+  min-width: 21px;
+  height: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-solid, var(--accent));
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+.filter-active-count[hidden] { display: none; }
+.filter-trigger:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 3px;
+}
+.signal-filter-panel h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.signal-filter-help {
+  margin: 5px 0 18px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.signal-filter-panel .field { margin-bottom: 14px; }
+.signal-filter-panel .field label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.signal-filter-panel .field select { min-height: 44px; }
+.signal-filter-actions {
+  display: flex;
+  gap: 9px;
+  margin-top: 20px;
+}
+.signal-filter-actions .btn { flex: 1; min-height: 44px; }

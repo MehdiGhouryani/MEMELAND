@@ -126,7 +126,7 @@ function makeCtx(session) {
   vm.runInContext(`
     globalThis.__tick = { checked: true };
     document.getElementById = (id) => id === 'articleAnnounce' ? globalThis.__tick
-      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleImage' ? { value: '' } : { value: '' };
+      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleStatus' ? { value: 'published' } : id === 'articleImage' ? { value: '' } : { value: '' };
   `, ctx);
   const titleBodyProbe = vm.runInContext(`(function(){ return typeof Modals.submitNewArticle; })()`, ctx);
   check('submitNewArticle موجود است', titleBodyProbe === 'function');
@@ -156,7 +156,7 @@ function makeCtx(session) {
     Views.renderAcademy = async () => {};
     globalThis.__tick = { checked: true };
     document.getElementById = (id) => id === 'articleAnnounce' ? globalThis.__tick
-      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleImage' ? { value: '' } : { value: '' };
+      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleStatus' ? { value: 'published' } : id === 'articleImage' ? { value: '' } : { value: '' };
   `, ctx);
   try { await vm.runInContext(`Modals.submitNewArticle()`, ctx); } catch (e) {}
   const sentS = vm.runInContext('globalThis.__sent', ctx);
@@ -177,7 +177,7 @@ function makeCtx(session) {
     Modals.notice = async () => {};
     globalThis.__tick = { checked: true };
     document.getElementById = (id) => id === 'articleAnnounce' ? globalThis.__tick
-      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleImage' ? { value: '' } : { value: '' };
+      : id === 'articleTitle' ? { value: 'T' } : id === 'articleBody' ? { value: 'B' } : id === 'articleStatus' ? { value: 'published' } : id === 'articleImage' ? { value: '' } : { value: '' };
   `, ctx);
   try { await vm.runInContext(`Modals.submitNewArticle()`, ctx); } catch (e) {}
   check('مدیر ارشد منصرف شد: هیچ POST ای نرفت (نه انتشار، نه ارسال)', vm.runInContext('globalThis.__posts', ctx) === 0);
