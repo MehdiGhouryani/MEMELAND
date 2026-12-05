@@ -549,31 +549,57 @@ const App = {
  * ══════════════════════════════════════════════════════════════════════ */
 window.App = App;
 
-// کلید Esc مودال را می‌بندد (دسترس‌پذیری صفحه‌کلید و دسکتاپ)
-// کلیک فرستنده‌ی مودال (برای بازگرداندن فوکوس بعد از بستن). کلیک‌های داخل مودال باز ثبت نمی‌شوند.
+// نگه‌داشتن دکمه‌ی فراخوان برای بازگرداندن فوکوس پس از بستن لایه‌ی بازشو.
 document.addEventListener('click', (e) => {
   const ov = document.getElementById('modalOverlay');
   if (ov && ov.classList.contains('show')) return;
   const t = e.target && e.target.closest ? e.target.closest('button, a, [onclick]') : null;
-  if (t) window.__modalTrigger = t;
+  if (!t) return;
+  const sheet = document.getElementById('bottomSheet');
+  if (sheet && sheet.classList.contains('show') && sheet.contains(t)) return;
+  window.__modalTrigger = t;
+  window.__sheetTrigger = t;
 }, true);
 
 document.addEventListener('keydown', (e) => {
   const ov = document.getElementById('modalOverlay');
-  if (!ov || !ov.classList.contains('show') || !window.Modals) return;
-  if (e.key === 'Escape') { window.Modals.closeModal(); return; }
+  const modalOpen = Boolean(ov && ov.classList.contains('show'));
+  if (modalOpen && window.Modals) {
+    if (e.key === 'Escape') { window.Modals.closeModal(); return; }
+    if (e.key !== 'Tab') return;
+    const box = ov.querySelector('.modal-box');
+    if (!box) return;
+    const focusables = [...box.querySelectorAll('button, input, select, textarea, a[href], summary')]
+      .filter(el => !el.disabled && el.type !== 'hidden' && !el.classList.contains('file-native-hidden')
+        && !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    const inside = box.contains(active);
+    if (e.shiftKey && (active === first || !inside)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (active === last || !inside)) { e.preventDefault(); first.focus(); }
+    return;
+  }
+
+  const sheet = document.getElementById('bottomSheet');
+  if (!sheet || !sheet.classList.contains('show') || !window.Views) return;
+  if (e.key === 'Escape') { window.Views.closeBottomSheet(); return; }
   if (e.key !== 'Tab') return;
-  // تله‌ی فوکوس: Tab از آخرین عنصر به اولین و Shift+Tab برعکس، داخل مودال می‌ماند.
-  // عناصر داخل بخش بسته‌ی <details> و ورودی مخفی فایل حذف می‌شوند.
-  const box = ov.querySelector('.modal-box');
-  if (!box) return;
-  const focusables = [...box.querySelectorAll('button, input, select, textarea, a[href], summary')]
-    .filter((el) => !el.disabled && el.type !== 'hidden' && !el.classList.contains('file-native-hidden')
-      && !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
-  if (!focusables.length) return;
+  const surface = sheet.querySelector('.sheet-surface');
+  if (!surface) return;
+  const focusables = [...surface.querySelectorAll(
+    'button, input, select, textarea, a[href], summary, [tabindex]:not([tabindex="-1"])'
+  )].filter(el => !el.disabled && el.type !== 'hidden' &&
+    !el.classList.contains('file-native-hidden') &&
+    !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
+  if (!focusables.length) {
+    e.preventDefault();
+    surface.focus();
+    return;
+  }
   const first = focusables[0], last = focusables[focusables.length - 1];
   const active = document.activeElement;
-  const inside = box.contains(active);
+  const inside = surface.contains(active);
   if (e.shiftKey && (active === first || !inside)) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && (active === last || !inside)) { e.preventDefault(); first.focus(); }
 });

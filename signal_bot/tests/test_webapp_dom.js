@@ -452,6 +452,45 @@ async function t14_card_redesign() {
 
 }
 
+async function t31_bottom_sheet_accessibility() {
+  console.log('\n=== ۳۱) باتم‌شیت: معنای دیالوگ، تله‌ی فوکوس و بازگشت فوکوس ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+  const opener = w.document.getElementById('riskFilterBtn');
+  const sheet = w.document.getElementById('bottomSheet');
+  const surface = sheet.querySelector('.sheet-surface');
+  opener.focus();
+  w.__sheetTrigger = opener;
+  w.Views.openSignalFiltersPanel();
+  await settle(5);
+
+  check('باتم‌شیت با نقش دیالوگ مودال و نام قابل‌فهم باز می‌شود',
+    surface.getAttribute('role') === 'dialog' &&
+      surface.getAttribute('aria-modal') === 'true' &&
+      surface.getAttribute('aria-label').includes('فیلتر سیگنال‌ها') &&
+      sheet.getAttribute('aria-hidden') === 'false');
+  check('فوکوس پس از بازشدن داخل باتم‌شیت قرار می‌گیرد',
+    surface.contains(w.document.activeElement));
+
+  const focusables = [...surface.querySelectorAll('button, input, select, textarea, a[href], summary')]
+    .filter(el => !el.disabled && el.type !== 'hidden');
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  const key = (name, shift) => w.document.dispatchEvent(
+    new w.KeyboardEvent('keydown', { key: name, shiftKey: !!shift, bubbles: true })
+  );
+  first.focus();
+  key('Tab', true);
+  check('Shift+Tab از ابتدای باتم‌شیت به آخرین کنترل برمی‌گردد', w.document.activeElement === last);
+  last.focus();
+  key('Tab');
+  check('Tab از انتهای باتم‌شیت به اولین کنترل برمی‌گردد', w.document.activeElement === first);
+  key('Escape');
+  check('Escape باتم‌شیت را می‌بندد و از درخت دسترس‌پذیری پنهان می‌کند',
+    !sheet.classList.contains('show') && sheet.getAttribute('aria-hidden') === 'true');
+  check('پس از بستن، فوکوس به دکمه‌ی فراخوان فیلترها برمی‌گردد',
+    w.document.activeElement === opener);
+}
+
 async function t15_form_progressive_disclosure() {
   console.log('\n=== ۱۵) فرم ثبت: فیلدهای اصلی باز، جزئیات زیر «جزئیات بیشتر» ===');
   let posted = null;
@@ -650,7 +689,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }

@@ -327,8 +327,7 @@ const Views = {
 
     if (s.locked) {
       body.innerHTML = Views.vipLockNotice(s, false);
-      const sheet = document.getElementById('bottomSheet');
-      if (sheet) sheet.classList.add('show');
+      this.openBottomSheet();
       if (window.TGBridge) {
         TGBridge.syncBackButton(true);
         TGBridge.hideDockActions();
@@ -440,8 +439,7 @@ const Views = {
       }
     `;
 
-    const sheet = document.getElementById('bottomSheet');
-    if (sheet) sheet.classList.add('show');
+    this.openBottomSheet();
     if (window.TGBridge) TGBridge.syncBackButton(true);
 
     if (window.TGBridge && typeof TGBridge.showDockActions === 'function') {
@@ -463,9 +461,44 @@ const Views = {
     }
   },
 
+  openBottomSheet() {
+    const sheet = document.getElementById('bottomSheet');
+    const surface = sheet?.querySelector('.sheet-surface');
+    const content = document.getElementById('sheetContent');
+    if (!sheet || !surface) return;
+
+    if (!sheet.classList.contains('show')) {
+      const active = document.activeElement;
+      const trigger = active && active !== document.body ? active : window.__sheetTrigger;
+      this._bottomSheetReturnFocus = trigger && !sheet.contains(trigger) ? trigger : null;
+    }
+    window.__sheetTrigger = null;
+
+    const heading = content?.querySelector('h1, h2, h3, h4');
+    surface.setAttribute('aria-label', heading?.textContent?.trim() || 'جزئیات');
+    sheet.setAttribute('aria-hidden', 'false');
+    sheet.classList.add('show');
+
+    const focusables = [...surface.querySelectorAll(
+      'button, input, select, textarea, a[href], summary, [tabindex]:not([tabindex="-1"])'
+    )].filter(el => !el.disabled && el.type !== 'hidden' &&
+      !el.classList.contains('file-native-hidden') &&
+      !(el.closest('details') && !el.closest('details').open && el.tagName !== 'SUMMARY'));
+    (focusables[0] || surface).focus();
+  },
+
   closeBottomSheet() {
     const sheet = document.getElementById('bottomSheet');
-    if (sheet) sheet.classList.remove('show');
+    if (sheet) {
+      sheet.classList.remove('show');
+      sheet.setAttribute('aria-hidden', 'true');
+    }
+
+    const returnFocus = this._bottomSheetReturnFocus;
+    this._bottomSheetReturnFocus = null;
+    if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
+      returnFocus.focus();
+    }
 
     if (window.TGBridge) {
       TGBridge.syncBackButton(App.state.currentTab !== 'signals');
@@ -567,8 +600,7 @@ const Views = {
       `;
 
       this.syncFilterChipsUI();
-      const sheet = document.getElementById('bottomSheet');
-      if (sheet) sheet.classList.add('show');
+      this.openBottomSheet();
       if (window.TGBridge && typeof TGBridge.syncBackButton === 'function') {
         TGBridge.syncBackButton(true);
         if (typeof TGBridge.hideDockActions === 'function') TGBridge.hideDockActions();
@@ -950,8 +982,7 @@ const Views = {
       </div>
     `;
 
-    const sheet = document.getElementById('bottomSheet');
-    if (sheet) sheet.classList.add('show');
+    this.openBottomSheet();
     if (window.TGBridge) TGBridge.syncBackButton(true);
   }
 };

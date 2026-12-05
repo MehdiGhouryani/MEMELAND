@@ -197,10 +197,10 @@
   </nav>
 
   <!-- باتم‌شیت -->
-  <div id="bottomSheet" class="bottom-sheet">
+  <div id="bottomSheet" class="bottom-sheet" aria-hidden="true">
     <div class="sheet-backdrop" onclick="Views.closeBottomSheet()"></div>
-    <div class="sheet-surface">
-      <div class="sheet-drag-handle"></div>
+    <div class="sheet-surface" role="dialog" aria-modal="true" aria-label="جزئیات" tabindex="-1">
+      <div class="sheet-drag-handle" aria-hidden="true"></div>
       <div id="sheetContent" class="sheet-content"></div>
     </div>
   </div>
