@@ -220,8 +220,10 @@ const Views = {
     }
 
     listEl.innerHTML = staleBanner + filterNotice + list.map(s => {
+      const signalId = Number(s.id);
+      if (!Number.isSafeInteger(signalId) || signalId < 1) return '';
       if (s.locked) {
-        return `<div class="card-atomic" style="cursor:pointer;" onclick="Views.openSignalDetails(${s.id})">${Views.vipLockNotice(s, true)}</div>`;
+        return `<article class="card-atomic card-locked" data-signal-id="${signalId}">${Views.vipLockNotice(s, true)}</article>`;
       }
       const statusKey = String(s.outcome_status || s.status || 'open').toLowerCase();
       // ⚠️ بازبینی UI: چهار وضعیت ساده برای همه‌ی کاربران (تازه‌کار و حرفه‌ای):
@@ -244,7 +246,7 @@ const Views = {
         roiText = 'باز';
       }
       const caller = escapeHtml(s.caller_name || 'تیم تحلیلی');
-      const callerId = s.owner_telegram_id || null;
+      const callerId = s.owner_telegram_id != null && Number.isSafeInteger(Number(s.owner_telegram_id)) && Number(s.owner_telegram_id) > 0 ? Number(s.owner_telegram_id) : null;
       const coinTitle = escapeHtml(s.coin || '—');
       const channelTitle = escapeHtml((s.channel || 'DEX').toUpperCase());
       const contractAddr = s.contract_address || null;
@@ -256,11 +258,11 @@ const Views = {
       // نمی‌شه، چون مرورگر قبل از اجرای onclick، entity هارو دیکد می‌کنه). به‌جاش
       // آدرس رو تو یه data-attribute می‌ذاریم و از یه هندلر واحد می‌خونیمش.
       const caPart = contractAddr
-        ? `<span class="ca-chip" data-contract="${escapeHtml(contractAddr)}" onclick="event.stopPropagation(); Views.copyContractFromEl(this)">📋 ${escapeHtml(contractAddr.length > 10 ? contractAddr.slice(0, 4) + '...' + contractAddr.slice(-4) : contractAddr)}</span>`
+        ? `<button type="button" class="ca-chip" data-contract="${escapeHtml(contractAddr)}" aria-label="کپی آدرس قرارداد ${escapeHtml(contractAddr)}" onclick="Views.copyContractFromEl(this)">📋 <span aria-hidden="true">${escapeHtml(contractAddr.length > 10 ? contractAddr.slice(0, 4) + '...' + contractAddr.slice(-4) : contractAddr)}</span></button>`
         : '';
 
       const callerPart = callerId
-        ? `<span class="caller-chip" onclick="event.stopPropagation(); Dossier.show(${callerId})" style="cursor:pointer; font-weight:600; color:var(--accent-light);">👤 ${caller}</span>`
+        ? `<button type="button" class="caller-chip" aria-label="مشاهدهٔ پروندهٔ ${caller}" onclick="Dossier.show(${callerId})">👤 ${caller}</button>`
         : `<span>👤 ${caller}</span>`;
 
       const RISK = { low: ['ریسک کم', 'risk-low'], medium: ['ریسک متوسط', 'risk-medium'], high: ['ریسک زیاد', 'risk-high'] };
@@ -272,28 +274,30 @@ const Views = {
       const entryTxt = s.entry_price != null ? Views.fmtTokenPrice(s.entry_price) : null;
       const curTxt = s.current_price != null ? Views.fmtTokenPrice(s.current_price) : null;
       const priceLine = entryTxt
-        ? `<div class="card-prices">
+        ? `<span class="card-prices">
               <span>ورود <b dir="ltr">${escapeHtml(entryTxt)}</b></span>
               ${curTxt ? `<span class="card-prices-arrow">←</span><span>الان <b dir="ltr">${escapeHtml(curTxt)}</b></span>` : ''}
-            </div>`
+            </span>`
         : '';
 
       return `
-        <div class="card-atomic" onclick="Views.openSignalDetails(${s.id})">
-          <div class="card-atomic-top">
-            <div class="token-meta">
-              <span class="token-name" dir="ltr">${coinTitle}</span>
-              <span class="badge-chain">${channelTitle}</span>
-              ${s.tier === 'vip' ? '<span class="badge-vip">VIP</span>' : ''}
-            </div>
-            <div class="roi-badge ${roiClass}">${roiText}</div>
-          </div>
-          ${priceLine}
+        <article class="card-atomic" data-signal-id="${signalId}">
+          <button type="button" class="card-main-action" aria-label="مشاهدهٔ جزئیات سیگنال ${coinTitle}" onclick="Views.openSignalDetails(${signalId})">
+            <span class="card-atomic-top">
+              <span class="token-meta">
+                <span class="token-name" dir="ltr">${coinTitle}</span>
+                <span class="badge-chain">${channelTitle}</span>
+                ${s.tier === 'vip' ? '<span class="badge-vip">VIP</span>' : ''}
+              </span>
+              <span class="roi-badge ${roiClass}">${roiText}</span>
+            </span>
+            ${priceLine}
+          </button>
           <div class="card-atomic-bottom">
             <div class="card-meta">${metaHtml}</div>
             ${caPart}
           </div>
-        </div>
+        </article>
       `;
     }).join('');
   },

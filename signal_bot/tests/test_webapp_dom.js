@@ -377,7 +377,7 @@ async function t14_card_redesign() {
   const { w } = await createApp({ route: baseRoute({ 'GET /site/signals': () => ({ json: SIGS }) }) });
   await settle();
   const cards = w.document.querySelectorAll('#signalsFeedList .card-atomic');
-  const byId = (id) => [...cards].find(c => c.getAttribute('onclick').includes('(' + id + ')'));
+  const byId = (id) => [...cards].find(c => c.getAttribute('data-signal-id') === String(id));
   const t = (id) => (byId(id) || { textContent: '' }).textContent.replace(/\s+/g, ' ');
   const h = (id) => (byId(id) || { innerHTML: '' }).innerHTML;
   check('کارت بازِ قیمت‌دار: درصد زنده با ▲ (مقدار مطلق) و قیمت ورود → فعلی', /▲ 34\.2%/.test(t(11)) && /ورود/.test(t(11)) && /الان/.test(t(11)), t(11).slice(0, 80));
@@ -386,7 +386,7 @@ async function t14_card_redesign() {
   // سیگنال بسته‌شده فقط در تب «نتایج و سوابق» دیده می‌شود (رفتار درست فیلتر، نه باگ)
   w.App.setSignalSubTab('closed'); w.Views.renderSignalsList(); await settle(5);
   const closedCards = w.document.querySelectorAll('#signalsFeedList .card-atomic');
-  const c12 = [...closedCards].find(c => c.getAttribute('onclick').includes('(12)'));
+  const c12 = [...closedCards].find(c => c.getAttribute('data-signal-id') === '12');
   const t12 = c12 ? c12.textContent.replace(/\s+/g, ' ') : '';
   check('کارت پرریسک در تب سوابق: «ریسک زیاد»', /ریسک زیاد/.test(t12), t12.slice(0, 70));
   check('نتیجه‌ی بسته‌شده: «✅ سود» با نتیجه', /✅ سود\s*\+240%/.test(t12), t12.slice(0, 70));
@@ -394,7 +394,7 @@ async function t14_card_redesign() {
   check('بدون قیمت و بدون آدرس: وضعیت «باز»', /باز/.test(t(13)) && !/ورود/.test(t(13)));
   // کارت ضرر باز است: باید به تب «کال‌های باز» برگردیم (تب قبلی سوابق بود)
   w.App.setSignalSubTab('active'); w.Views.renderSignalsList(); await settle(5);
-  const loss = [...w.document.querySelectorAll('#signalsFeedList .card-atomic')].find(c => c.getAttribute('onclick').includes('(15)'));
+  const loss = [...w.document.querySelectorAll('#signalsFeedList .card-atomic')].find(c => c.getAttribute('data-signal-id') === '15');
   const lossTxt = loss ? loss.textContent.replace(/\s+/g, ' ') : '';
   check('ضرر زنده: ▼ با مقدار مطلق (بدون علامت منفی در متن)', /▼ 15\.0%/.test(lossTxt) && !/-15/.test(lossTxt), lossTxt.slice(0, 60));
   check('پیگیری تمام‌شده: «منقضی»، نه «زنده»', /منقضی/.test(t(14)) && !/▲|▼/.test(t(14)), t(14).slice(0, 80));
@@ -450,6 +450,61 @@ async function t14_card_redesign() {
       w.document.getElementById('filterActiveDot').hidden === false);
   w.Views.clearAllFilters();
 
+}
+
+async function t33_signal_card_actions_are_semantic() {
+  console.log('\n=== ۳۳) کارت سیگنال: سه اقدام مستقل و قابل‌دسترسی ===');
+  const signal = {
+    id: 71, coin: '$SIGNAL', outcome_status: 'open', channel: 'dex',
+    risk_level: 'low', caller_name: 'Test Caller', owner_telegram_id: 7001,
+    contract_address: '0x1234567890abcdef', created_at: new Date().toISOString()
+  };
+  const locked = {
+    id: 72, coin: '$VIPONLY', outcome_status: 'open', locked: true,
+    channel: 'dex', support_url: 'https://t.me/support'
+  };
+  const { w } = await createApp({
+    route: baseRoute({ 'GET /site/signals': () => ({ json: [signal, locked] }) })
+  });
+  await settle();
+
+  const card = w.document.querySelector('#signalsFeedList [data-signal-id="71"]');
+  const mainAction = card?.querySelector('.card-main-action');
+  const callerAction = card?.querySelector('.caller-chip');
+  const copyAction = card?.querySelector('.ca-chip');
+  check('کارت یک article مستقل است و کلیک سراسری ندارد',
+    card?.tagName === 'ARTICLE' && !card.hasAttribute('onclick'));
+  check('مشاهدهٔ جزئیات یک دکمه با نام روشن و بدون کنترل تو‌در‌تو است',
+    mainAction?.tagName === 'BUTTON' &&
+      mainAction.getAttribute('aria-label').includes('جزئیات سیگنال') &&
+      !mainAction.querySelector('button, a, input, select, textarea'));
+  check('مشاهدهٔ پروندهٔ کالر دکمهٔ مستقل با نام قابل‌فهم است',
+    callerAction?.tagName === 'BUTTON' &&
+      callerAction.getAttribute('aria-label').includes('پروندهٔ Test Caller'));
+  check('کپی قرارداد دکمهٔ مستقل با نام شامل آدرس کامل است',
+    copyAction?.tagName === 'BUTTON' &&
+      copyAction.getAttribute('aria-label').includes(signal.contract_address) &&
+      copyAction.getAttribute('data-contract') === signal.contract_address);
+
+  let dossierId = null;
+  w.Dossier.show = id => { dossierId = id; };
+  callerAction?.click();
+  check('اقدام پرونده مستقل اجرا می‌شود و شناسهٔ کالر را می‌فرستد', dossierId === 7001);
+
+  let copiedAddress = null;
+  w.Views.copyContractFromEl = el => { copiedAddress = el.getAttribute('data-contract'); };
+  copyAction?.click();
+  check('اقدام کپی مستقل اجرا می‌شود و آدرس کامل را دریافت می‌کند',
+    copiedAddress === signal.contract_address);
+
+  mainAction?.click();
+  check('دکمهٔ اصلی جزئیات را باز می‌کند', w.document.getElementById('bottomSheet').classList.contains('show'));
+
+  const lockedCard = w.document.querySelector('#signalsFeedList [data-signal-id="72"]');
+  check('کارت قفل‌شده هم کلیک سراسری ندارد و دکمهٔ پشتیبانی مستقل دارد',
+    lockedCard?.tagName === 'ARTICLE' &&
+      !lockedCard.hasAttribute('onclick') &&
+      lockedCard.querySelector('.btn-secondary[data-support-url]')?.tagName === 'BUTTON');
 }
 
 async function t32_navigation_current_page_semantics() {
@@ -725,7 +780,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
