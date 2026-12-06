@@ -26,7 +26,7 @@ async function createApp(opts = {}) {
   const requests = [];
   const route = opts.route || (() => ({ status: 200, json: [] }));
   const dom = new JSDOM(loadHtml(), {
-    url: 'https://memeland.test/', runScripts: 'outside-only', pretendToBeVisual: true,
+    url: 'https://memeland.test/', runScripts: 'dangerously', pretendToBeVisual: true,
   });
   const w = dom.window;
   // ─ Telegram SDK: stub واحد (tg_stub.js) ─
@@ -50,6 +50,7 @@ async function createApp(opts = {}) {
   w.alert = () => {}; w.confirm = () => true; w.prompt = () => null;
   w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
   w.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  // منابع خارجی حذف شده‌اند؛ اجرای handlerهای inline خودِ index برای شبیه‌سازی کلیک‌ها لازم است.
   // ─ اسکریپت‌های محلی به ترتیب ─
   for (const f of JS_ORDER) {
     w.eval(fs.readFileSync(path.join(ROOT, 'static', 'js', f), 'utf8'));

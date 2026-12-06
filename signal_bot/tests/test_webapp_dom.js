@@ -844,8 +844,8 @@ async function t22_focus_trap() {
 function t23_touch_areas_and_css_contracts() {
   console.log('\n=== ۲۳) ناحیه‌ی لمسی چیپ‌ها و قراردادهای CSS ===');
   const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
-  check('ناحیه‌ی لمسی چیپ کپی/کالر به ۴۴px گسترش می‌یابد (::after با inset منفی)',
-        /\.ca-chip::after,\s*\.caller-chip::after\s*\{[^}]*inset:\s*-4px\s+-6px/.test(css));
+  check('چیپ‌های کپی و پرونده هدف لمسی واقعی با حداقل ۴۴px دارند',
+        /\.ca-chip,\s*\.caller-chip\s*\{[^}]*min-height:\s*44px/s.test(css));
   check('ورودی فایل بومی دیده نمی‌شود اما در DOM می‌ماند', /\.file-native-hidden\s*\{[^}]*opacity:\s*0/.test(css));
   check('چک‌باکس ارسال همگانی حداقل ۲۲px است', /width:22px;\s*height:22px/.test(require('fs').readFileSync(require('path').join(ROOT, 'static', 'js', 'modals.js'), 'utf8')));
 }
