@@ -635,7 +635,8 @@ async function t36_article_card_uses_phrasing_content() {
   check('نسخهٔ cache فایل‌های تغییرکرده و شناسهٔ build به‌روز است',
     /style\.css\?v=9\.3\.3/.test(html) &&
       /views\.js\?v=9\.3\.3/.test(html) &&
-      /2026-12-06\.9/.test(html));
+      /modals\.js\?v=9\.5\.1/.test(html) &&
+      /2026-12-06\.10/.test(html));
 
   cards[0]?.click();
   await settle(5);
