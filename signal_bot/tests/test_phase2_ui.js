@@ -61,7 +61,7 @@ function render(ctx, els, session, tab = 'signals') {
     r = render(ctx, els, { telegram_id: 555, can_publish: false, role: 'rookie', bot_username: 'memeland_bot',
                            quota: { role_key: 'rookie', daily_limit: 3, signals_today: 0 } });
     check('«+» پنهان است', r.fab === 'none', String(r.fab));
-    check('دکمه‌ی «ثبت از ربات» نمایان است', r.bot === 'inline-block', String(r.bot));
+    check('دکمه‌ی «ثبت از ربات» نمایان است', r.bot === 'inline-flex', String(r.bot));
     check('ردیف سهمیه «ثبت از ربات» است', r.quota === 'ثبت از ربات', String(r.quota));
     els.profileBotBtn.onclick();
     check('کلیک، لینک t.me بات را باز می‌کند', opened.includes('https://t.me/memeland_bot'), JSON.stringify(opened));
