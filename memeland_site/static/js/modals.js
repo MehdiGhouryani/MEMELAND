@@ -163,11 +163,11 @@ const Modals = {
     document.getElementById('modalTitle').textContent = 'ثبت سیگنال تحلیلی';
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
-        <label>نماد دارایی</label>
+        <label for="newCoin">نماد دارایی</label>
         <input dir="ltr" id="newCoin" placeholder="PEPE" autocomplete="off">
       </div>
       <div class="field">
-        <label>شبکه / دسته‌بندی</label>
+        <label for="newChannel">شبکه / دسته‌بندی</label>
         <select id="newChannel">
           <option value="dex">دکس (Solana / EVM)</option>
           <option value="alt">آلت‌کوین</option>
@@ -176,21 +176,21 @@ const Modals = {
         </select>
       </div>
       <div class="field">
-        <label>تصویر چارت</label>
+        <label for="signalPhotoFileInput">تصویر چارت</label>
         <input type="file" id="signalPhotoFileInput" accept="image/*" onchange="Modals.handleImageUpload(this, 'signalBeforeImg', 'uploadStatusText')">
         <input type="hidden" id="signalBeforeImg">
         <div id="uploadStatusText" style="font-size:11px; color:var(--text-muted); margin-top:5px;">فرمت‌های مجاز: JPG, PNG (حداکثر ۸MB)</div>
       </div>
       <div class="field">
-        <label>آدرس قرارداد (اختیاری)</label>
+        <label for="newCA">آدرس قرارداد (اختیاری)</label>
         <input dir="ltr" id="newCA" class="mono" placeholder="0x... / Solana address">
       </div>
       <div class="field">
-        <label>لینک خرید / صرافی</label>
+        <label for="newBuyLink">لینک خرید / صرافی</label>
         <input dir="ltr" id="newBuyLink" class="mono" placeholder="https://...">
       </div>
       <div class="field">
-        <label>توضیحات و تارگت‌ها</label>
+        <label for="newNote">توضیحات و تارگت‌ها</label>
         <textarea id="newNote" rows="3" placeholder="سطوح ورود، حد ضرر و تارگت‌های تحلیلی..."></textarea>
       </div>
       <div id="sigFormMsg" role="alert" style="display:none; font-size:12px; line-height:1.7; padding:8px 10px; border-radius:var(--radius-sm); background:var(--red-subtle); color:var(--red); margin-bottom:10px;"></div>
@@ -1155,11 +1155,11 @@ const Modals = {
     document.getElementById('modalTitle').textContent = `بروزرسانی وضعیت ${s.coin || ''}`;
     document.getElementById('modalBody').innerHTML = `
       <div class="field">
-        <label>درصد سود یا نتیجه نهایی:</label>
+        <label for="updResult">درصد سود یا نتیجه نهایی:</label>
         <input id="updResult" class="mono" value="${escapeHtml(s.result || '')}" placeholder="مثلاً +240% یا تارگت نهایی">
       </div>
       <div class="field">
-        <label>وضعیت بسته شدن پوزیشن:</label>
+        <label for="updStatus">وضعیت بسته شدن پوزیشن:</label>
         <select id="updStatus">
           <option value="win" ${s.outcome_status === 'win' ? 'selected' : ''}>✅ برد با سود (Win)</option>
           <option value="loss" ${s.outcome_status === 'loss' ? 'selected' : ''}>❌ فعال‌سازی استاپ (Loss)</option>
@@ -1243,11 +1243,11 @@ const Modals = {
           <span style="font-size:12.5px; font-weight:700; color:var(--text);">➕ اعطا یا تغییر نقش کاربر</span>
         </div>
         <div class="field" style="margin-bottom:8px;">
-          <label>شناسه عددی تلگرام (User ID):</label>
+          <label for="staffUserId">شناسه عددی تلگرام (User ID):</label>
           <input id="staffUserId" class="mono" placeholder="مثلاً 123456789" autocomplete="off">
         </div>
         <div class="field" style="margin-bottom:12px;">
-          <label>سطح دسترسی و نقش:</label>
+          <label for="staffRole">سطح دسترسی و نقش:</label>
           <select id="staffRole">
             <option value="admin">👑 Admin (مدیریت کامل سیستم)</option>
             <option value="vip_helper">💎 VIP Helper (دسترسی کمکی)</option>

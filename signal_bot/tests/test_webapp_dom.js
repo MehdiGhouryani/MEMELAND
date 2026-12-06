@@ -524,6 +524,36 @@ async function t35_profile_entry_and_mobile_layout() {
 
 
 
+
+async function t38_dynamic_form_labels_are_associated() {
+  console.log('\n=== ۳۸) فرم‌های پویا: اتصال برنامه‌ای label و control ===');
+  const { w } = await createApp({
+    route: baseRoute({ 'GET /site/staff': () => ({ json: [] }) })
+  });
+  await settle();
+
+  const isAssociated = id => {
+    const control = w.document.getElementById(id);
+    const label = [...w.document.querySelectorAll('label[for]')].find(item => item.htmlFor === id);
+    return Boolean(control && label && label.control === control);
+  };
+
+  w.Modals.openAddSignalModal();
+  const signalFields = ['newCoin', 'newChannel', 'signalPhotoFileInput', 'newCA', 'newBuyLink', 'newNote'];
+  check('هر شش فیلد فرم ثبت سیگنال label متصل دارند',
+    signalFields.every(isAssociated), signalFields.filter(isAssociated).join(', '));
+
+  w.Modals.openUpdateResult(1);
+  const resultFields = ['updResult', 'updStatus'];
+  check('دو فیلد ثبت نتیجه label متصل دارند',
+    resultFields.every(isAssociated), resultFields.filter(isAssociated).join(', '));
+
+  await w.Modals.openManageStaffModal();
+  const staffFields = ['staffUserId', 'staffRole'];
+  check('دو فیلد مدیریت کادر label متصل دارند',
+    staffFields.every(isAssociated), staffFields.filter(isAssociated).join(', '));
+}
+
 async function t37_search_accessibility_and_filtering() {
   console.log('\n=== ۳۷) جست‌وجوی سیگنال: نام دسترس‌پذیر و رفتار جست‌وجو ===');
   const { w } = await createApp({ route: baseRoute() });
@@ -963,7 +993,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content, t37_search_accessibility_and_filtering];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content, t37_search_accessibility_and_filtering, t38_dynamic_form_labels_are_associated];
   for (const t of tests) {
     try { await runTestWithTimeout(t); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
