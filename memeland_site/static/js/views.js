@@ -824,22 +824,22 @@ const Views = {
 
             return `
               <button type="button" class="article-grid-card" aria-label="مطالعه مقاله: ${title}" onclick="Views.openArticleReader(${art.id})">
-                <div class="article-grid-cover">
+                <span class="article-grid-cover">
                   ${headerImg ? `
                     <img src="${escapeHtml(headerImg)}" alt="${imageAlt}" loading="lazy">
                   ` : `
-                    <div class="cover-placeholder">📰</div>
+                    <span class="cover-placeholder">📰</span>
                   `}
-                </div>
-                <div class="article-grid-body">
-                  <h4 class="article-grid-title">${title}</h4>
-                  <p class="article-grid-snippet">${snippet}</p>
-                  <div class="article-grid-meta">
+                </span>
+                <span class="article-grid-body">
+                  <span class="article-grid-title">${title}</span>
+                  <span class="article-grid-snippet">${snippet}</span>
+                  <span class="article-grid-meta">
                     <span class="mono">${dateStr}</span>
                     ${statusBadge}
                     <span class="article-read-badge">مطالعه ↗</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
               </button>
             `;
           }).join('')}

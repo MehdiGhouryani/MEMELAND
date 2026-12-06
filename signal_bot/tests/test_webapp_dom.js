@@ -502,14 +502,63 @@ async function t35_profile_entry_and_mobile_layout() {
     /\.user-pill\s*\{[^}]*min-height:\s*44px/s.test(css) &&
       /\.profile-bot-link\s*\{[^}]*min-height:\s*44px/s.test(css));
   check('کلید کش CSS بعد از تغییر پروفایل به‌روز شده است',
-    /style\.css\?v=9\.3\.2/.test(html));
+    /style\.css\?v=9\.3\.3/.test(html));
+}
+
+
+async function t36_article_card_uses_phrasing_content() {
+  console.log('\n=== ۳۶) کارت مقاله: محتوای معتبر در دکمهٔ بومی ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+
+  const articles = [
+    { id: 901, title: 'مقالهٔ بدون تصویر', desc: 'خلاصهٔ کوتاه', body: 'متن مقاله', status: 'draft', created_at: '2026-12-06' },
+    { id: 902, title: 'دسترس‌پذیری آکادمی', desc: 'خواندن مقاله روی موبایل', body: 'متن کامل مقاله', status: 'published', image: 'https://example.com/academy.jpg', image_alt: 'تصویر آموزشی', created_at: '2026-12-05' }
+  ];
+  w.App.state.currentTab = 'academy';
+  w.App.state.academyTab = 'articles';
+  w.App.state.articles = articles;
+  await w.Views.renderAcademy();
+
+  const cards = [...w.document.querySelectorAll('#academyFeedList .article-grid-card')];
+  check('هر مقاله با یک دکمهٔ بومی و نام قابل‌فهم نمایش داده می‌شود',
+    cards.length === 2 && cards.every(card =>
+      card.tagName === 'BUTTON' && card.getAttribute('aria-label').startsWith('مطالعه مقاله: ')));
+  check('داخل دکمه هیچ عنصر block یا کنترل تعاملی تو‌در‌تو وجود ندارد',
+    cards.length === 2 && cards.every(card =>
+      !card.querySelector('div, h1, h2, h3, h4, h5, h6, p, section, article, button, a, input, select, textarea')));
+  check('کاور، بدنه، عنوان، خلاصه و metadata از span استفاده می‌کنند',
+    cards.length === 2 && cards.every(card =>
+      ['.article-grid-cover', '.article-grid-body', '.article-grid-title', '.article-grid-snippet', '.article-grid-meta']
+        .every(selector => card.querySelector(selector)?.tagName === 'SPAN')));
+  const fallbackCard = cards.find(card => card.querySelector('.cover-placeholder'));
+  check('جایگزین تصویر نیز محتوای درون‌خطی معتبر است',
+    fallbackCard?.querySelector('.cover-placeholder')?.tagName === 'SPAN');
+  check('مسیر تصویر واقعی همچنان درون کارت رندر می‌شود',
+    cards.some(card => card.querySelector('.article-grid-cover img')));
+
+  const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
+  const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
+  check('کاور span به‌صورت block و بدنه به‌صورت flex چیدمان می‌شود',
+    /\.article-grid-cover\s*\{[^}]*display:\s*block/s.test(css) &&
+      /\.article-grid-body\s*\{[^}]*display:\s*flex/s.test(css));
+  check('نسخهٔ cache فایل‌های تغییرکرده و شناسهٔ build به‌روز است',
+    /style\.css\?v=9\.3\.3/.test(html) &&
+      /views\.js\?v=9\.3\.3/.test(html) &&
+      /2026-12-06\.8/.test(html));
+
+  cards[0]?.click();
+  await settle(5);
+  check('کلیک کارت، مقاله را در reader باز می‌کند',
+    w.document.getElementById('bottomSheet')?.classList.contains('show') === true &&
+      w.document.querySelector('#sheetContent .article-reader-title')?.textContent === articles[1].title);
 }
 
 async function t34_mobile_signal_layout_contracts() {
   console.log('\n=== ۳۴) موبایل: شکست خط کارت، اهداف لمسی و کش CSS ===');
   const css = require('fs').readFileSync(require('path').join(ROOT, 'static', 'css', 'style.css'), 'utf8');
   const html = require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8');
-  check('CSS جدید با نسخه‌ی مستقل بارگذاری می‌شود', /style\.css\?v=9\.3\.1/.test(html));
+  check('CSS جدید با نسخه‌ی مستقل بارگذاری می‌شود', /style\.css\?v=9\.3\.3/.test(html));
   check('ردیف نماد و نتیجه روی صفحه‌ی باریک اجازه‌ی شکست خط دارد',
     /\.card-atomic-top\s*\{[^}]*flex-wrap:\s*wrap/s.test(css));
   check('اطلاعات نماد فضای قابل‌کوچک‌شدن دارد و در عرض کم می‌شکند',
@@ -854,7 +903,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content];
   for (const t of tests) {
     try { await t(); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
