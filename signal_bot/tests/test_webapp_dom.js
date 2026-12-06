@@ -523,6 +523,49 @@ async function t35_profile_entry_and_mobile_layout() {
 }
 
 
+
+async function t37_search_accessibility_and_filtering() {
+  console.log('\n=== ۳۷) جست‌وجوی سیگنال: نام دسترس‌پذیر و رفتار جست‌وجو ===');
+  const { w } = await createApp({ route: baseRoute() });
+  await settle();
+
+  const region = w.document.querySelector('.search-wrap');
+  const input = w.document.getElementById('tokenSearchInput');
+  check('جست‌وجو و فیلترها یک landmark نام‌گذاری‌شده دارند',
+    region?.getAttribute('role') === 'search' &&
+      region.getAttribute('aria-label') === 'جستجو و فیلتر سیگنال‌ها');
+  check('فیلد جست‌وجو نام مستقل و مقصد نتایج مشخص دارد',
+    input?.getAttribute('aria-label') === 'جستجوی نماد یا سیگنال' &&
+      input.getAttribute('aria-controls') === 'signalsFeedList' &&
+      !!w.document.getElementById(input.getAttribute('aria-controls')));
+  check('صفحه‌کلید موبایل حالت جست‌وجو دارد و spellcheck خاموش است',
+    input?.getAttribute('inputmode') === 'search' &&
+      input.getAttribute('enterkeyhint') === 'search' &&
+      input.getAttribute('spellcheck') === 'false');
+
+  input.value = 'NO_MATCH';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(5);
+  check('عبارت ناموجود، state و پیام بی‌نتیجهٔ جست‌وجو را به‌روز می‌کند',
+    w.App.state.searchQuery === 'no_match' &&
+      listText(w).includes('نتیجه‌ای برای') &&
+      listText(w).includes('no_match'));
+
+  input.value = 'PEPE';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(5);
+  check('با اصلاح عبارت، سیگنال مطابق دوباره نمایش داده می‌شود',
+    w.App.state.searchQuery === 'pepe' &&
+      listText(w).includes('PEPE') &&
+      !listText(w).includes('نتیجه‌ای برای'));
+
+  w.App.clearSignalSearch();
+  check('پاک‌کردن جست‌وجو هم فیلد و هم نتایج را به حالت عادی برمی‌گرداند',
+    input.value === '' &&
+      w.App.state.searchQuery === '' &&
+      listText(w).includes('PEPE'));
+}
+
 async function t36_article_card_uses_phrasing_content() {
   console.log('\n=== ۳۶) کارت مقاله: محتوای معتبر در دکمهٔ بومی ===');
   const { w } = await createApp({ route: baseRoute() });
@@ -920,7 +963,7 @@ function t27_filled_accent_contrast_from_css() {
     t20_detail_title_ltr_and_delete_link, t21_file_picker_persian, t22_focus_trap, t23_touch_areas_and_css_contracts,
     t24_leaderboard_caller_rows, t25_profile_quota_and_role_text, t26_focus_returns_to_opener, t27_filled_accent_contrast_from_css,
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
-    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content];
+    t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content, t37_search_accessibility_and_filtering];
   for (const t of tests) {
     try { await runTestWithTimeout(t); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }

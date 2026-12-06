@@ -105,8 +105,8 @@
         </button>
       </div>
 
-      <div class="search-wrap" style="display:flex; flex-direction:column; gap:8px;">
-        <input type="text" id="tokenSearchInput" placeholder="🔍 جستجوی نماد، مثلاً PEPE" oninput="App.onSearchInput(this.value)">
+      <div class="search-wrap" role="search" aria-label="جستجو و فیلتر سیگنال‌ها" style="display:flex; flex-direction:column; gap:8px;">
+        <input type="text" id="tokenSearchInput" aria-label="جستجوی نماد یا سیگنال" aria-controls="signalsFeedList" inputmode="search" enterkeyhint="search" spellcheck="false" placeholder="🔍 جستجوی نماد، مثلاً PEPE" oninput="App.onSearchInput(this.value)">
         <div id="filterChipsRow" class="filter-chips-row">
           <button id="riskFilterBtn" type="button" class="filter-chip filter-trigger"
                   aria-label="فیلترهای سیگنال" aria-controls="bottomSheet" aria-haspopup="dialog"
@@ -226,7 +226,7 @@
     // ببرید (یا بهتر: از CI پرش کنید). با این، خط [BOOT] هر فایل ثابت
     // می‌کنه که نسخه‌ی درست واقعاً رو مرورگر لود شده — به‌جای این‌که فرض
     // کنیم دیپلوی درست بوده.
-    window.__MH_BUILD = '2026-12-06.8';
+    window.__MH_BUILD = '2026-12-06.9';
     window.__MH_SID = Math.random().toString(36).slice(2, 8);
     window.__MH_PREBOOT = [];
     window.logEvent = function (tag, ev, kv) { window.__MH_PREBOOT.push({ lv: 'I', tag: tag, ev: ev, kv: kv }); };
