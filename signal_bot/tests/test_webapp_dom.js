@@ -36,6 +36,19 @@ function baseRoute(override = {}) {
 const listText = (w) => (w.document.getElementById('signalsFeedList') || {}).textContent || '';
 const bodyText = (w) => w.document.body.textContent || '';
 const countPost = (requests, p) => requests.filter(r => r.method === 'POST' && r.url.includes(p)).length;
+async function runTestWithTimeout(test, timeoutMs = 20000) {
+  let timer;
+  try {
+    await Promise.race([
+      test(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('test timeout after ' + timeoutMs + 'ms')), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 async function t1_boot_regression() {
   console.log('\n=== ۱) بوت و رندر پایه (رگرسیون) ===');
@@ -122,6 +135,8 @@ async function t7_double_tap_creates_one_article() {
   const { w, requests } = await createApp({ route: baseRoute({
     'POST /site/content/articles': async () => { await sleep(40); return { json: { ok: true, item: { id: 3 } } }; } }) });
   await settle();
+  const notices = [];
+  w.Modals.notice = async message => { notices.push(String(message)); };
   w.Modals.openAddArticleModal();
   w.document.getElementById('articleTitle').value = 'T';
   w.document.getElementById('articleBody').value = 'B';
@@ -130,6 +145,8 @@ async function t7_double_tap_creates_one_article() {
   await Promise.allSettled([p1, p2]); await settle(10);
   check('فقط یک POST /site/content/articles ارسال شد', countPost(requests, '/site/content/articles') === 1,
         `POST ها: ${countPost(requests, '/site/content/articles')}`);
+  check('ذخیرهٔ پیش‌نویس پیام موفقیت را نشان می‌دهد',
+    notices.some(message => message.includes('پیش‌نویس ذخیره شد')), notices.join(' | '));
 }
 
 async function t8_articles_network_error_not_shown_as_empty() {
@@ -905,9 +922,10 @@ function t27_filled_accent_contrast_from_css() {
     t28_web_navigation_feature_controls, t29_superadmin_web_feature_manager,
     t30_superadmin_operations_dashboard, t31_bottom_sheet_accessibility, t32_navigation_current_page_semantics, t33_signal_card_actions_are_semantic, t34_mobile_signal_layout_contracts, t35_profile_entry_and_mobile_layout, t36_article_card_uses_phrasing_content];
   for (const t of tests) {
-    try { await t(); }
+    try { await runTestWithTimeout(t); }
     catch (e) { fail++; console.log('  FAIL  (استثنا) ' + t.name + ': ' + (e.message || e)); }
   }
+  console.log('Executed ' + tests.length + ' webapp DOM regression tests.');
   console.log('\n' + '='.repeat(60));
   console.log(`مجموع: ${pass + fail}  |  موفق: ${pass}  |  ناموفق: ${fail}`);
   console.log('='.repeat(60));
