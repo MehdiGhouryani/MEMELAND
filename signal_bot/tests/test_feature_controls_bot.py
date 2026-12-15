@@ -100,7 +100,7 @@ async def main_async():
               and "مدیریت قابلیت‌ها" in home_view.last_text
               and set(_callbacks(home_view.last_markup)) >= {
                   "adm_features_group_main", "adm_features_group_caller",
-                  "adm_features_group_ranking", "adm_features_group_admin",
+                  "adm_features_group_admin",
               })
 
         group_view = await _call("adm_features_group_main")

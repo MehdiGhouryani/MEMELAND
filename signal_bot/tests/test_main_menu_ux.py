@@ -98,6 +98,12 @@ def main() -> None:
             and not any(button.text in ("📊  آمار من", "👤  پروفایل") for button in buttons),
         )
 
+        check("ordinary menu excludes ranking and signal submission",
+              "menu_leader" not in callbacks and "menu_signal" not in callbacks)
+        admin_callbacks = [button.callback_data for row in main_menu_kb(is_admin=True).inline_keyboard for button in row]
+        check("admin retains submission but not ranking",
+              "menu_signal" in admin_callbacks and "menu_leader" not in admin_callbacks)
+
         import asyncio
         asyncio.run(check_callback_compatibility())
     finally:

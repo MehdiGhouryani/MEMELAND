@@ -32,8 +32,6 @@ from signal_bot.site import vip as site_vip
 from signal_bot.handlers import common, profile, signals, prize, admin, notifications, vip as vip_handlers
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
-    daily_leaderboard_post,
-    notify_rank_changes,
     update_signal_prices,
     vip_expiry_job,
 )
@@ -474,15 +472,6 @@ def main():
     jq = app.job_queue
     worker_monitor.set_scheduler_available(jq is not None)
     if jq is not None:
-        _schedule_monitored_daily_job(
-            jq, "daily_leaderboard", daily_leaderboard_post,
-            time=datetime.strptime("22:00", "%H:%M").time(),
-        )
-        _schedule_monitored_job(
-            jq, "rank_changes", notify_rank_changes,
-            interval=21600, first=60, required=False,
-        )
-
         _schedule_monitored_job(
             jq, "notification_outbox", outbox.outbox_job,
             interval=1, first=5, required=True,

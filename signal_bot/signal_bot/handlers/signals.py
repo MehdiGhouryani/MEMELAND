@@ -48,6 +48,7 @@ from signal_bot.keyboards.keyboards import (
 )
 from signal_bot.utils import esc
 from signal_bot.handlers.common import guard_callback
+from signal_bot.services import bot_policy
 
 
 def _detect_direction(text: str):
@@ -382,6 +383,9 @@ async def direction_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await q.answer("💬  این مرحله فقط تو دایرکت کار می‌کنه — بهم پیام بده: /start",
                        show_alert=True)
         return
+    if not bot_policy.can_submit_signal(user.id):
+        await q.answer(bot_policy.SUBMISSION_DENIED, show_alert=True)
+        return
     direction = q.data.split("_", 1)[1]
     context.chat_data["direction"] = direction
     await _submit_signal(q, context, user, signal_type="fast")
@@ -405,6 +409,8 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
+    if not bot_policy.can_submit_signal(user.id):
+        return
     if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
@@ -446,6 +452,12 @@ async def _submit_signal(q_or_msg, context, user, signal_type: str):
     d     = context.chat_data
     is_cb = hasattr(q_or_msg, "edit_message_text")
 
+    if not bot_policy.can_submit_signal(user.id):
+        if is_cb:
+            await q_or_msg.edit_message_text(bot_policy.SUBMISSION_DENIED)
+        else:
+            await q_or_msg.reply_text(bot_policy.SUBMISSION_DENIED)
+        return
     if not feature_controls.is_enabled("bot.main.submit_signal"):
         context.chat_data.pop("signal_step", None)
         context.chat_data.pop("step", None)
@@ -595,6 +607,8 @@ async def cmd_fastcall(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/fastcall COIN [long|short] [alt|dex|stock|irbourse] — قابل استفاده در گروه یا دایرکت."""
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
+    if not bot_policy.can_submit_signal(user.id):
+        return
     if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 
@@ -635,6 +649,8 @@ async def cmd_fullsignal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     user = update.effective_user
     users_repo.register_user(user.id, user.username, user.full_name)
+    if not bot_policy.can_submit_signal(user.id):
+        return
     if users_repo.is_blocked(user.id) and not access.is_admin(user.id):
         return
 

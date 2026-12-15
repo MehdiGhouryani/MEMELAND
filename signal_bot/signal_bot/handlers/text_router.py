@@ -16,6 +16,7 @@ from telegram.ext import ContextTypes
 from signal_bot.config.settings import ADMIN_IDS
 from signal_bot.db import users_repo
 from signal_bot.site import auth as site_auth
+from signal_bot.services import bot_policy
 
 logger = logging.getLogger(__name__)
 from signal_bot.handlers import signals as signals_handlers
@@ -52,7 +53,9 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     from signal_bot.site import feature_controls
     feature_key = feature_controls.feature_key_for_step(step)
-    if feature_key and not feature_controls.is_enabled(feature_key):
+    if (feature_key == bot_policy.SUBMISSION_FEATURE and not bot_policy.can_submit_signal(user.id)) or (
+        feature_key and not feature_controls.is_enabled(feature_key)
+    ):
         context.chat_data.pop("signal_step", None)
         context.chat_data.pop("step", None)
         await update.message.reply_text(

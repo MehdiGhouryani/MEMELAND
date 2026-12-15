@@ -28,7 +28,6 @@ from signal_bot.utils import esc
 _FEATURE_GROUPS = {
     "main": "منوی اصلی",
     "caller": "منوی سیگنال‌دهنده",
-    "ranking": "هاب رتبه‌بندی",
     "admin": "ابزارهای پنل ادمین",
 }
 
@@ -37,7 +36,6 @@ def _feature_group_keyboard():
     rows = [
         [btn("📱 منوی اصلی ربات", "adm_features_group_main", "primary")],
         [btn("🎙️ منوی سیگنال‌دهنده", "adm_features_group_caller", "primary")],
-        [btn("🏆 هاب رتبه‌بندی", "adm_features_group_ranking", "primary")],
         [btn("⚙️ ابزارهای پنل ادمین", "adm_features_group_admin", "primary")],
         [btn("🧾 تاریخچه تغییرات", "adm_features_history", "primary")],
         [btn("🔙 بازگشت به پنل ادمین", "menu_admin", "primary")],
@@ -47,6 +45,7 @@ def _feature_group_keyboard():
 
 def _feature_group_items(group_key):
     from signal_bot.site.feature_controls import FEATURE_CATALOG
+    from signal_bot.services.bot_policy import RETIRED_FEATURES
 
     group = _FEATURE_GROUPS.get(group_key)
     if not group:
@@ -56,6 +55,7 @@ def _feature_group_items(group_key):
         if item.get("surface") == "bot"
         and item.get("group") == group
         and not item.get("protected")
+        and item["key"] not in RETIRED_FEATURES
     ]
 
 

@@ -1,5 +1,6 @@
 """همه‌ی کیبوردهای inline ربات، یک‌جا."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from signal_bot.services.bot_policy import RETIRED_FEATURES
 
 from signal_bot.config.settings import RESULT_LABEL, POINT_TABLE, ROLES, SITE_URL, CHANNELS, RISK_LEVELS
 
@@ -14,6 +15,8 @@ def _feature_snapshot():
 
 
 def _feature_visible(snapshot, key):
+    if key in RETIRED_FEATURES:
+        return False
     state = snapshot.get(key)
     return True if state is None else bool(state["visible"])
 
@@ -42,18 +45,6 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
             _feature_label(snapshot, "bot.main.active_signals", "📶  سیگنال‌های فعال"),
             "menu_activesignals", "success"
         )])
-    if _feature_visible(snapshot, "bot.main.ranking"):
-        if rows:
-            rows[-1].append(btn(
-                _feature_label(snapshot, "bot.main.ranking", "🏆  رتبه‌بندی و جوایز"),
-                "menu_leader", "primary"
-            ))
-        else:
-            rows.append([btn(
-                _feature_label(snapshot, "bot.main.ranking", "🏆  رتبه‌بندی و جوایز"),
-                "menu_leader", "primary"
-            )])
-
     webapp_state = snapshot.get("bot.main.webapp")
     if SITE_URL and _feature_visible(snapshot, "bot.main.webapp"):
         if webapp_state is not None and not webapp_state["enabled"]:
@@ -73,6 +64,8 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
         ("bot.main.notifications", "🔔  اعلان‌ها", "menu_notifications", "primary"),
     )
     for key, label, callback, style in ordinary:
+        if key == "bot.main.submit_signal" and not is_admin:
+            continue
         if _feature_visible(snapshot, key):
             rows.append([btn(_feature_label(snapshot, key, label), callback, style)])
 
@@ -114,11 +107,6 @@ def caller_menu_kb():
         ))
     if my_signals:
         rows.append(my_signals)
-    if _feature_visible(snapshot, "bot.caller.prize_pool"):
-        rows.append([btn(
-            _feature_label(snapshot, "bot.caller.prize_pool", "💎  استخر جایزه"),
-            "menu_prize", "primary"
-        )])
     rows.append([btn("🔙  بازگشت", "back_main", "secondary")])
     return InlineKeyboardMarkup(rows)
 
@@ -333,10 +321,8 @@ def user_manage_kb(target_id, is_blocked_now, is_vip_helper_now=False):
     vip_text   = "🔻 حذف VIP Helper" if is_vip_helper_now else "💎 ارتقا به VIP Helper"
     vip_cb     = f"vip_remove_{target_id}" if is_vip_helper_now else f"vip_add_{target_id}"
     return InlineKeyboardMarkup([
-        [btn(block_text, block_cb, block_style),
-         btn("⭐ تنظیم امتیاز", f"setpts_{target_id}", "primary")],
+        [btn(block_text, block_cb, block_style)],
         [btn("🎖 تغییر درجه", f"setrole_{target_id}", "primary")],
-        [btn("🎁 اعطای پاداش", f"grantreward_{target_id}", "success")],
         [btn(vip_text, vip_cb, "primary")],
         [btn("🔙 برگشت","adm_users","primary")],
     ])

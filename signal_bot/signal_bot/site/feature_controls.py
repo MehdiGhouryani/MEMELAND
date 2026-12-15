@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from signal_bot.site.db import get_db
+from signal_bot.services.bot_policy import RETIRED_FEATURES
 
 
 AUDIENCES = (
@@ -234,6 +235,8 @@ def _effective_state(item: dict, records: dict, audience: str) -> dict:
         "enabled": resolve(3, item.get("default_enabled", True)),
         "source_audience": source_audience,
     }
+    if item["key"] in RETIRED_FEATURES:
+        state.update(visible=False, enabled=False)
     if metadata_record is not None:
         state["updated_at"] = metadata_record[5]
         state["updated_by"] = metadata_record[6]
@@ -312,7 +315,7 @@ def update_feature_control(
     """Atomically update explicit field overrides and append a before/after audit."""
     item = _feature(feature_key)
     audience = _validate_audience(audience)
-    if item.get("protected"):
+    if item.get("protected") or item["key"] in RETIRED_FEATURES:
         raise FeatureControlValidationError("این مسیر سیستمی محافظت‌شده و غیرقابل‌تغییر است.")
     if visible is None and enabled is None:
         raise FeatureControlValidationError("حداقل یکی از visible یا enabled باید ارسال شود.")
@@ -524,6 +527,7 @@ CALLBACK_FEATURE_MAP = {
     "menu_signal": "bot.main.submit_signal",
     "sigtype_full": "bot.main.submit_signal",
     "sigtype_fast": "bot.main.submit_signal",
+    "fastcall_skipdir": "bot.main.submit_signal",
     "menu_support": "bot.main.support",
     "menu_notifications": "bot.main.notifications",
     "menu_caller_hub": "bot.main.caller_hub",
@@ -558,12 +562,12 @@ CALLBACK_FEATURE_PREFIXES = (
     ("selfresult_", "bot.caller.report_result"),
     ("setresult_", "bot.admin.signal_results"),
     ("fixresult_", "bot.admin.fix_signal_results"),
-    ("setpts_", "bot.admin.manage_users"),
+    ("setpts_", "bot.admin.season_controls"),
     ("setrole_", "bot.admin.manage_users"),
     ("role_", "bot.admin.manage_users"),
     ("block_", "bot.admin.manage_users"),
     ("unblock_", "bot.admin.manage_users"),
-    ("grantreward_", "bot.admin.manage_users"),
+    ("grantreward_", "bot.admin.season_controls"),
     ("vip_add_", "bot.admin.vip"),
     ("vip_remove_", "bot.admin.vip"),
     ("leader_", "bot.ranking.leaderboard"),
@@ -592,8 +596,8 @@ STEP_FEATURE_MAP = {
     "broadcast": "bot.admin.broadcast",
     "broadcast_confirm": "bot.admin.broadcast",
     "find_user": "bot.admin.manage_users",
-    "set_pts": "bot.admin.manage_users",
-    "grant_reward": "bot.admin.manage_users",
+    "set_pts": "bot.admin.season_controls",
+    "grant_reward": "bot.admin.season_controls",
     "endseason_confirm": "bot.admin.season_controls",
     "admin_fix_result_id": "bot.admin.fix_signal_results",
     "vip_grant_input": "bot.admin.vip",
