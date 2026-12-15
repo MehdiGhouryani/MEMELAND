@@ -22,14 +22,13 @@ from telegram.ext import (
 
 from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
-from signal_bot.db import prize_repo
 from signal_bot.db import notify_db
 from signal_bot.services import outbox, announce, vip_group, entry_price_queue, payment_ipn, worker_monitor
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
 
-from signal_bot.handlers import common, profile, signals, prize, admin, notifications, vip as vip_handlers
+from signal_bot.handlers import common, profile, signals, admin, notifications, vip as vip_handlers
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
     update_signal_prices,
@@ -366,9 +365,6 @@ def main():
     site_vip.init_db()
     notify_db.init_db()
 
-    if prize_repo.get_active_season() is None:
-        prize_repo.create_next_season(days=14)
-
     app = (
         ApplicationBuilder()
         .token(settings.TOKEN)
@@ -384,7 +380,6 @@ def main():
     app.add_handler(CommandHandler("help", common.cmd_help))
     app.add_handler(CommandHandler("fastcall", signals.cmd_fastcall))
     app.add_handler(CommandHandler("fullsignal", signals.cmd_fullsignal))
-    app.add_handler(CommandHandler("markpaid", admin.cmd_markpaid))
     app.add_handler(CommandHandler(["logs", "syslog"], handle_logs_command))
     app.add_handler(CommandHandler("diag", handle_diag_command))
     app.add_handler(CommandHandler("sync_all", handle_sync_all_command))
@@ -411,11 +406,7 @@ def main():
     app.add_handler(
         CallbackQueryHandler(
             profile.profile_callback,
-            pattern=(
-                "^(menu_leader|leader_week|leader_month|leader_all|"
-                "menu_stats|menu_profile|menu_profile_details|"
-                "menu_halloffame|menu_myrewards)$"
-            ),
+            pattern="^(menu_stats|menu_profile|menu_profile_details)$",
         )
     )
     app.add_handler(
@@ -431,18 +422,11 @@ def main():
     )
     app.add_handler(
         CallbackQueryHandler(
-            prize.prize_callback,
-            pattern="^menu_prize$",
-        )
-    )
-    app.add_handler(
-        CallbackQueryHandler(
             admin.admin_callback,
             pattern=(
                 "^(menu_admin|adm_.*|approve_.*|reject_.*|"
-                "setresult_.*|block_.*|unblock_.*|setpts_.*|"
-                "setrole_.*|role_.*|vip_add_.*|vip_remove_.*|"
-                "grantreward_.*)$"
+                "setresult_.*|block_.*|unblock_.*|"
+                "vip_add_.*|vip_remove_.*)$"
             ),
         )
     )
@@ -501,13 +485,7 @@ def main():
     else:
         logging.error("WorkerSchedulerUnavailable: python-telegram-bot JobQueue is missing")
 
-    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    print("  Signal Master Bot — فاز ۵ ✅")
-    print("  ✅ Full/Fast Signal    ✅ Alpha Score        ")
-    print("  ✅ رول‌ها/VIP Helper    ✅ Prize Pool / IPN   ")
-    print("  ✅ Reward مستقل        ✅ وب‌هوک IPN (اختیاری) ")
-    print("  ✅ لاگر یکپارچه (/logs) ✅ تشخیص سریع (/diag)   ")
-    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    logging.info("MemeLand bot ready: signals, VIP, notifications, internal API")
     # Telegram این نوع update را به‌صورت پیش‌فرض حذف می‌کند؛ برای ChatMemberHandler باید صریح باشد.
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

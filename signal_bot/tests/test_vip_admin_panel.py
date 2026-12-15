@@ -112,11 +112,10 @@ def main() -> None:
               .issubset(set(admin_callbacks)))
         check("مدیریت اشتراک VIP در زیرمنوی کاربران حفظ شده است",
               "adm_vip" in member_section_callbacks)
-        expected_legacy_actions = {
+        expected_active_actions = {
             "adm_pending", "adm_result", "adm_fixresult",
             "adm_users", "adm_vip",
-            "adm_stats", "adm_donations", "adm_export",
-            "adm_broadcast", "adm_endseason", "adm_newseason",
+            "adm_stats", "adm_broadcast",
         }
         all_section_callbacks = {
             button.callback_data
@@ -124,8 +123,10 @@ def main() -> None:
             for row in admin_section_kb(section).inline_keyboard
             for button in row
         }
-        check("تمام عملیات قدیمی بدون حذف در زیرمنوها باقی مانده‌اند",
-              expected_legacy_actions.issubset(all_section_callbacks))
+        check("عملیات ضروری باقی مانده‌اند",
+              expected_active_actions.issubset(all_section_callbacks))
+        check("عملیات منسوخ نمایش داده نمی‌شوند",
+              not {"adm_donations", "adm_export", "adm_endseason", "adm_newseason"} & all_section_callbacks)
         check("سه مرحله متنی VIP به TextRouter وصل هستند",
               STEP_HANDLERS.get("vip_grant_input") is vip_handlers.handle_step_vip_grant
               and STEP_HANDLERS.get("vip_extend_input") is vip_handlers.handle_step_vip_extend

@@ -160,8 +160,8 @@ def admin_kb():
     sections = (
         ("📡 مدیریت سیگنال‌ها", "signals", ("bot.admin.pending_signals", "bot.admin.signal_results", "bot.admin.fix_signal_results")),
         ("👥 کاربران و اشتراک‌ها", "members", ("bot.admin.manage_users", "bot.admin.vip")),
-        ("📊 گزارش‌ها و مالی", "reports", ("bot.admin.reports", "bot.admin.donations", "bot.admin.export")),
-        ("🗓 فصل و اطلاع‌رسانی", "operations", ("bot.admin.broadcast", "bot.admin.season_controls")),
+        ("📊 گزارش‌ها", "reports", ("bot.admin.reports",)),
+        ("📢 اطلاع‌رسانی", "operations", ("bot.admin.broadcast",)),
     )
     rows = [
         [btn(label, f"adm_section_{section}", "primary")]
@@ -190,13 +190,9 @@ def admin_section_kb(section):
         ),
         "reports": (
             ("📊 آمار کلی", "adm_stats", "bot.admin.reports"),
-            ("💰 واریزهای اخیر", "adm_donations", "bot.admin.donations"),
-            ("📤 خروجی اکسل", "adm_export", "bot.admin.export"),
         ),
         "operations": (
             ("📢 پیام همگانی", "adm_broadcast", "bot.admin.broadcast"),
-            ("🏆 پایان دوره و جایزه", "adm_endseason", "bot.admin.season_controls"),
-            ("🆕 شروع فصل جدید", "adm_newseason", "bot.admin.season_controls"),
             ("🧩 مدیریت قابلیت‌ها و دکمه‌ها", "adm_features", "bot.admin.feature_controls"),
         ),
     }
@@ -272,39 +268,6 @@ def profile_headline_kb():
     ])
 
 
-def ranking_hub_kb(active_tab="leader", period="week"):
-    """هاب رتبه‌بندی؛ تب‌های مخفی‌شده در رجیستری نمایش داده نمی‌شوند."""
-    snapshot = _feature_snapshot()
-    tabs = []
-    row_one = []
-    for key, label, callback in (
-        ("bot.ranking.leaderboard", "🏆 لیدربورد", "menu_leader"),
-        ("bot.ranking.hall_of_fame", "🎖 افتخار", "menu_halloffame"),
-        ("bot.ranking.my_rewards", "🎁 پاداش من", "menu_myrewards"),
-        ("bot.ranking.prize_pool", "💎 استخر جایزه", "menu_prize"),
-    ):
-        if not _feature_visible(snapshot, key):
-            continue
-        text = _feature_label(snapshot, key, label)
-        row_one.append(btn(f"{text}{' ✓' if active_tab == callback.removeprefix('menu_') else ''}",
-                           callback, "success" if active_tab == callback.removeprefix("menu_") else "primary"))
-    if row_one:
-        tabs.append(row_one[:2])
-        if len(row_one) > 2:
-            tabs.append(row_one[2:4])
-    if active_tab == "leader" and _feature_visible(snapshot, "bot.ranking.leaderboard"):
-        tabs.append([
-            btn(f"📅 هفتگی{'✓' if period=='week' else ''}", "leader_week",
-                "success" if period=="week" else "primary"),
-            btn(f"🗓 ماهانه{'✓' if period=='month' else ''}", "leader_month",
-                "success" if period=="month" else "primary"),
-            btn(f"🌟 همه وقت{'✓' if period=='all' else ''}", "leader_all",
-                "success" if period=="all" else "primary"),
-        ])
-    tabs.append([btn("🔙  برگشت به منو", "back_main", "primary")])
-    return InlineKeyboardMarkup(tabs)
-
-
 def mysignals_filter_kb():
     return InlineKeyboardMarkup([
         [btn("⏳ باز","mysig_open","primary"),
@@ -322,13 +285,8 @@ def user_manage_kb(target_id, is_blocked_now, is_vip_helper_now=False):
     vip_cb     = f"vip_remove_{target_id}" if is_vip_helper_now else f"vip_add_{target_id}"
     return InlineKeyboardMarkup([
         [btn(block_text, block_cb, block_style)],
-        [btn("🎖 تغییر درجه", f"setrole_{target_id}", "primary")],
         [btn(vip_text, vip_cb, "primary")],
         [btn("🔙 برگشت","adm_users","primary")],
     ])
 
 
-def role_picker_kb(target_id):
-    rows = [[btn(label, f"role_{target_id}_{key}", "primary")] for key, label in ROLES]
-    rows.append([btn("🔙 لغو", "cancel", "primary")])
-    return InlineKeyboardMarkup(rows)

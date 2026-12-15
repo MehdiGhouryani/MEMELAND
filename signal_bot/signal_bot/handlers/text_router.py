@@ -31,9 +31,6 @@ STEP_HANDLERS = {
     # ادمین
     "broadcast":          admin_handlers.handle_step_broadcast,
     "find_user":          admin_handlers.handle_step_find_user,
-    "set_pts":            admin_handlers.handle_step_set_pts,
-    "grant_reward":       admin_handlers.handle_step_grant_reward,
-    "endseason_confirm":  admin_handlers.handle_step_endseason_confirm,
     "admin_fix_result_id": admin_handlers.handle_step_admin_fix_result_id,
     # مدیریت اشتراک VIP از پنل یکپارچه
     "vip_grant_input": vip_handlers.handle_step_vip_grant,

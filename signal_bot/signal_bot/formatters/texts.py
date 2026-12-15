@@ -85,69 +85,19 @@ def leaderboard_text(period="week", user_id=None):
 
 
 def profile_headline_text(user_id):
-    """
-    فاز ۲ (بازبینی UX — کارت‌محورسازی پروفایل): قبلاً user_stats_text در یک
-    پیام ۱۴ عدد پشت‌سرهم نشون می‌داد بدون سلسله‌مراتب بصری. الان اول فقط
-    ۴ تای کلیدی (درجه، سطح، امتیاز کل، رتبه) + progress bar میاد؛ بقیه
-    (استریک، برد/باخت، تفکیک ۱۰x/۵x/۲x، Alpha Score) پشت دکمه‌ی «جزئیات
-    بیشتر» (menu_profile_details → همون user_stats_text قبلی، کامل).
-    """
+    from signal_bot.site import vip
+
     user = users_repo.get_profile_fields(user_id)
     if not user:
         return "کاربری پیدا نشد."
-    name, total_pts, streak, max_streak, level = user
-    rank = users_repo.get_rank(user_id) or "؟"
-    role_label = access.get_role_label(users_repo.get_role(user_id))
-
-    return (
-        f"<b>👤  پروفایل {esc(name) or 'شما'}</b>\n{SEP}\n\n"
-        f"🎖  درجه: {role_label}\n"
-        f"📶  سطح: {level}\n"
-        f"📊  پیشرفت: {progress_bar(total_pts)}\n\n"
-        f"{SEP}\n"
-        f"⭐️  امتیاز کل: <b>{total_pts}</b>   🏅  رتبه کلی: <b>#{rank}</b>\n"
-        f"{SEP}"
-    )
+    name = user[0]
+    membership = vip.get_active(user_id)
+    status = "Alpha Plus" if membership else "عضو عادی"
+    return f"<b>👤 پروفایل {esc(name) or 'شما'}</b>\nوضعیت: <b>{status}</b>"
 
 
 def user_stats_text(user_id):
-    user = users_repo.get_profile_fields(user_id)
-    if not user:
-        return "کاربری پیدا نشد."
-    name, total_pts, streak, max_streak, level = user
-
-    results = signals_repo.get_result_counts(user_id, status="approved")
-    pending = signals_repo.count_user_signals(user_id, status="pending")
-    rank = users_repo.get_rank(user_id) or "؟"
-    role_label = access.get_role_label(users_repo.get_role(user_id))
-    alpha_label = alpha_score.get_label(user_id)
-
-    wins    = sum(v for k, v in results.items() if k and k.startswith("win"))
-    losses  = results.get("loss", 0)
-    winrate = round(wins/(wins+losses)*100, 1) if (wins+losses) > 0 else 0
-
-    return (
-        f"<b>👤  پروفایل {esc(name) or 'شما'}</b>\n{SEP}\n\n"
-        f"🎖  درجه: {role_label}\n"
-        f"{level}\n"
-        f"🎖  Alpha Score: <b>{alpha_label}</b>\n"
-        f"📊  پیشرفت: {progress_bar(total_pts)}\n\n"
-        f"{SEP}\n"
-        f"⭐️  کل امتیاز    <b>{total_pts}</b>\n"
-        f"🏅  رتبه کلی     <b>#{rank}</b>\n"
-        f"🔥  استریک فعلی  <b>{streak}</b>\n"
-        f"🏆  بهترین استریک <b>{max_streak}</b>\n\n"
-        f"{SEP}\n"
-        f"✅  سیگنال موفق  <b>{wins}</b>\n"
-        f"❌  سیگنال ضرر   <b>{losses}</b>\n"
-        f"📈  نرخ موفقیت   <b>{winrate}%</b>\n"
-        f"⏳  در انتظار    <b>{pending}</b>\n\n"
-        f"{SEP}\n"
-        f"🚀  ۱۰ایکس  →  {results.get('win_10x',0)} سیگنال\n"
-        f"💎  ۵ایکس   →  {results.get('win_5x',0)} سیگنال\n"
-        f"✅  ۲ایکس   →  {results.get('win_2x',0)} سیگنال\n"
-        f"{SEP}"
-    )
+    return profile_headline_text(user_id)
 
 
 def prize_pool_text():

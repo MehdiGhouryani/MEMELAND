@@ -14,3 +14,5 @@ Fresh launch, no legacy content/data migration required. Only this repository is
 4. Transfer the cleaned Python service to `bot/` in the website monorepo; separate runtime processes, CI, env secrets and storage. No website implementation or deployment yet.
 
 No live restart, deployment or database changes. Old frontend must not be deployed as the new Mini App; configure the final URL only after site acceptance. Old branch audit: 11 divergent refs; retain until verified safe to archive/delete.
+
+Phase 3: remove retired Telegram handlers, season creation, prize payment command, ranking jobs and administrative reward/export/donation UI; retain legacy storage/compatibility tests pending adapter removal. Profile now shows membership instead of points/rank. CI must pass before import.

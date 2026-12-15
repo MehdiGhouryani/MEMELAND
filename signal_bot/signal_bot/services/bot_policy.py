@@ -5,7 +5,7 @@ RETIRED_FEATURES = frozenset({
     "bot.main.ranking", "bot.caller.prize_pool",
     "bot.ranking.leaderboard", "bot.ranking.hall_of_fame",
     "bot.ranking.my_rewards", "bot.ranking.prize_pool",
-    "bot.admin.season_controls",
+    "bot.admin.season_controls", "bot.admin.donations", "bot.admin.export",
 })
 SUBMISSION_FEATURE = "bot.main.submit_signal"
 SUBMISSION_DENIED = "ثبت سیگنال فقط برای مدیران مجاز است."

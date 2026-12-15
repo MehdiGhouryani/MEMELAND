@@ -1,24 +1,22 @@
 """
 دامنه ادمین: پنل مدیریت، تایید سیگنال‌ها، ثبت نتیجه، مدیریت متن واترمارک و لاگ‌های فشرده
 """
-import csv
-import io
 import secrets
 from datetime import datetime, timedelta
 
-from telegram import Update, InlineKeyboardMarkup, InputFile
+from telegram import Update, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from signal_bot.config.settings import (
-    SEP, ADMIN_IDS, RESULT_LABEL, CHANNEL_ID, ROLE_LABELS, SIGNAL_TYPE_LABELS
+    SEP, ADMIN_IDS, RESULT_LABEL, CHANNEL_ID, SIGNAL_TYPE_LABELS
 )
-from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, rewards_repo, caller_donations_repo, broadcast_repo
+from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, broadcast_repo
 from signal_bot.services import scoring, access, results, site_sync, image_upload
 from signal_bot.site import auth as site_auth
-from signal_bot.services.notify import safe_send_message, safe_send_photo, safe_send_document
+from signal_bot.services.notify import safe_send_message, safe_send_photo
 from signal_bot.keyboards.keyboards import (
-    admin_kb, back_main_kb, approve_reject_kb, signal_result_kb, user_manage_kb, role_picker_kb, btn
+    admin_kb, back_main_kb, approve_reject_kb, signal_result_kb, user_manage_kb, btn
 )
 from signal_bot.handlers.common import guard_callback
 from signal_bot.logger import logger
@@ -333,10 +331,10 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "👥 <b>کاربران و اشتراک‌ها</b>\nمدیریت کاربران، نقش‌ها و اشتراک VIP.",
             ),
             "reports": (
-                "📊 <b>گزارش‌ها و مالی</b>\nآمار سامانه، واریزهای اخیر و خروجی اکسل.",
+                "📊 <b>گزارش‌ها</b>\nآمار سامانه.",
             ),
             "operations": (
-                "🗓 <b>فصل و اطلاع‌رسانی</b>\nپیام همگانی و عملیات شروع/پایان فصل.",
+                "📢 <b>اطلاع‌رسانی</b>\nپیام همگانی با تأیید مدیر.",
             ),
         }
         if section not in section_content:
@@ -355,12 +353,11 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         total_users  = users_repo.count_users()
         pending_sigs = signals_repo.count_pending_signals()
-        prize        = prize_repo.get_prize_pool_total()
         await q.edit_message_text(
             f"<b>⚙️  پنل مدیریت</b>\n{SEP}\n\n"
             f"👥  کاربران: <b>{total_users}</b>\n"
             f"⏳  سیگنال در انتظار: <b>{pending_sigs}</b>\n"
-            f"💰  استخر جایزه: <b>{prize:.2f}$</b>\n{SEP}",
+            f"{SEP}",
             reply_markup=admin_kb(), parse_mode=ParseMode.HTML
         )
 
@@ -372,15 +369,11 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"<b>❓  راهنمای پنل ادمین</b>\n{SEP}\n\n"
             f"📋 <b>در انتظار</b> — تأیید/رد سیگنال (Admin + VIP Helper)\n"
             f"🎯 <b>ثبت نتیجه</b> — برد/باخت سیگنال‌های تأییدشده\n"
-            f"💰 <b>واریزها</b> — استخر جایزه و سوابق واریز\n"
             f"📢 <b>همگانی</b> — پیش‌نمایش و تأیید صریح قبل از ارسال به کاربران\n"
-            f"📊 <b>آمار</b> — کاربر/سیگنال/جایزه/VIP Helper\n"
+            f"📊 <b>آمار</b> — کاربر/سیگنال/VIP Helper\n"
             f"🖼 <b>واترمارک</b> — دستور <code>/setwatermark متن</code>\n"
-            f"👥 <b>کاربران</b> — جست‌وجو → بلاک/امتیاز/درجه/پاداش/VIP Helper\n"
+            f"👥 <b>کاربران</b> — جست‌وجو → بلاک/VIP Helper\n"
             f"👑 <b>مدیریت اشتراک VIP</b> — فهرست، فیلتر، جست‌وجو، تمدید، لغو و تاریخچه\n"
-            f"🏆 <b>پایان دوره</b> — تقسیم ۵۰/۳۰/۲۰٪، فصل بعد خودکاره\n"
-            f"📤 <b>اکسل</b> — خروجی CSV امتیازها\n"
-            f"🆕 <b>فصل جدید</b> — فقط اگه فصلی فعال نبود لازمه\n"
             f"{SEP}\n"
             f"🎖  <b>سقف سیگنال روزانه هر درجه</b>\n"
             f"{role_lines}\n{SEP}",
@@ -553,30 +546,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "برای سیگنال‌های خودگزارش‌دهی‌شده یا نتیجه‌ی قبلاً ثبت‌شده هم کار می‌کنه.",
             parse_mode=ParseMode.HTML, reply_markup=back_main_kb())
 
-    elif data == "adm_donations":
-        if not is_admin:
-            return
-        pool_rows = prize_repo.get_recent_donations(limit=10)
-        support_rows = caller_donations_repo.get_recent_all(limit=10)
-        if not pool_rows and not support_rows:
-            await q.answer("واریزی وجود نداره!", show_alert=True)
-            return
-        lines = [f"<b>💰  واریزهای اخیر به استخر</b>\n{SEP}\n\n"]
-        if pool_rows:
-            for pid, name, amount, status, added in pool_rows:
-                icon = "✅" if status == "paid" else "⏳"
-                lines.append(f"{icon}  <b>{esc(name)}</b>  —  {amount}$  —  {added[:16]}\n")
-        else:
-            lines.append("📭  هیچی نیست\n")
-        lines.append(f"\n{SEP}\n<b>💝  حمایت‌های مستقیم اخیر</b>\n{SEP}\n\n")
-        if support_rows:
-            for did, donor_name, recipient_name, amount, status, added in support_rows:
-                icon = "✅" if status == "paid" else "⏳"
-                lines.append(f"{icon}  <b>{esc(donor_name)}</b> → <b>{esc(recipient_name)}</b>  —  {amount}$  —  {added[:16]}\n")
-        else:
-            lines.append("📭  هیچی نیست\n")
-        await q.edit_message_text("".join(lines), reply_markup=back_main_kb(), parse_mode=ParseMode.HTML)
-
     elif data == "adm_stats":
         if not is_admin:
             return
@@ -584,7 +553,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         total_sigs  = signals_repo.count_total_signals()
         win_sigs    = signals_repo.count_win_signals()
         loss_sigs   = signals_repo.count_loss_signals()
-        prize       = prize_repo.get_prize_pool_total()
         new_users   = users_repo.count_new_users_since((datetime.now()-timedelta(days=7)).isoformat())
         helpers     = staff_repo.list_vip_helpers()
         helpers_line = ""
@@ -598,7 +566,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"📡  کل سیگنال:       <b>{total_sigs}</b>\n"
             f"✅  سیگنال موفق:     <b>{win_sigs}</b>\n"
             f"❌  سیگنال ضرر:      <b>{loss_sigs}</b>\n"
-            f"💰  کل استخر جایزه:  <b>{prize:.2f}$</b>"
             f"{helpers_line}\n{SEP}",
             reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
         )
@@ -777,43 +744,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.info(f"UserUnblock: uid={target_id} by={user.id}")
         await q.edit_message_text(f"🔓  کاربر {target_id} آنبلاک شد.")
 
-    elif data.startswith("setpts_"):
-        if not is_admin:
-            return
-        target_id = int(data.split("_")[1])
-        context.chat_data["step"] = "set_pts"
-        context.chat_data["target_user_id"] = target_id
-        await q.edit_message_text(
-            f"<b>⭐  تنظیم امتیاز کاربر {target_id}</b>\n\nامتیاز جدید رو بنویس (میتونه منفی باشه):",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
-        )
-
-    elif data.startswith("setrole_"):
-        if not is_admin:
-            return
-        target_id = int(data.split("_")[1])
-        current_role = users_repo.get_role(target_id)
-        await q.edit_message_text(
-            f"<b>🎖  تغییر درجه‌ی کاربر {target_id}</b>\n\n"
-            f"درجه‌ی فعلی: <b>{access.get_role_label(current_role)}</b>\n\nدرجه‌ی جدید رو انتخاب کن:",
-            reply_markup=role_picker_kb(target_id), parse_mode=ParseMode.HTML
-        )
-
-    elif data.startswith("role_"):
-        if not is_admin:
-            return
-        _, target_id_str, role_key = data.split("_", 2)
-        target_id = int(target_id_str)
-        if role_key not in ROLE_LABELS:
-            await q.answer("درجه‌ی نامعتبر!", show_alert=True)
-            return
-        users_repo.set_role(target_id, role_key)
-        logger.info(f"RoleChange: uid={target_id} role={role_key} by={user.id}")
-        await q.edit_message_text(f"✅  درجه‌ی کاربر {target_id} به «{ROLE_LABELS[role_key]}» تغییر کرد.")
-        await safe_send_message(context.bot, chat_id=target_id,
-            text=f"🎖  <b>درجه‌ی شما تغییر کرد!</b>\n\nدرجه‌ی جدید: <b>{ROLE_LABELS[role_key]}</b>",
-            parse_mode=ParseMode.HTML)
-
     elif data.startswith("vip_add_"):
         if not is_admin:
             return
@@ -834,60 +764,6 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         site_auth.unsync_staff_row_from_bot(target_id)  # ⚠️ هماهنگی با وب‌اپ
         logger.info(f"VipDel: uid={target_id} by={user.id}")
         await q.edit_message_text(f"🔻  دسترسی VIP Helper کاربر {target_id} حذف شد.")
-
-    elif data.startswith("grantreward_"):
-        if not is_admin:
-            return
-        target_id = int(data.split("_")[1])
-        context.chat_data["step"] = "grant_reward"
-        context.chat_data["reward_target_id"] = target_id
-        await q.edit_message_text(
-            f"<b>🎁  اعطای پاداش به کاربر {target_id}</b>\n{SEP}\n\n"
-            f"مبلغ و دلیل رو با فاصله بنویس:\nمثال: <code>10 بهترین تحلیلگر هفته</code>",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
-        )
-
-    elif data == "adm_newseason":
-        if not is_admin:
-            return
-        existing = prize_repo.get_active_season()
-        if existing:
-            await q.answer(f"یک فصل («{existing[1]}») از قبل فعاله. اول از «پایان دوره» تمومش کن.",
-                           show_alert=True)
-            return
-        name = prize_repo.create_next_season(days=14)
-        logger.info(f"SeasonNew: name={name} by={user.id}")
-        await q.edit_message_text(f"✅  فصل جدید «{name}» شروع شد.", reply_markup=back_main_kb())
-
-    elif data == "adm_export":
-        if not is_admin:
-            return
-        rows = signals_repo.export_rows()
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["نام","یوزرنیم","امتیاز","سطح","استریک","سیگنال"])
-        for row in rows:
-            writer.writerow(row)
-        output.seek(0)
-        csv_bytes = output.getvalue().encode("utf-8-sig")
-        bio = io.BytesIO(csv_bytes)
-        bio.name = "leaderboard.csv"
-        await safe_send_document(context.bot, chat_id=q.message.chat_id,
-            document=InputFile(bio, filename="leaderboard.csv"),
-            caption="📊  خروجی لیدربورد")
-
-    elif data == "adm_endseason":
-        if not is_admin:
-            return
-        context.chat_data["step"] = "endseason_confirm"
-        await q.edit_message_text(
-            f"<b>🏆  پایان دوره و تقسیم جایزه</b>\n{SEP}\n\n"
-            f"💰  استخر فعلی: <b>{prize_repo.get_prize_pool_total():.2f}$</b>\n\n"
-            f"تقسیم:\n🥇 ۵۰٪ → نفر اول\n🥈 ۳۰٪ → نفر دوم\n🥉 ۲۰٪ → نفر سوم\n\n"
-            f"برای تأیید بنویس: <code>تأیید</code>",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
-        )
-
 
 async def cmd_setwatermark(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
@@ -990,27 +866,10 @@ async def handle_step_find_user(update: Update, context: ContextTypes.DEFAULT_TY
         f"نام: <b>{esc(fname)}</b>\n"
         f"یوزر: @{esc(uname)}\n"
         f"آیدی: <code>{uid}</code>\n"
-        f"🎖  درجه: <b>{access.get_role_label(role)}</b>\n"
-        f"امتیاز: <b>{pts}</b>\n"
         f"وضعیت: {status}"
         f"{admin_line}",
         reply_markup=user_manage_kb(uid, bool(blocked), is_vip_now)
     )
-    context.chat_data.clear()
-
-
-async def handle_step_set_pts(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
-        return
-    target_id = context.chat_data.get("target_user_id")
-    try:
-        pts = int(text)
-        scoring.add_points_and_sync(target_id, pts)
-        sign = "+" if pts >= 0 else ""
-        logger.info(f"PtsManual: uid={target_id} delta={sign}{pts}")
-        await update.message.reply_html(f"✅  {sign}{pts} امتیاز به کاربر {target_id} اضافه شد.")
-    except ValueError:
-        await update.message.reply_text("⚠️  عدد وارد کن!")
     context.chat_data.clear()
 
 
@@ -1036,100 +895,3 @@ async def handle_step_admin_fix_result_id(update: Update, context: ContextTypes.
         f"<b>#{sid}</b>  {esc(coin)}{dir_part}{current}\n\nنتیجه‌ی جدید رو انتخاب کن:",
         reply_markup=signal_result_kb(sid)
     )
-
-
-async def handle_step_grant_reward(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
-        return
-    target_id = context.chat_data.get("reward_target_id")
-    parts = text.strip().split(maxsplit=1)
-    try:
-        amount = float(parts[0])
-    except (ValueError, IndexError):
-        await update.message.reply_text("⚠️  فرمت درست: مبلغ و بعدش دلیل رو با فاصله بنویس. مثال: 10 بهترین تحلیلگر هفته")
-        return
-    reason = parts[1].strip() if len(parts) > 1 else ""
-    rewards_repo.insert_reward(target_id, amount, reason, user.id)
-    logger.info(f"RewardGrant: uid={target_id} amt={amount}")
-    await update.message.reply_html(f"✅  پاداش <b>{amount}</b> با دلیل «{esc(reason) or '—'}» برای کاربر {target_id} ثبت شد.")
-    await safe_send_message(context.bot, chat_id=target_id,
-        text=f"🎁  <b>پاداش جدید گرفتی!</b>\n{SEP}\n\n💰 {amount}\n📝 {esc(reason) or '—'}\n\nدست‌مریزاد! 🎉",
-        parse_mode=ParseMode.HTML)
-    context.chat_data.clear()
-
-
-async def handle_step_endseason_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE, user, text):
-    if user.id not in ADMIN_IDS:
-        return
-    if text.strip() == "تأیید":
-        total = prize_repo.get_prize_pool_total()
-        top3 = signals_repo.get_top3_by_points()
-        prizes = [0.5, 0.3, 0.2]
-        season = prize_repo.get_active_season()
-        season_id = season[0] if season else None
-        result_text = f"<b>🏆  پایان دوره!</b>\n{SEP}\n\n💰  کل جایزه: {total:.2f}$\n\n"
-        for i, (uid, fname, pts) in enumerate(top3):
-            prize_amt = total * prizes[i]
-            medal     = ["🥇","🥈","🥉"][i]
-            result_text += f"{medal}  <b>{esc(fname)}</b>  —  {prize_amt:.2f}$\n"
-            if season_id:
-                prize_repo.insert_prize_winner(season_id, uid, i+1, prize_amt)
-            await safe_send_message(context.bot, chat_id=uid,
-                text=(
-                    f"{medal}  <b>تبریک! رتبه {i+1} دوره!</b>\n\n"
-                    f"جایزه: <b>{prize_amt:.2f} USDT</b>\n"
-                    f"با ادمین برای دریافت جایزه در ارتباط باش."
-                ),
-                parse_mode=ParseMode.HTML)
-        if season_id:
-            prize_repo.end_season(season_id)
-        next_name = prize_repo.create_next_season(days=14)
-        logger.info(f"SeasonEnd: total={total} winners={len(top3)}")
-        result_text += f"\n{SEP}\n🆕  فصل جدید «{next_name}» خودکار شروع شد."
-        await update.message.reply_html(result_text)
-        if CHANNEL_ID:
-            await safe_send_message(context.bot, chat_id=CHANNEL_ID, text=result_text, parse_mode=ParseMode.HTML)
-    else:
-        await update.message.reply_text("لغو شد ❌")
-    context.chat_data.clear()
-
-
-async def cmd_markpaid(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    if user.id not in ADMIN_IDS:
-        return
-    raw = (update.message.text or "").split()
-    if len(raw) < 2 or not raw[1].lstrip("-").isdigit():
-        await update.message.reply_text(
-            "استفاده:\n"
-            "<code>/markpaid USER_ID</code> — لیست پاداش‌های پرداخت‌نشده‌ی اون کاربر\n"
-            "<code>/markpaid USER_ID REWARD_ID</code> — همون ردیف رو paid کن",
-            parse_mode=ParseMode.HTML,
-        )
-        return
-
-    target_id = int(raw[1])
-    if len(raw) >= 3 and raw[2].isdigit():
-        reward_id = int(raw[2])
-        row = rewards_repo.get_reward(reward_id)
-        if not row or row[1] != target_id:
-            await update.message.reply_text("⛔️  همچین پاداشی برای این کاربر پیدا نشد.")
-            return
-        if row[4] == "paid":
-            await update.message.reply_text("این پاداش از قبل paid بود.")
-            return
-        rewards_repo.mark_paid(reward_id)
-        logger.info(f"PaidMark: rid={reward_id} uid={target_id}")
-        await update.message.reply_html(
-            f"✅  پاداش #{reward_id}  (💰{row[2]} — {esc(row[3]) or '—'})  الان paid شد.")
-        return
-
-    rows = rewards_repo.list_unpaid_for_user(target_id)
-    if not rows:
-        await update.message.reply_text("این کاربر پاداش پرداخت‌نشده‌ای نداره.")
-        return
-    lines = [f"<b>پاداش‌های پرداخت‌نشده‌ی {target_id}</b>\n{SEP}\n"]
-    for rid, amount, reason, granted_at in rows:
-        lines.append(f"#{rid}  💰{amount}  —  {esc(reason) or '—'}  ({granted_at[:16]})\n")
-    lines.append(f"\nبرای paid‌کردن: <code>/markpaid {target_id} REWARD_ID</code>")
-    await update.message.reply_html("".join(lines))
