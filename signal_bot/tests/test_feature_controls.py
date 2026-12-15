@@ -80,7 +80,8 @@ def main() -> None:
         check("callbackهای زیرمنو هم به قابلیت صحیح وصل هستند",
               controls.feature_key_for_callback("myresult_123") == "bot.caller.report_result"
               and controls.feature_key_for_callback("notif_email") == "bot.main.notifications"
-              and controls.feature_key_for_callback("role_1_vip") == "bot.admin.manage_users")
+              and controls.feature_key_for_callback("role_1_vip") == "bot.admin.season_controls"
+              and not controls.is_enabled("bot.admin.season_controls"))
         check("فرم‌های متنی و دستورهای مستقیم به قابلیت متصل هستند",
               controls.feature_key_for_step("broadcast_confirm") == "bot.admin.broadcast"
               and controls.feature_key_for_step("full_content") == "bot.main.submit_signal"

@@ -93,3 +93,16 @@ def get_attempt(request_token: str):
         return dict(zip(keys, row))
     finally:
         conn.close()
+
+
+def insert_broadcast(admin_id, message, sent_count):
+    """Write the legacy broadcast history without a prize dependency."""
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO broadcasts (admin_id,message,sent_count,sent_at) VALUES (?,?,?,?)",
+            (admin_id, message, sent_count, datetime.now().isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()

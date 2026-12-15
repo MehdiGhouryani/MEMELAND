@@ -74,7 +74,7 @@ async def main_async() -> None:
         "guard": admin_handlers.guard_callback,
         "recipients": admin_handlers.users_repo.list_unblocked_user_ids,
         "send": admin_handlers.safe_send_message,
-        "insert": admin_handlers.prize_repo.insert_broadcast,
+        "insert": admin_handlers.broadcast_repo.insert_broadcast,
     }
 
     sent_messages = []
@@ -102,7 +102,7 @@ async def main_async() -> None:
         admin_handlers.guard_callback = fake_guard
         admin_handlers.users_repo.list_unblocked_user_ids = list_recipients
         admin_handlers.safe_send_message = safe_send
-        admin_handlers.prize_repo.insert_broadcast = insert_broadcast
+        admin_handlers.broadcast_repo.insert_broadcast = insert_broadcast
 
         context = FakeContext()
 
@@ -257,7 +257,7 @@ async def main_async() -> None:
         admin_handlers.guard_callback = originals["guard"]
         admin_handlers.users_repo.list_unblocked_user_ids = originals["recipients"]
         admin_handlers.safe_send_message = originals["send"]
-        admin_handlers.prize_repo.insert_broadcast = originals["insert"]
+        admin_handlers.broadcast_repo.insert_broadcast = originals["insert"]
 
 
 def main() -> None:

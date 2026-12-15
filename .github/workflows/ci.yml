@@ -47,9 +47,16 @@ jobs:
             echo "No Python regression tests were found." >&2
             exit 1
           fi
+          failures=()
           for test_file in "${test_files[@]}"; do
             echo "::group::${test_file}"
-            python "${test_file}"
+            if ! python "${test_file}"; then
+              failures+=("${test_file}")
+            fi
             echo "::endgroup::"
           done
           echo "Executed ${#test_files[@]} Python regression test files."
+          if (( ${#failures[@]} > 0 )); then
+            printf "::error::Failed: %s\n" "${failures[@]}"
+            exit 1
+          fi

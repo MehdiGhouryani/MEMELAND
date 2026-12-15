@@ -23,7 +23,7 @@ from telegram.ext import (
 from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import notify_db
-from signal_bot.services import outbox, announce, vip_group, entry_price_queue, payment_ipn, worker_monitor
+from signal_bot.services import outbox, announce, vip_group, entry_price_queue, worker_monitor
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
@@ -31,7 +31,6 @@ from signal_bot.site import vip as site_vip
 from signal_bot.handlers import common, profile, signals, admin, notifications, vip as vip_handlers
 from signal_bot.handlers.text_router import text_handler
 from signal_bot.jobs.scheduled import (
-    update_signal_prices,
     vip_expiry_job,
 )
 from signal_bot.web.ipn_server import start_web_server
@@ -166,7 +165,6 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     field_drift = sync.get("field_drift", {}) or {}
     ob = outbox.stats()
     ep = entry_price_queue.stats()
-    pay = payment_ipn.stats()
     worker_health = worker_monitor.health_snapshot()
     worker_lines = []
     for worker in worker_health["workers"]:
@@ -225,11 +223,6 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• بازیابی Worker: {ep['recovered_24h']} در ۲۴ساعت | قدیمی‌ترین کار فعال: {ep['oldest_active_age_sec']} ثانیه",
         (f"• آخرین خطا: {esc(ep['last_error'])[:100]}" if ep['last_error'] else ""),
         "",
-        "<b>پرداخت و IPN (دفتر پایدار)</b>",
-        f"• رویدادهای ثبت‌شده: {pay['events']} | اعلان منتظر: {pay['pending']} | در حال ارسال: {pay['sending']}",
-        f"• اعلان موفق: {pay['sent']} | شکست نهایی: {pay['dead']} | نیازمند بررسی: {pay['review']}",
-        f"• قدیمی‌ترین اعلان فعال: {pay['oldest_active_age_sec']} ثانیه",
-        (f"• آخرین خطای پرداخت: {esc(pay['last_error'])[:100]}" if pay['last_error'] else ""),
         (f"• آخرین خطای اعلان: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
         "",
         "<b>Workerهای زمان‌بندی‌شده</b>",
@@ -459,16 +452,8 @@ def main():
             interval=15, first=20, required=True,
         )
         _schedule_monitored_job(
-            jq, "payment_notifications", payment_ipn.payment_notification_job,
-            interval=5, first=25,
-        )
-        _schedule_monitored_job(
             jq, "announce_sweep", announce.announce_sweep,
             interval=10, first=15, required=True,
-        )
-        _schedule_monitored_job(
-            jq, "signal_price_refresh", update_signal_prices,
-            interval=45, first=30,
         )
         _schedule_monitored_job(
             jq, "worker_health_watchdog", worker_monitor.watchdog_job,

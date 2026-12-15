@@ -1980,16 +1980,20 @@ async def handle_retired_webapp(_request: web.Request) -> web.Response:
     )
 
 
-def register(app: web.Application):
+def register_runtime(app: web.Application):
+    """Minimal bot runtime; legacy CMS/auth/payment routes are not exposed."""
     app.middlewares.append(_error_backstop_mw)
     app.middlewares.append(_security_headers_mw)
-    app.router.add_post("/site/csp-report", handle_csp_report)
     app.router.add_get("/healthz", handle_healthz)
     app.router.add_get("/", handle_retired_webapp)
-    # پیش از StaticResource عمومی ثبت می‌شود: Storage جدید و مسیر legacy هر دو سرو می‌شوند.
-    app.router.add_get(
-        "/static/uploads/{filename}", handle_local_upload, name="local_upload"
-    )
+    # Temporary managed media route until website media integration.
+    app.router.add_get("/static/uploads/{filename}", handle_local_upload, name="local_upload")
+
+
+def register(app: web.Application):
+    """Legacy adapter regression harness; never called by the bot runtime."""
+    register_runtime(app)
+    app.router.add_post("/site/csp-report", handle_csp_report)
 
     app.router.add_post("/site/client-log", handle_client_log)
     app.router.add_post("/site/upload", handle_image_upload)

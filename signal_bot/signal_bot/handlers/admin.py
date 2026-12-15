@@ -11,7 +11,7 @@ from telegram.constants import ParseMode
 from signal_bot.config.settings import (
     SEP, ADMIN_IDS, RESULT_LABEL, CHANNEL_ID, SIGNAL_TYPE_LABELS
 )
-from signal_bot.db import users_repo, signals_repo, prize_repo, staff_repo, broadcast_repo
+from signal_bot.db import users_repo, signals_repo, staff_repo, broadcast_repo
 from signal_bot.services import scoring, access, results, site_sync, image_upload
 from signal_bot.site import auth as site_auth
 from signal_bot.services.notify import safe_send_message, safe_send_photo
@@ -678,7 +678,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         failed_count=failed,
                     )
                     try:
-                        prize_repo.insert_broadcast(user.id, draft, sent)
+                        broadcast_repo.insert_broadcast(user.id, draft, sent)
                     except Exception:
                         # Delivery is complete even if the legacy history insert fails.
                         logger.exception("BroadcastHistoryInsertFailed")
