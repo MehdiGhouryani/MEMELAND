@@ -1,9 +1,16 @@
-# Telegram cleanup — phase 1
+# Telegram cleanup — standalone bot to monorepo
 
-- Telegram is the notification and authorized signal surface. The replacement public website/Mini App is a separate project; no website feature is added here.
-- Ranking, prize pool, rewards, season controls and automated ranking announcements are retired from Telegram. Historical data, points computation and legacy web/API storage stay intact until migration is verified.
-- Only existing superadmins (ADMIN_IDS) may submit new signals via Telegram. VIP helpers retain review access; other users cannot submit via buttons, commands, photo captions or stale forms. The legacy web app is not changed in this phase.
-- Keep notification outbox, users, VIP, signal/result synchronization and operational diagnostics. No database reset or live deployment.
-- Next: agree on remaining menu and cross-service integration contract before replacing the legacy Mini App URL.
+Fresh launch, no legacy content/data migration required. Only this repository is changed until the bot is ready for the website repository.
 
-Repository audit: 11 feature branches diverge from main. Retain them until patch-equivalence or archive review proves deletion is safe. No open PRs at audit time.
+## Completed in source
+- Phase 1: retired ranking/reward/season UI and jobs; new signal submission restricted to existing superadmins.
+- Phase 2: removed the legacy Mini App frontend, its dedicated SEO routes/module, browser-only JS harness/tests, and stale frontend prerequisites in CI/deploy. Root returns 410 with no-store; old academy and JS routes return 404. Kept managed image serving, health, protected legacy API, and shared service/security tests while dependencies are removed.
+- Fixed stale navigation test mocks after removing ranking from welcome. Watermark font uses an optional explicit path or system fonts.
+
+## Next
+1. Verify CI; remove retired ranking, rewards, payment and per-token price jobs/domain code only after dependency analysis. Remove obsolete docs/tests alongside functionality.
+2. Replace local legacy CMS, session, staff, VIP and signal sync adapters with versioned service interfaces; retain notification queue, bot identities, authorized signal/result commands, safe media, VIP/group lifecycle as needed, and diagnostics.
+3. Retire duplicate legacy HTTP API and DB modules only when bot callers no longer depend on them. Keep health/readiness and integration security. Test fail-closed and retry behavior.
+4. Transfer the cleaned Python service to `bot/` in the website monorepo; separate runtime processes, CI, env secrets and storage. No website implementation or deployment yet.
+
+No live restart, deployment or database changes. Old frontend must not be deployed as the new Mini App; configure the final URL only after site acceptance. Old branch audit: 11 divergent refs; retain until verified safe to archive/delete.

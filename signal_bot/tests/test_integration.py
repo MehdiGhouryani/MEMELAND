@@ -244,7 +244,8 @@ async def main():
     r = await cli.get("/site/signals?limit=10")
     check("فید مهمان بدون هدر = 200", r.status == 200, str(r.status))
     r = await cli.get("/")
-    check("هدر ضد فریم روی صفحه اصلی فعال است",
+    check("وب‌اپ قدیمی بازنشسته شده", r.status == 410, str(r.status))
+    check("هدر ضد فریم روی پاسخ بازنشستگی فعال است",
           r.headers.get("X-Frame-Options") == "DENY", str(r.headers.get("X-Frame-Options")))
     r = await cli.get("/site/session", headers={"Authorization": f"Bearer {admin_token}"})
     check("پاسخ Session خصوصی cache نمی‌شود",

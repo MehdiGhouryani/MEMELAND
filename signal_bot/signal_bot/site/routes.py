@@ -20,7 +20,7 @@ from aiohttp import web
 from signal_bot.logger import logger
 from signal_bot.services import image_upload, vip_group
 from signal_bot.services.watermark import ImageRejected
-from signal_bot.site import app_settings, auth, content, feature_controls, ratings, signals, traders, vip as vip_service, seo
+from signal_bot.site import app_settings, auth, content, feature_controls, ratings, signals, traders, vip as vip_service
 from signal_bot.site.upload_limits import UploadLimiter
 from signal_bot.site import validation
 
@@ -28,19 +28,6 @@ _SITE_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "memeland_site")
 )
 _STATIC_DIR = os.path.join(_SITE_DIR, "static")
-
-_CANDIDATE_HTML_FILES = [
-    os.environ.get("SITE_HTML_PATH"),
-    os.path.join(_SITE_DIR, "index.html"),
-]
-
-
-def _resolve_html_path() -> str:
-    for path in _CANDIDATE_HTML_FILES:
-        if path and os.path.exists(path):
-            return path
-    return os.path.join(_SITE_DIR, "index.html")
-
 
 def _resolve_local_upload_path(filename: str):
     """فقط فایل‌های تخت با نام امن را از Storage جدید یا مسیر قدیمی resolve می‌کند."""
@@ -301,23 +288,6 @@ def _require_owner_or_admin(request: web.Request, signal_id: int, body_data: dic
     if owner is not None and owner == session.get("telegram_id"):
         return session
     return None
-
-
-async def handle_index(request: web.Request) -> web.Response:
-    html_path = _resolve_html_path()
-    if not os.path.exists(html_path):
-        return web.Response(status=404, text=f"HTML template not found at {html_path}")
-
-    with open(html_path, "r", encoding="utf-8") as f:
-        html = f.read()
-
-    html = html.replace("<!-- SEO_HEAD_TAGS -->", seo.webapp_root_head_tags())
-
-    return web.Response(
-        text=html,
-        content_type="text/html",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
-    )
 
 
 # ================= لاگ کلاینت =================
@@ -2003,20 +1973,24 @@ async def handle_healthz(_request: web.Request) -> web.Response:
     )
 
 
+async def handle_retired_webapp(_request: web.Request) -> web.Response:
+    return web.json_response(
+        {"error": "Legacy Mini App retired"},
+        status=410,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def register(app: web.Application):
     app.middlewares.append(_error_backstop_mw)
     app.middlewares.append(_security_headers_mw)
-    seo.register(app)
     app.router.add_post("/site/csp-report", handle_csp_report)
     app.router.add_get("/healthz", handle_healthz)
-    app.router.add_get("/", handle_index)
+    app.router.add_get("/", handle_retired_webapp)
     # پیش از StaticResource عمومی ثبت می‌شود: Storage جدید و مسیر legacy هر دو سرو می‌شوند.
     app.router.add_get(
         "/static/uploads/{filename}", handle_local_upload, name="local_upload"
     )
-
-    if os.path.exists(_STATIC_DIR):
-        app.router.add_static("/static/", _STATIC_DIR, name="static")
 
     app.router.add_post("/site/client-log", handle_client_log)
     app.router.add_post("/site/upload", handle_image_upload)

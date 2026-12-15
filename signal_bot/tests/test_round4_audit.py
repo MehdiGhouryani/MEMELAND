@@ -84,11 +84,6 @@ async def main():
     check("فایل واقعاً روی دیسک نوشته شده", os.path.exists(expected_path), expected_path)
 
     print("\n=== ۴) مسیر فونت واترمارک ===")
-    font_path = os.path.join(os.path.dirname(image_upload.__file__), "..", "..", "..",
-                             "memeland_site", "static", "fonts", "Vazirmatn-Bold.ttf")
-    check("مسیر محاسبه‌شده دیگه signal_bot/memeland_site نیست (باگ قبلی)",
-          "signal_bot/memeland_site" not in os.path.normpath(font_path).replace(os.sep, "/"),
-          os.path.normpath(font_path))
     img = __import__("PIL.Image", fromlist=["Image"])
     canvas = img.new("RGB", (300, 200), (10, 10, 10))
     buf = io.BytesIO(); canvas.save(buf, format="JPEG")

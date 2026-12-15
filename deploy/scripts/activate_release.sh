@@ -37,7 +37,6 @@ CURRENT_LINK="$ROOT/current"
 [[ -d "$NEW_RELEASE" ]] || fail "Release directory not found."
 [[ -f "$NEW_RELEASE/signal_bot/main.py" ]] || fail "signal_bot/main.py is missing."
 [[ -f "$NEW_RELEASE/signal_bot/requirements.txt" ]] || fail "requirements.txt is missing."
-[[ -f "$NEW_RELEASE/memeland_site/index.html" ]] || fail "memeland_site/index.html is missing."
 [[ -f "$NEW_RELEASE/deploy/systemd/memeland.service" ]] || fail "systemd unit template is missing."
 
 [[ -L "$CURRENT_LINK" ]] || fail "$CURRENT_LINK must already be a symlink; use the documented first-install procedure."

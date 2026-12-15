@@ -19,15 +19,12 @@ esac
 
 fail() { echo "❌ $*" >&2; exit 1; }
 
-[[ -f "$ROOT_DIR/memeland_site/index.html" ]] || fail "memeland_site/index.html پیدا نشد"
 [[ -f "$SIGNAL_BOT_DIR/main.py" ]] || fail "signal_bot/main.py پیدا نشد"
 command -v python3 >/dev/null 2>&1 || fail "python3 نصب نیست"
-command -v node >/dev/null 2>&1 || fail "node نصب نیست"
 
-echo "🔎 بررسی Syntax پایتون و JSON..."
+echo "🔎 بررسی Syntax پایتون..."
 python3 - "$ROOT_DIR" <<'PY'
 import ast
-import json
 import sys
 from pathlib import Path
 
@@ -46,29 +43,13 @@ for path in sorted(files):
     except (OSError, UnicodeError, SyntaxError) as exc:
         errors.append((path, exc))
 
-package_file = root / "signal_bot" / "tests" / "package.json"
-try:
-    json.loads(package_file.read_text(encoding="utf-8"))
-except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-    errors.append((package_file, exc))
-
 if errors:
     for path, exc in errors:
         print(f"❌ {path.relative_to(root)}: {exc}")
     raise SystemExit(1)
 
 print(f"✅ Syntax پایتون: {len(files)} فایل")
-print("✅ JSON تنظیمات تست معتبر است")
 PY
-
-echo "🔎 بررسی Syntax جاوااسکریپت..."
-JS_COUNT=0
-while IFS= read -r -d '' file; do
-  node --check "$file" >/dev/null || fail "خطای Syntax در $file"
-  JS_COUNT=$((JS_COUNT + 1))
-done < <(find "$ROOT_DIR/memeland_site/static/js" "$SIGNAL_BOT_DIR/tests" -type f -name '*.js' -print0)
-
-echo "✅ Syntax جاوااسکریپت: $JS_COUNT فایل"
 
 bash -n "$ROOT_DIR/APPLY.sh"
 echo "✅ اسکریپت قدیمی APPLY از نظر Syntax معتبر است"

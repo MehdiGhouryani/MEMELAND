@@ -160,14 +160,6 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     in_staff = site_auth._is_staff_admin(user_id)
     stats = log_stats()
 
-    site_dir = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "memeland_site")
-    )
-    html_ok = os.path.exists(os.path.join(site_dir, "index.html"))
-    js_dir = os.path.join(site_dir, "static", "js")
-    js_files = sorted(os.listdir(js_dir)) if os.path.isdir(js_dir) else []
-    logger_deployed = "logger.js" in js_files
-
     from signal_bot.services import site_sync, durable_sync
     sync = site_sync.sync_health()
     sync_queue_health = durable_sync.pending_health()
@@ -206,10 +198,7 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• سیگنال در فید سایت: <b>{feed_total}</b>",
         f"• سشن‌های فعال: {site_auth.count_sessions()}",
         "",
-        "<b>وب‌اپ</b>",
-        f"• index.html: {ok(html_ok)}",
-        f"• تعداد فایل JS: {len(js_files)}",
-        f"• logger.js دیپلوی شده: {ok(logger_deployed)}",
+        "<b>وب‌اپ قدیمی: بازنشسته</b>",
         f"• SITE_URL: <code>{settings.SITE_URL or '—'}</code>",
         "",
         "<b>سینک ربات ↔ سایت</b>",

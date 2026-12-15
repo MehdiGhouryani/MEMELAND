@@ -29,30 +29,17 @@ async def main():
     site_routes.register(app)
     srv = TestServer(app); await srv.start_server(); cli = TestClient(srv); await cli.start_server()
     try:
-        print("=== S10: هدرها روی صفحه و API")
         r = await cli.get("/")
-        check("صفحه‌ی اصلی ⇒ ۲۰۰", r.status == 200, str(r.status))
-        check("nosniff روی صفحه", r.headers.get("X-Content-Type-Options") == "nosniff")
-        check("Referrer-Policy: no-referrer", r.headers.get("Referrer-Policy") == "no-referrer")
-        ro = r.headers.get("Content-Security-Policy-Report-Only", "")
-        check("CSP پیش‌فرض Report-Only است", ro.startswith("default-src 'self'"), ro[:60])
-        check("CSP اجباری پیش‌فرض نیست", "Content-Security-Policy" not in r.headers)
-        check("گزارش‌گیر در سیاست آمده", "report-uri /site/csp-report" in ro)
-        check("اسکریپت خارجی بجز telegram.org مجاز نیست", "script-src 'self' 'unsafe-inline' https://telegram.org;" in ro)
-        check("object-src none", "object-src 'none'" in ro)
+        check("Legacy Mini App retired", r.status == 410, str(r.status))
+        check("nosniff", r.headers.get("X-Content-Type-Options") == "nosniff")
+        check("Referrer-Policy", r.headers.get("Referrer-Policy") == "no-referrer")
+        check("no-store", "no-store" in r.headers.get("Cache-Control", ""))
+        for path in ("/static/js/app.js", "/academy", "/sitemap.xml"):
+            r = await cli.get(path)
+            check("Retired route " + path, r.status == 404, str(r.status))
         r = await cli.get("/site/leaderboard")
-        check("API: nosniff هست", r.headers.get("X-Content-Type-Options") == "nosniff")
-        check("API: بدون CSP (فقط صفحه)", "Content-Security-Policy-Report-Only" not in r.headers
-              and "Content-Security-Policy" not in r.headers)
-
-        print("=== S10: حالت اجباری با CSP_ENFORCE=1")
-        settings.CSP_ENFORCE = True
-        try:
-            r = await cli.get("/")
-            check("اجباری: هدر Content-Security-Policy", "Content-Security-Policy" in r.headers)
-            check("اجباری: Report-Only حذف شده", "Content-Security-Policy-Report-Only" not in r.headers)
-        finally:
-            settings.CSP_ENFORCE = False
+        check("API: nosniff", r.headers.get("X-Content-Type-Options") == "nosniff")
+        check("API: no page CSP", "Content-Security-Policy-Report-Only" not in r.headers)
 
         print("=== S10: گزارش‌گیر")
         r = await cli.post("/site/csp-report", data=b'{"csp-report":{"violated-directive":"script-src","blocked-uri":"https://evil.example/x.js"}}',

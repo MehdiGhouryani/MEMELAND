@@ -42,8 +42,7 @@ def _load_font(font_size: int):
     # (DejaVu/Arial) سقوط می‌کرد — که فارسی رو اصلاً پشتیبانی نمی‌کنن، پس
     # متن فارسیِ واترمارک به‌جای حروف، جعبه‌های خالی (tofu) نمایش داده می‌شد.
     candidate_fonts = [
-        os.path.join(os.path.dirname(__file__), "..", "..", "..", "memeland_site",
-                     "static", "fonts", "Vazirmatn-Bold.ttf"),
+        os.environ.get("MEMELAND_WATERMARK_FONT", ""),
         # فونت‌های فارسی/عربیِ رایج روی سرورهای لینوکسی که بسته‌ی fonts-noto
         # نصب دارن — best-effort، اگه نصب نباشن بی‌ضرر رد می‌شن.
         "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf",
@@ -90,7 +89,7 @@ def _build_pill_overlay(width: int, height: int, watermark_text: str):
         logger.warning(
             f"WTM_NoPersianFont: text='{watermark_text}' — هیچ فونت فارسی/عربی پیدا "
             f"نشد؛ حروف احتمالاً به‌شکل جعبه‌ی خالی نمایش داده می‌شن. یه فایل .ttf فارسی "
-            f"(مثل Vazirmatn-Bold.ttf) رو تو static/fonts/ بذار."
+            f"(مثل Vazirmatn-Bold.ttf) را با MEMELAND_WATERMARK_FONT تنظیم کن."
         )
 
     measure = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
