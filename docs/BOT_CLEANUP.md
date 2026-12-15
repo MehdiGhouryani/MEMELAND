@@ -5,3 +5,5 @@
 - Only existing superadmins (ADMIN_IDS) may submit new signals via Telegram. VIP helpers retain review access; other users cannot submit via buttons, commands, photo captions or stale forms. The legacy web app is not changed in this phase.
 - Keep notification outbox, users, VIP, signal/result synchronization and operational diagnostics. No database reset or live deployment.
 - Next: agree on remaining menu and cross-service integration contract before replacing the legacy Mini App URL.
+
+Repository audit: 11 feature branches diverge from main. Retain them until patch-equivalence or archive review proves deletion is safe. No open PRs at audit time.

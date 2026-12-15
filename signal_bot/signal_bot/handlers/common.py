@@ -12,7 +12,6 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
-from signal_bot.config.settings import SEP
 from signal_bot.site import app_settings, auth as site_auth
 from signal_bot.db import users_repo, signals_repo
 from signal_bot.services import access, bot_policy
