@@ -1,22 +1,4 @@
-"""
-سرور وب داخلی بات (aiohttp) — دو دسته مسیر: وب‌هوک IPN نوپیمنتس، و کل بک‌اند
-سایت (site/routes.py: سرو کردن HTML + auth (شامل webapp-auth) + CRUD
-سیگنال/امتیاز/محتوا).
-
-⚠️ اسم فایل (ipn_server.py) میراث دورانیه که فقط IPN بود؛ عمداً rename نشده
-که diff بزرگ نشه — فقط توابعش عمومی‌تر شدن (create_web_app/start_web_server).
-
-فقط مسیر IPN شرطیه (اگه NOWPAYMENTS_IPN_SECRET خالی باشه، فقط IPN غیرفعاله).
-بک‌اند سایت (شامل webapp-auth) همیشه فعاله — به هیچ سرویس بیرونی نیاز نداره،
-چون SQLite محلیه.
-
-⚠️ فیکس: قبلاً این فایل خودش هم یه هندلر جدا برای POST /webapp-auth ثبت
-می‌کرد (_handle_webapp_auth) که چون زودتر از site_routes.register(app) ثبت
-می‌شد، همیشه جواب می‌داد و هندلر کامل‌تر routes.py (که is_admin/quota/
-display_name هم برمی‌گردونه) رو برای همون مسیر خاص کاملاً مرده می‌کرد. حذف
-شد؛ routes.py از قبل همین مسیر رو (همراه با /site/auth و /site/webapp-auth)
-به همون handle_webapp_auth کامل وصل می‌کنه.
-"""
+"""Internal HTTP service: transitional API, health, optional disabled payment adapter."""
 import sqlite3
 import json
 import logging
@@ -137,14 +119,14 @@ async def start_web_server(bot):
     """
     ipn_on = bool(settings.NOWPAYMENTS_IPN_ENABLED and settings.NOWPAYMENTS_IPN_SECRET)
     if not ipn_on:
-        logging.info("NOWPayments IPN در این فاز غیرفعال است؛ بک‌اند سایت و webapp-auth عادی فعال هستند.")
+        logging.info("Internal API starting; payment webhook disabled.")
 
     app = create_web_app(bot)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, settings.IPN_WEBHOOK_HOST, settings.IPN_WEBHOOK_PORT)
     await site.start()
-    routes = ["/", settings.WEBAPP_AUTH_PATH, "/site/*"]
+    routes = ["/healthz", settings.WEBAPP_AUTH_PATH, "/site/*"]
     if ipn_on:
         routes.append(settings.IPN_WEBHOOK_PATH)
     logging.info(f"سرور وب بات روی {settings.IPN_WEBHOOK_HOST}:{settings.IPN_WEBHOOK_PORT} استارت شد — مسیرها: {routes}")

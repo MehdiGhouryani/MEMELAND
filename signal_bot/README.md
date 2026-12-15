@@ -1,53 +1,34 @@
-# Signal Master Bot + Memeland Hub
+# MemeLand Telegram Bot
 
-بات تلگرام مدیریت سیگنال ترید و وب‌اپ Memeland Hub؛ سرویس بات و وب‌اپ در یک
-پروژه اجرا می‌شوند و از SQLite استفاده می‌کنند. تاریخچه تصمیم‌های معماری در
-`CHANGELOG.md` ثبت شده است.
+سرویس تلگرام در مسیر آماده‌سازی برای ادغام با [وب‌سایت MemeLand](https://github.com/MehdiGhouryani/Memeland_website) است. رابط وب‌اپ قدیمی حذف شده است. برنامه پاک‌سازی و مرزهای باقی‌مانده: [BOT_CLEANUP.md](../docs/BOT_CLEANUP.md).
 
-## ساختار پروژه
+## ساختار و اجرا
 
-```text
-signal_bot/
-├── main.py
-├── requirements.txt
-├── .env.example
-└── signal_bot/
-    ├── config/            تنظیمات مرکزی (settings.py)
-    ├── db/                دسترسی به دیتابیس و repositoryها
-    ├── site/              بک‌اند وب‌اپ (auth, signals, ratings, routes, ...)
-    ├── handlers/          هندلرهای تلگرام
-    ├── keyboards/         کیبوردهای inline
-    ├── services/          همگام‌سازی، اعلان و آپلود
-    ├── formatters/        متن‌های نمایشی
-    ├── jobs/              کارهای زمان‌بندی‌شده
-    └── web/               سرور aiohttp؛ زیرساخت IPN در این فاز غیرفعال است
-
-memeland_site/              ← هم‌سطح signal_bot/، نه داخل آن
-├── index.html
-└── static/
-    ├── css/
-    ├── js/
-    └── uploads/
-```
-
-`memeland_site/` باید **هم‌سطح** پوشه‌ی `signal_bot/` باشد؛ بک‌اند مسیر
-`index.html` و فایل‌های استاتیک را بر اساس همین چیدمان پیدا می‌کند.
-
-## نصب و اجرا
+- `main.py`: نقطه ورود polling و workerها.
+- `signal_bot/handlers` و `keyboards`: رابط تلگرام.
+- `signal_bot/services` و `db`: منطق دامنه، صف و ذخیره‌سازی.
+- `signal_bot/site` و `web`: بک‌اند انتقالی؛ نه رابط وب‌اپ. تا قطع وابستگی‌های ربات حفظ می‌شوند.
+- `tests/` و `tools/`: تست و ابزارهای عملیاتی.
 
 ```bash
 cd signal_bot
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# حداقل BOT_TOKEN را تنظیم کن
+# Set BOT_TOKEN and ADMIN_IDS; keep secrets out of Git.
 python main.py
 ```
 
-با اجرا، بات تلگرام (polling) و سرور وب بالا می‌آیند. سرور روی
-`IPN_WEBHOOK_HOST:IPN_WEBHOOK_PORT` (پیش‌فرض `0.0.0.0:8443`) گوش می‌دهد،
-صفحه‌ی وب‌اپ را از `GET /` و API را از مسیر `/site/...` سرو می‌کند.
-خرید اشتراک VIP و درخواست پشتیبانی از طریق دکمه‌ی «پشتیبانی» و گفت‌وگوی مستقیم
-با ادمین انجام می‌شود؛ صدور فاکتور کاربر و وب‌هوک NOWPayments در این نسخه غیرفعال‌اند.
+سرور داخلی aiohttp مسیر `/healthz` و API انتقالی را حفظ می‌کند. مسیر `GET /` پاسخ 410 می‌دهد. `SITE_URL` فقط پس از تأیید سایت جایگزین به URL جدید تنظیم شود. این نسخه هنوز آماده استقرار نهایی نیست.
+
+```bash
+# From repository root
+bash PREDEPLOY_CHECK.sh --syntax-only
+bash PREDEPLOY_CHECK.sh --integration
+```
+
+راهنمای عملیاتی زیر برای بک‌اند انتقالی است. بخش‌های مربوط به وب‌اپ قدیمی و قابلیت‌های بازنشسته، مرجع تاریخی‌اند و مجوز فعال‌سازی یا استقرار نیستند.
 
 ## همگام‌سازی سیگنال‌ها
 

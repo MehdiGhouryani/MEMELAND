@@ -34,13 +34,7 @@ def is_watermark_enabled() -> bool:
 def _load_font(font_size: int):
     """(font, persian_capable_used). منطق انتخاب فونت بدون تغییر از نسخه‌ی قبل منتقل شده است."""
     font = None
-    # 🚨: قبلاً دو ".." داشت (services/ → signal_bot/signal_bot →
-    # signal_bot/memeland_site) که هیچ‌وقت وجود نداره — پوشه‌ی memeland_site
-    # کنار signal_bot/ هست، نه توش. باید سه‌تا ".." باشه، دقیقاً مثل الگویی
-    # که routes.py و image_upload.py استفاده می‌کنن. تا وقتی این مسیر غلط
-    # بود، فونت اختصاصی هیچ‌وقت پیدا نمی‌شد و بی‌صدا به فونت‌های لاتین
-    # (DejaVu/Arial) سقوط می‌کرد — که فارسی رو اصلاً پشتیبانی نمی‌کنن، پس
-    # متن فارسیِ واترمارک به‌جای حروف، جعبه‌های خالی (tofu) نمایش داده می‌شد.
+    # Prefer a configured font, then system Arabic fonts.
     candidate_fonts = [
         os.environ.get("MEMELAND_WATERMARK_FONT", ""),
         # فونت‌های فارسی/عربیِ رایج روی سرورهای لینوکسی که بسته‌ی fonts-noto
