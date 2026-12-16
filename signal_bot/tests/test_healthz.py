@@ -30,9 +30,8 @@ for path in DB_PATHS.values():
     with sqlite3.connect(path) as conn:
         conn.execute("CREATE TABLE health_probe (value INTEGER)")
 
-from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from signal_bot.site import routes
+from signal_bot.web.ipn_server import create_web_app
 from signal_bot.services import worker_monitor
 
 
@@ -44,8 +43,7 @@ async def main() -> int:
         worker_monitor.record_started(worker_name)
         worker_monitor.record_success(worker_name)
 
-    app = web.Application()
-    routes.register(app)
+    app = create_web_app(None)
     server = TestServer(app)
     client = TestClient(server)
     await client.start_server()

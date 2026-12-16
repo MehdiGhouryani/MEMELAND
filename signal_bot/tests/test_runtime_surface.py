@@ -20,6 +20,9 @@ with tempfile.TemporaryDirectory(prefix="memeland-runtime-") as tmp:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from signal_bot.web.ipn_server import create_web_app
 
+    assert "signal_bot.site.routes" not in sys.modules, "runtime must not import retired API"
+    assert "signal_bot.site.content" not in sys.modules, "runtime must not import retired CMS"
+
     async def check():
         app = create_web_app(None)
         routes = {route.resource.canonical for route in app.router.routes()}

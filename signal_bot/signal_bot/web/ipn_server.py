@@ -4,13 +4,13 @@ import logging
 from aiohttp import web
 
 from signal_bot.config import settings
-from signal_bot.site import routes as site_routes
+from signal_bot.web import runtime_routes
 
 
 def create_web_app(bot) -> web.Application:
     app = web.Application(client_max_size=1024 * 1024)
     app["telegram_bot"] = bot
-    site_routes.register_runtime(app)
+    runtime_routes.register_runtime(app)
     return app
 
 
