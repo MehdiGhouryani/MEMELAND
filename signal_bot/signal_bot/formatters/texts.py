@@ -188,7 +188,7 @@ def my_signals_text(user_id, filter_status="approved"):
         lines.append(
             f"<b>#{sid}</b>  {type_label}  {esc(coin)}{dir_part}\n"
             f"{price_part}"
-            f"نتیجه: {rlabel}  امتیاز: {pts:+}\n"
+            f"نتیجه: {rlabel}\n"
             f"🕐 {created[:16]}\n\n"
         )
     return "".join(lines)

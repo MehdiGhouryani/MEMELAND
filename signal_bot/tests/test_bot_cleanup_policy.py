@@ -32,10 +32,13 @@ with tempfile.TemporaryDirectory(prefix="memeland-bot-policy-") as tmp:
         assert not bot_policy.can_submit_signal(member.id)
         assert "menu_signal" not in callbacks(main_menu_kb())
         assert "menu_signal" not in callbacks(main_menu_kb(is_vip_helper=True, is_signal_giver=True))
+        assert "menu_caller_hub" not in callbacks(main_menu_kb(is_signal_giver=True))
         assert "menu_signal" in callbacks(main_menu_kb(is_admin=True))
         assert "menu_leader" not in callbacks(main_menu_kb(is_admin=True))
         assert "menu_prize" not in callbacks(caller_menu_kb())
         assert "adm_endseason" not in callbacks(admin_section_kb("operations"))
+        from signal_bot.keyboards.keyboards import signal_result_kb
+        assert all("pt)" not in button.text for row in signal_result_kb(1).inline_keyboard for button in row)
         for key in bot_policy.RETIRED_FEATURES:
             state = feature_controls.get_feature_state(key)
             assert not state["visible"] and not state["enabled"], key
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="memeland-bot-policy-") as tmp:
                 raise AssertionError("retired feature enabled: " + key)
 
         context = SimpleNamespace(chat_data={})
-        for callback in ("menu_signal", "sigtype_fast", "fastcall_skipdir", "risk_low", "menu_leader", "menu_prize"):
+        for callback in ("menu_signal", "sigtype_fast", "fastcall_skipdir", "risk_low", "menu_leader", "menu_prize", "menu_caller_hub", "menu_mysignals", "menu_myresults", "selfresult_1_win_2x"):
             query = SimpleNamespace(data=callback, from_user=member, answer=AsyncMock())
             update = SimpleNamespace(callback_query=query, effective_chat=SimpleNamespace(type="private"))
             assert await common.guard_callback(update, context) is None, callback

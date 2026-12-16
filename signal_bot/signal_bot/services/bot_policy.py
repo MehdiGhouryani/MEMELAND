@@ -8,6 +8,7 @@ RETIRED_FEATURES = frozenset({
     "bot.admin.season_controls", "bot.admin.donations", "bot.admin.export",
 })
 SUBMISSION_FEATURE = "bot.main.submit_signal"
+ADMIN_SIGNAL_FEATURES = frozenset({SUBMISSION_FEATURE, "bot.main.caller_hub", "bot.caller.my_signals", "bot.caller.report_result"})
 SUBMISSION_DENIED = "ثبت سیگنال فقط برای مدیران مجاز است."
 
 

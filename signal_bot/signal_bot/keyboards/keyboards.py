@@ -2,7 +2,7 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from signal_bot.services.bot_policy import RETIRED_FEATURES
 
-from signal_bot.config.settings import RESULT_LABEL, POINT_TABLE, ROLES, SITE_URL, CHANNELS, RISK_LEVELS
+from signal_bot.config.settings import RESULT_LABEL, SITE_URL, CHANNELS, RISK_LEVELS
 
 
 def _feature_snapshot():
@@ -69,7 +69,7 @@ def main_menu_kb(is_admin=False, is_vip_helper=False, is_signal_giver=False, is_
         if _feature_visible(snapshot, key):
             rows.append([btn(_feature_label(snapshot, key, label), callback, style)])
 
-    if (is_signal_giver or is_admin) and _feature_visible(snapshot, "bot.main.caller_hub"):
+    if is_admin and _feature_visible(snapshot, "bot.main.caller_hub"):
         rows.append([btn(
             _feature_label(snapshot, "bot.main.caller_hub", "🎙️  منوی سیگنال‌دهنده"),
             "menu_caller_hub", "primary"
@@ -226,9 +226,7 @@ def signal_result_kb(signal_id, prefix="setresult"):
     for key, label in RESULT_LABEL.items():
         if key == "open":
             continue
-        pt   = POINT_TABLE[key]
-        sign = "+" if pt >= 0 else ""
-        rows.append([btn(f"{label}  ({sign}{pt}pt)",
+        rows.append([btn(label,
                          f"{prefix}_{signal_id}_{key}",
                          styles.get(key,"primary"))])
     rows.append([btn("🔙 لغو","cancel","primary")])

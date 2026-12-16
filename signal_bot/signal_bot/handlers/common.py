@@ -94,7 +94,7 @@ async def guard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # گیت مرکزی اجرای قابلیت‌ها: callback قدیمی یا دست‌کاری‌شده نیز باید رد شود.
     from signal_bot.site import feature_controls
     feature_key = feature_controls.feature_key_for_callback(q.data)
-    if feature_key == bot_policy.SUBMISSION_FEATURE and not bot_policy.can_submit_signal(user.id):
+    if feature_key in bot_policy.ADMIN_SIGNAL_FEATURES and not bot_policy.can_submit_signal(user.id):
         await q.answer(bot_policy.SUBMISSION_DENIED, show_alert=True)
         return None
     if feature_key and not feature_controls.is_enabled(feature_key):

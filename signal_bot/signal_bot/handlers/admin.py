@@ -12,7 +12,7 @@ from signal_bot.config.settings import (
     SEP, ADMIN_IDS, RESULT_LABEL, CHANNEL_ID, SIGNAL_TYPE_LABELS
 )
 from signal_bot.db import users_repo, signals_repo, staff_repo, broadcast_repo
-from signal_bot.services import scoring, access, results, site_sync, image_upload
+from signal_bot.services import access, results, site_sync, image_upload
 from signal_bot.site import auth as site_auth
 from signal_bot.services.notify import safe_send_message, safe_send_photo
 from signal_bot.keyboards.keyboards import (
@@ -364,19 +364,15 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "adm_help":
         if not is_admin:
             return
-        role_lines = access.get_role_limits_lines()
         await q.edit_message_text(
             f"<b>❓  راهنمای پنل ادمین</b>\n{SEP}\n\n"
             f"📋 <b>در انتظار</b> — تأیید/رد سیگنال (Admin + VIP Helper)\n"
             f"🎯 <b>ثبت نتیجه</b> — برد/باخت سیگنال‌های تأییدشده\n"
             f"📢 <b>همگانی</b> — پیش‌نمایش و تأیید صریح قبل از ارسال به کاربران\n"
             f"📊 <b>آمار</b> — کاربر/سیگنال/VIP Helper\n"
-            f"🖼 <b>واترمارک</b> — دستور <code>/setwatermark متن</code>\n"
             f"👥 <b>کاربران</b> — جست‌وجو → بلاک/VIP Helper\n"
             f"👑 <b>مدیریت اشتراک VIP</b> — فهرست، فیلتر، جست‌وجو، تمدید، لغو و تاریخچه\n"
-            f"{SEP}\n"
-            f"🎖  <b>سقف سیگنال روزانه هر درجه</b>\n"
-            f"{role_lines}\n{SEP}",
+            f"{SEP}",
             reply_markup=admin_kb(), parse_mode=ParseMode.HTML
         )
 
@@ -505,35 +501,18 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer(msg, show_alert=True)
             return
         uid, coin, direction = outcome["owner_id"], outcome["coin"], outcome["direction"]
-        pts, new_pts = outcome["new_points"], outcome["new_total_points"]
-        logger.info(f"ResultApply: sid={sid} res={result} pts={pts} uid={uid}")
-        await site_sync.push_signal_result(bot_signal_id=sid, result_key=result, points=pts)
+        logger.info("ResultApply: sid=%s result=%s actor=%s", sid, result, user.id)
+        await site_sync.push_signal_result(bot_signal_id=sid, result_key=result, points=outcome["new_points"])
         label = RESULT_LABEL.get(result, result)
-        streak_msg = ""
-        if outcome["milestone"]:
-            s_row = users_repo.get_streak_info(uid)
-            current_streak = s_row[0] if s_row else ""
-            streak_msg = (
-                f"\n\n🔥  <b>استریک {current_streak}!</b>\n"
-                f"بونوس: +{outcome['bonus']} امتیاز اضافه شد 🎁"
-            )
-        shown_pts  = pts if outcome["is_first_time"] else outcome["delta_points"]
-        shown_sign = "+" if shown_pts >= 0 else ""
         update_note = "" if outcome["is_first_time"] else (
-            f"\n<i>(اصلاح نتیجه‌ی قبلی — {RESULT_LABEL.get(outcome['old_result'], outcome['old_result'])} → {label})</i>"
+            f"\n<i>اصلاح نتیجه‌ی قبلی: {RESULT_LABEL.get(outcome['old_result'], outcome['old_result'])} → {label}</i>"
         )
-        dir_part = f" {direction}" if direction else ""
-        await safe_send_message(context.bot, chat_id=uid,
-            text=(
-                f"{'🎉' if pts>0 else '😔'}  <b>نتیجه سیگنال #{sid}</b>\n{SEP}\n\n"
-                f"کوین:   <b>{esc(coin)}{dir_part}</b>\n"
-                f"نتیجه:  {label}{update_note}\n"
-                f"امتیاز: <b>{shown_sign}{shown_pts} ⭐️</b>\n"
-                f"سطح:    <b>{scoring.get_level(new_pts)}</b>"
-                f"{streak_msg}"
-            ),
+        dir_part = f" {esc(direction)}" if direction else ""
+        await safe_send_message(
+            context.bot, chat_id=uid,
+            text=f"✅ <b>نتیجه سیگنال #{sid}</b>\nکوین: <b>{esc(coin)}{dir_part}</b>\nنتیجه: {label}{update_note}",
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup([[btn("📊 آمار من","menu_stats","primary")]]))
+        )
         await q.edit_message_text(f"✅  نتیجه #{sid} ثبت شد  —  {label}")
 
     elif data == "adm_fixresult":

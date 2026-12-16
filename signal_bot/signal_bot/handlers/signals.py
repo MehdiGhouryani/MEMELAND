@@ -39,7 +39,7 @@ from telegram.constants import ParseMode
 
 from signal_bot.config.settings import SEP, ADMIN_IDS, SIGNAL_TYPE_LABELS, PUBLIC_FEED_LIMIT, RESULT_LABEL, CHANNEL_LABELS, DEFAULT_CHANNEL, RISK_LEVEL_LABELS, DEFAULT_RISK_LEVEL
 from signal_bot.db import signals_repo, users_repo, staff_repo
-from signal_bot.services import access, alpha_score, results, site_sync, image_upload
+from signal_bot.services import access, results, site_sync, image_upload
 from signal_bot.services.notify import safe_send_message, safe_send_photo
 from signal_bot.formatters.texts import my_signals_text
 from signal_bot.keyboards.keyboards import (
@@ -302,27 +302,16 @@ async def signals_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer("این سیگنال هنوز تأیید نشده!", show_alert=True)
             return
         await site_sync.push_signal_result(bot_signal_id=sid, result_key=result_key, points=outcome["new_points"])
-        label      = RESULT_LABEL.get(result_key, result_key)
-        shown_pts  = outcome["new_points"] if outcome["is_first_time"] else outcome["delta_points"]
-        shown_sign = "+" if shown_pts >= 0 else ""
-        streak_msg = ""
-        if outcome["milestone"]:
-            s_row = users_repo.get_streak_info(user.id)
-            current_streak = s_row[0] if s_row else ""
-            streak_msg = f"\n\n🔥  <b>استریک {current_streak}!</b>  بونوس: +{outcome['bonus']} ⭐️"
-        update_note = "" if outcome["is_first_time"] else " (آپدیت شد ✏️)"
+        label = RESULT_LABEL.get(result_key, result_key)
+        update_note = "" if outcome["is_first_time"] else " (اصلاح شد)"
         await q.edit_message_text(
-            f"✅  <b>نتیجه‌ی #{sid} ثبت شد</b>{update_note}\n{SEP}\n\n"
-            f"نتیجه:  {label}\n"
-            f"امتیاز: <b>{shown_sign}{shown_pts} ⭐️</b>\n"
-            f"مجموع امتیاز: <b>{outcome['new_total_points']}</b>"
-            f"{streak_msg}",
-            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML
+            f"✅ <b>نتیجه‌ی #{sid} ثبت شد</b>{update_note}\nنتیجه: {label}",
+            reply_markup=back_main_kb(), parse_mode=ParseMode.HTML,
         )
 
 
 async def _show_active_signals(q, context):
-    """فید عمومی — قابل مشاهده برای همه کاربران، شامل رول ثبت‌کننده (بند ۶)."""
+    """Public active Calls; no rank or score labels."""
     try:
         rows = signals_repo.get_public_feed(limit=PUBLIC_FEED_LIMIT)
     except Exception as e:
@@ -341,8 +330,6 @@ async def _show_active_signals(q, context):
     for (sid, uid, name, uname, role, coin, direction, entry, sl, tp,
          signal_type, photo_file_id, description, created) in rows:
         display = esc(name or (f"@{uname}" if uname else "کاربر"))
-        role_label = access.get_role_label(role)
-        alpha_label = alpha_score.get_label(uid)
         type_label = SIGNAL_TYPE_LABELS.get(signal_type, signal_type)
         dir_part = ""
         if direction:
@@ -353,7 +340,7 @@ async def _show_active_signals(q, context):
             price_part = f"💵{entry or '—'}  🛑{sl or '—'}  🎯{tp or '—'}\n"
         caption = (
             f"<b>#{sid}</b>  {type_label}  <b>{esc(coin) or '—'}</b>{dir_part}\n"
-            f"👤  {display}  —  {role_label}  •  🎖 {alpha_label}\n"
+            f"👤  {display}\n"
             f"{price_part}"
             f"🕐  {created[:16]}"
         )
