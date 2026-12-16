@@ -11,7 +11,6 @@ from functools import wraps
 REQUIRED_WORKERS = (
     "notification_outbox",
     "durable_sync",
-    "entry_price",
     "announce_sweep",
 )
 _MIN_STALE_SECONDS = 60.0

@@ -28,7 +28,6 @@ from signal_bot.site import content as site_content
 from signal_bot.site import signals as site_signals
 
 ANNOUNCE_WINDOW_SEC = 1800       # سیگنال قدیمی‌تر از این هرگز اعلام نمی‌شود (جلوی اعلام انبوهِ قدیمی‌ها)
-ENTRY_PRICE_WAIT_SEC = 20        # برای قیمت ورودِ async حداکثر این‌قدر صبر؛ بعد بدون قیمت می‌رود
 
 _skipped_logged = set()          # فقط برای جلوگیری از اسپم لاگ؛ منطق به آن وابسته نیست
 
@@ -84,9 +83,6 @@ def announce_signal(row: dict, now: datetime = None) -> dict:
     age = _age_sec(row, now)
     if age > ANNOUNCE_WINDOW_SEC:
         out["action"], out["reason"] = "skipped", "too-old"
-        return out
-    if row.get("contract_address") and row.get("entry_price") is None and age < ENTRY_PRICE_WAIT_SEC:
-        out["action"], out["reason"] = "waiting", "entry-price"
         return out
 
     owner = row.get("owner_telegram_id")

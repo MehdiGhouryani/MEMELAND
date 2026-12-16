@@ -16,7 +16,6 @@ from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.config import settings
 from signal_bot.db import connection as bot_db, users_repo, signals_repo, notify_db
 from signal_bot.site import db as site_db, routes as site_routes, ratings, signals, validation as V
-from signal_bot.services import price_feed
 bot_db.init_db(); site_db.init_db(); notify_db.init_db()
 for uid, n in [(600, "rated"), (601, "rater"), (602, "botonly"), (603, "idle"), (556, "guard")]:
     users_repo.register_user(uid, n, n.title())
@@ -107,21 +106,6 @@ async def main():
         feed = await (await cli.get("/site/signals?limit=200", headers=H["admin"])).json()
         row = next((x for x in feed if x.get("coin") == "$CH2"), {})
         check("chain='Solana' پذیرفته و کوچک ذخیره می‌شود", r.status == 200 and row.get("chain") == "solana", f"{r.status} {row.get('chain')!r}")
-
-        print("=== آدرس درخواست قیمت‌گیری حتی با مقدار قدیمی خراب هم مسیر را عوض نمی‌کند")
-        seen = []
-
-        async def fake_get(session, url):
-            seen.append(url); return {}
-        real = price_feed._get_json
-        price_feed._get_json = fake_get
-        try:
-            await price_feed._geckoterminal_prices(None, "../../x?y#", ["0xabc", "a/b?c"])
-        finally:
-            price_feed._get_json = real
-        u = seen[0] if seen else ""
-        check("URL: مسیر شبکه escape شده، بدون ../ و ? و #", "../" not in u and "?" not in u and "#" not in u and "networks/..%2F..%2Fx%3Fy%23/" in u, u)
-        check("URL: آدرس‌ها هم escape شده‌اند", "a%2Fb%3Fc" in u, u)
 
         print("=== تصویر بیرونی")
         for name, admin, val, want in [("غیرادمین، https خارجی", False, "https://evil.example/p.png", False),

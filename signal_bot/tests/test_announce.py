@@ -134,16 +134,13 @@ async def main():
     check("rookie/vip/بسته‌شده/تأییدنشده/قدیمی: هیچ‌کدام اعلام نشد",
           not outbox_rows() and all(announced_at(i) is None for i in (rk, vip, closed, pend, old)))
 
-    # ═══ ۵) انتظار برای قیمت ورود ═══
-    print("\n=== ۵) انتظار برای قیمت ورود ===")
+    print("\n=== ۵) اعلان بدون وابستگی به قیمت‌گیری ===")
     reset(); notify_repo.set_signals(504, True)
-    a = mk(502, "$WAIT", contract_address="0x" + "ab" * 20)
+    a = mk(502, "$NOQUOTE", contract_address="0x" + "ab" * 20)
     r_early = announce.run_sweep(now=datetime.utcnow() + timedelta(seconds=3))
-    check("سیگنال با CA و بدون قیمت، در ۳ ثانیه: منتظر می‌ماند", r_early[0]["action"] == "waiting" and not outbox_rows())
-    r_late = announce.run_sweep(now=datetime.utcnow() + timedelta(seconds=30))
     pl = json.loads(outbox_rows("signal")[0][4])["text"]
-    check("بعد از ۲۰ ثانیه: بدون قیمت اعلام می‌شود (هرگز معطل نمی‌ماند)",
-          r_late[0]["action"] == "announced" and "قیمت ورود" not in pl)
+    check("بدون قیمت: اعلام فوری و بدون عدد ساختگی",
+          r_early[0]["action"] == "announced" and "قیمت ورود" not in pl)
     reset(); notify_repo.set_signals(504, True)
     b = mk(502, "$HASPRICE", contract_address="0x" + "cd" * 20, chain="eth", entry_price=0.0000412)
     r_now = announce.run_sweep(now=datetime.utcnow() + timedelta(seconds=1))

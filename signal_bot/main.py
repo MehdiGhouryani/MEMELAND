@@ -23,7 +23,7 @@ from telegram.ext import (
 from signal_bot.config import settings
 from signal_bot.db import connection as db_connection
 from signal_bot.db import notify_db
-from signal_bot.services import outbox, announce, vip_group, entry_price_queue, worker_monitor
+from signal_bot.services import outbox, announce, vip_group, worker_monitor
 from signal_bot.site import db as site_db
 from signal_bot.site import auth as site_auth
 from signal_bot.site import vip as site_vip
@@ -164,7 +164,6 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     sync_pending = sync.get("sync_outbox_pending", {}) or {}
     field_drift = sync.get("field_drift", {}) or {}
     ob = outbox.stats()
-    ep = entry_price_queue.stats()
     worker_health = worker_monitor.health_snapshot()
     worker_lines = []
     for worker in worker_health["workers"]:
@@ -217,11 +216,6 @@ async def handle_diag_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"• در صف: {ob['pending']} | ارسال‌شده ۲۴ساعت: {ob['sent_24h']} | شکست: {ob['dead']} | بلاک‌کرده: {ob['blocked_users']}",
         f"• بازیابی با نتیجه نامعلوم: {ob['recovered_24h']} در ۲۴ساعت (کل: {ob['recovered_total']})",
         f"• Retry فعال: {ob['retrying']} | قدیمی‌ترین کار فعال: {ob['oldest_active_age_sec']} ثانیه",
-        "",
-        "<b>قیمت ورود (صف پایدار)</b>",
-        f"• منتظر: {ep['pending']} | در حال پردازش: {ep['processing']} | تکمیل: {ep['done']} | شکست نهایی: {ep['dead']}",
-        f"• بازیابی Worker: {ep['recovered_24h']} در ۲۴ساعت | قدیمی‌ترین کار فعال: {ep['oldest_active_age_sec']} ثانیه",
-        (f"• آخرین خطا: {esc(ep['last_error'])[:100]}" if ep['last_error'] else ""),
         "",
         (f"• آخرین خطای اعلان: {esc(ob['last_error'])[:100]}" if ob['last_error'] else ""),
         "",
@@ -446,10 +440,6 @@ def main():
         _schedule_monitored_job(
             jq, "durable_sync", durable_sync.sync_outbox_job,
             interval=2, first=8, required=True,
-        )
-        _schedule_monitored_job(
-            jq, "entry_price", entry_price_queue.entry_price_job,
-            interval=15, first=20, required=True,
         )
         _schedule_monitored_job(
             jq, "announce_sweep", announce.announce_sweep,

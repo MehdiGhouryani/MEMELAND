@@ -8,8 +8,7 @@ signal_toggle_entry_open. مجوز (کی حق ویرایش/تأیید نتیجه
 create_signal هستن، چون خودمون داریم اسکیما رو از صفر می‌سازیم.
 """
 import re
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from signal_bot.site.db import get_db
 
@@ -19,48 +18,6 @@ _EDITABLE_FIELDS = [
     "contract_address", "dex_type", "caller_name", "created_at",
     "chain", "entry_price", "risk_level",
 ]
-
-_ENTRY_PRICE_ENQUEUE_MAX_AGE_SECONDS = 15 * 60
-
-
-def _is_recent_signal_timestamp(value) -> bool:
-    """Avoid assigning today's quote as the entry price of an imported old signal."""
-    if not value:
-        return False
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()
-        return -300 <= age <= _ENTRY_PRICE_ENQUEUE_MAX_AGE_SECONDS
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
-def _enqueue_entry_price_job(conn, signal_id: int, contract_address: str) -> None:
-    address = str(contract_address or "").strip()
-    if not address:
-        conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
-        return
-    now = time.time()
-    conn.execute(
-        """INSERT INTO entry_price_jobs
-           (signal_id, contract_address, status, attempts, next_try_at,
-            created_at, updated_at, lease_until, last_attempt_at,
-            completed_at, last_error)
-           VALUES (?, ?, 'pending', 0, 0, ?, ?, NULL, NULL, NULL, NULL)
-           ON CONFLICT(signal_id) DO UPDATE SET
-             contract_address=excluded.contract_address,
-             status='pending', attempts=0, next_try_at=0,
-             created_at=excluded.created_at, updated_at=excluded.updated_at,
-             lease_until=NULL, last_attempt_at=NULL, completed_at=NULL, last_error=NULL""",
-        (signal_id, address, now, now),
-    )
-
-
-def _delete_entry_price_job(conn, signal_id: int) -> None:
-    conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
-
 
 def _iso_utc(value):
     """
@@ -80,106 +37,6 @@ def _iso_utc(value):
     if text.endswith("Z") or "+" in text[10:] or text[10:].count("-") > 0:
         return text
     return text + "Z"
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  ردیابی قیمت لحظه‌ای (طرح: PRICE_TRACKING_DESIGN.md، تصمیم «ترکیبی»)
-#
-#  یک سیگنال باز با contract_address+chain، تا این پنجره‌ی زمانی *یا* تا
-#  بسته‌شدن نتیجه (win/loss) — هرکدام زودتر برسد — قیمتش دنبال می‌شود.
-#  بعد از آن، current_price/price_updated_at همان مقدار آخر را نگه می‌دارند
-#  (فریز می‌شوند، پاک نمی‌شوند) و UI باید صریح بگوید «آپدیت متوقف شد».
-# ══════════════════════════════════════════════════════════════════════════
-_PRICE_TRACK_DAYS = 7
-
-
-def _is_price_tracking_active(row) -> bool:
-    """
-    ⚠️ فراخوان باید row["created_at"] را *بعد* از _iso_utc() (یعنی با Z در
-    انتها) بدهد — چون در get_feed دقیقاً همان لحظه صدا زده می‌شود. این تابع
-    خودش Z را قبل از fromisoformat می‌بُرد تا با قرارداد naive-UTC بقیه‌ی
-    پروژه (datetime.utcnow() بدون tzinfo) یکی بماند، وگرنه تفریق دو
-    datetime آگاه/ناآگاه از منطقه‌ی زمانی خطا می‌دهد.
-    """
-    if row.get("outcome_status") != "open":
-        return False
-    if not row.get("contract_address") or not row.get("chain"):
-        return False
-    raw = row.get("created_at")
-    if not raw:
-        return False
-    try:
-        created = datetime.fromisoformat(str(raw).rstrip("Z"))
-    except (TypeError, ValueError):
-        return False
-    return (datetime.utcnow() - created) < timedelta(days=_PRICE_TRACK_DAYS)
-
-
-def set_entry_price(signal_id: int, chain: str, entry_price: float, current_price: float = None) -> bool:
-    """
-    ثبت سازگار قیمت ورود؛ واکشی شبکه‌ای از services/entry_price_queue.py
-    انجام می‌شود و این تابع فقط برای عملیات سازگار/دستی نگه داشته شده است.
-    current_price نیز با همان مقدار مقداردهی اولیه می‌شود تا جاب دوره‌ای
-    اولین نمونه‌ی نمایشی را تا اجرای بعدی خالی نگذارد.
-    """
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        now = datetime.utcnow().isoformat()
-        c.execute(
-            "UPDATE signals SET chain=?, entry_price=?, current_price=?, price_updated_at=? WHERE id=?",
-            (chain, entry_price, current_price if current_price is not None else entry_price, now, signal_id),
-        )
-        updated = c.rowcount > 0
-        if updated:
-            _delete_entry_price_job(conn, signal_id)
-        conn.commit()
-        return updated
-    finally:
-        conn.close()
-
-
-def update_signal_price(signal_id: int, price: float) -> bool:
-    """آپدیت دوره‌ای قیمت لحظه‌ای — از جاب (jobs/scheduled.py) صدا زده می‌شه."""
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        c.execute(
-            "UPDATE signals SET current_price=?, price_updated_at=? WHERE id=?",
-            (price, datetime.utcnow().isoformat(), signal_id),
-        )
-        updated = c.rowcount > 0
-        conn.commit()
-        return updated
-    finally:
-        conn.close()
-
-
-def get_price_tracking_eligible_signals():
-    """
-    سیگنال‌های باز با chain+contract_address، داخل پنجره‌ی ۷روزه — برای
-    آپدیت current_price نمایشی. برخلاف get_alert_eligible_signals، اینجا
-    entry_alert_sent مهم نیست (یه سیگنال بعد از آلارم ورود هم باید قیمتش
-    برای UI دنبال بشه) و entry_price هم شرط نیست (اگه هنوز واکشی نشده،
-    current_price را داشته باش تا وقتی entry_price هم رسید، بشه فوراً
-    درصد تغییر محاسبه کرد).
-    """
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        since = (datetime.utcnow() - timedelta(days=_PRICE_TRACK_DAYS)).isoformat()
-        c.execute(
-            """SELECT id, contract_address, chain FROM signals
-           WHERE outcome_status='open'
-             AND contract_address IS NOT NULL AND contract_address != ''
-             AND chain IS NOT NULL AND chain != ''
-             AND created_at >= ?""",
-            (since,),
-        )
-        rows = [{"id": r[0], "contract_address": r[1], "chain": r[2]} for r in c.fetchall()]
-        return rows
-    finally:
-        conn.close()
 
 
 def get_announce_candidates(since_iso: str):
@@ -341,9 +198,7 @@ def create_signal(
     """ثبت سیگنال جدید. created_at اگه داده نشه، همین لحظه‌ست — ولی برخلاف
     قبل، بولک-ایمپورت می‌تونه صریح تاریخ تاریخی بده (باگ قبلی همین بود که
     این امکان اصلاً وجود نداشت).
-    chain/entry_price: برای آلارم رسیدن به ورود (services/price_feed) — هردو
-    اختیاری، بدونشون سیگنال فقط تو polling قیمت نادیده گرفته می‌شه، چیزی
-    کرش نمی‌کنه.
+    chain/entry_price: optional manually supplied values.
     ⚠️ فیکس: hold_period/thesis قبلاً این‌جا اصلاً پذیرفته نمی‌شدن با این‌که
     هم تو اسکیمای دیتابیس (site/db.py) و هم تو allowed_fields (routes.py)
     هستن — یعنی اگه یه‌روز فرانت‌اند این دو فیلد رو موقع ساخت سیگنال
@@ -371,13 +226,6 @@ def create_signal(
              hold_period, thesis, risk_level, created_value),
         )
         signal_id = c.lastrowid
-        if (
-            contract_address
-            and entry_price is None
-            and _is_recent_signal_timestamp(created_value)
-        ):
-            # این Job در همان تراکنش INSERT سیگنال پایدار می‌شود.
-            _enqueue_entry_price_job(conn, signal_id, contract_address)
         if sync_to_bot and owner_telegram_id is not None and source != "bot" and bot_signal_id is None:
             durable_sync.enqueue_event(
                 conn, signal_id, "signal.created",
@@ -398,35 +246,6 @@ def create_signal(
     except Exception:
         conn.rollback()
         raise
-    finally:
-        conn.close()
-
-
-def get_alert_eligible_signals():
-    """سیگنال‌های باز (outcome_status='open') که chain+contract_address+entry_price
-    دارن و هنوز آلارم نخوردن — ورودی services/price_feed.get_current_prices."""
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        c.execute("""SELECT id, contract_address, chain, entry_price, direction, coin
-                 FROM signals
-                 WHERE outcome_status='open' AND entry_alert_sent=0
-                   AND contract_address IS NOT NULL AND contract_address != ''
-                   AND chain IS NOT NULL AND chain != ''
-                   AND entry_price IS NOT NULL""")
-        rows = [{"id": r[0], "contract_address": r[1], "chain": r[2], "entry_price": r[3],
-                 "direction": r[4], "coin": r[5]} for r in c.fetchall()]
-        return rows
-    finally:
-        conn.close()
-
-
-def mark_entry_alert_sent(signal_id: int):
-    conn = get_db()
-    try:
-        c = conn.cursor()
-        c.execute("UPDATE signals SET entry_alert_sent=1 WHERE id=?", (signal_id,))
-        conn.commit()
     finally:
         conn.close()
 
@@ -481,21 +300,6 @@ def edit_signal(signal_id: int, **fields):
                     f"UPDATE signals SET {', '.join(resets)} WHERE id=?",
                     (signal_id,),
                 )
-                current = conn.execute(
-                    "SELECT contract_address, entry_price FROM signals WHERE id=?",
-                    (signal_id,),
-                ).fetchone()
-
-            if "entry_price" in fields:
-                if current[1] is None and current[0]:
-                    _enqueue_entry_price_job(conn, signal_id, current[0])
-                else:
-                    _delete_entry_price_job(conn, signal_id)
-            elif "contract_address" in fields:
-                if current[0] and current[1] is None:
-                    _enqueue_entry_price_job(conn, signal_id, current[0])
-                else:
-                    _delete_entry_price_job(conn, signal_id)
 
         mirrored = {
             key: fields[key]
@@ -585,7 +389,6 @@ def delete_signal(signal_id: int) -> bool:
         durable_sync._store_tombstone(conn, "site", signal_id, event_id)
         if bot_id is not None:
             durable_sync._store_tombstone(conn, "bot", bot_id, event_id)
-        conn.execute("DELETE FROM entry_price_jobs WHERE signal_id=?", (signal_id,))
         conn.execute("DELETE FROM signals WHERE id=?", (signal_id,))
         conn.commit()
         return True
@@ -697,7 +500,7 @@ def get_feed(limit: int = 200, offset: int = 0, status: str = None, channel: str
             # ⚠️ ردیابی قیمت لحظه‌ای: باید *قبل* از ماسک VIP محاسبه بشه، چون
             # price_tracking_active خودش یه فیلد حساسه (نشون می‌ده سیگنال هنوز
             # زیر نظره یا نه) و باید همراه بقیه‌ی بسته‌ی VIP قفل بشه.
-            row["price_tracking_active"] = _is_price_tracking_active(row)
+            row["price_tracking_active"] = False
             row["price_updated_at"] = _iso_utc(row.get("price_updated_at"))
             if row["tier"] == "vip" and not _viewer_has_vip_access(viewer):
                 for field in _VIP_GATED_FIELDS:

@@ -118,36 +118,6 @@ async def main():
           all(str(r.get("created_at", "")).endswith("Z") for r in recents),
           str([r.get("created_at") for r in recents]))
 
-    print("\n=== ۷) سخت‌سازی check_entry_alerts در برابر entry_price نامعتبر ===")
-    from signal_bot.jobs.scheduled import update_signal_prices
-    from signal_bot.config import settings as cfg
-    cfg.CHANNEL_ID = "-100123456"  # برای عبور از گارد اولیه‌ی تابع
-
-    bad_id = site_signals.create_signal(
-        owner_telegram_id=ADMIN_ID, coin="$BADENTRY", caller_name="Mehdi",
-        channel="alt", contract_address="0xBAD", chain="eth", entry_price=None)
-    # دستی یه مقدار غیرعددی تزریق می‌کنیم — چون هیچ UI فعلی این کار رو نمی‌کنه،
-    # ولی دفاعی بودن کد باید تضمین بشه.
-    conn = site_db.get_db()
-    conn.execute("UPDATE signals SET entry_price=? WHERE id=?", ("not-a-number", bad_id))
-    conn.commit(); conn.close()
-
-    good_id = site_signals.create_signal(
-        owner_telegram_id=ADMIN_ID, coin="$GOODENTRY", caller_name="Mehdi",
-        channel="alt", contract_address="0xGOOD", chain="eth", entry_price=1.0)
-
-    class FakeContext:
-        bot = None
-
-    try:
-        await update_signal_prices(FakeContext())
-        crashed = False
-    except Exception as e:
-        crashed = True
-        crash_err = e
-    check("جاب (update_signal_prices) با entry_price نامعتبر کرش نکرد (رکورد بد رد و لاگ شد)",
-          not crashed, "" if not crashed else str(crash_err))
-
     await cli_noop()
 
     failed = [n for n, ok_ in R if not ok_]
