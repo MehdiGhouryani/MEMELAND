@@ -63,15 +63,15 @@ async def main():
     row = signals_repo.get_signal_for_result(bot_id)
     check("نتیجه‌ی درست تو ربات ثبت شد (۵ایکس)", row and row[4] == "win_5x", row[4] if row else None)
 
-    print("\n=== ۲) به‌روزرسانی دوباره‌ی همون نتیجه (اصلاح امتیاز) ===")
+    print("\n=== ۲) اصلاح نتیجه بدون امتیازدهی ===")
     pts_after_first = users_repo.get_total_pts(CALLER_ID)
     r = await cli.post(f"/site/signals/{orphan_id}/result",
                        json={"result": "+950%", "outcome_status": "win"}, headers=H)
     check("آپدیت دوباره‌ی نتیجه = 200", r.status == 200, str(r.status))
     row2 = signals_repo.get_signal_for_result(bot_id)
     check("کلید جدید win_10x ثبت شد", row2 and row2[4] == "win_10x", row2[4] if row2 else None)
-    check("امتیاز دوباره از صفر جمع نشد (فقط دلتا)",
-          users_repo.get_total_pts(CALLER_ID) >= pts_after_first,
+    check("اصلاح نتیجه امتیاز کاربر را تغییر نمی‌دهد",
+          users_repo.get_total_pts(CALLER_ID) == pts_after_first and row2[5] == 0,
           f"{pts_after_first} → {users_repo.get_total_pts(CALLER_ID)}")
 
     print("\n=== ۳) هماهنگی UTC بین سایت و ربات ===")

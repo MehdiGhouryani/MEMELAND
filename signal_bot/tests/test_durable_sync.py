@@ -152,7 +152,7 @@ check(
     str(image_retry),
 )
 
-# A bot result is stored with its points and outbox event in one transaction.
+# A bot result and its outbox event commit atomically, with no scoring.
 original_bot_result = durable_sync._apply_bot_result_to_site
 result = results.apply_result(BOT_ID, "win_2x", set_by_user_id=1)
 durable_sync._apply_bot_result_to_site = lambda *_args: (_ for _ in ()).throw(
@@ -163,9 +163,10 @@ try:
 finally:
     durable_sync._apply_bot_result_to_site = original_bot_result
 check(
-    "نتیجه و امتیاز در مبدأ commit شده، ولی رویداد مقصد منتظر retry است",
+    "نتیجه در مبدأ commit شده، ولی رویداد مقصد منتظر retry است",
     result.get("ok") and failed_result["failed"] == 1
     and signals_repo.get_signal_for_result(BOT_ID)[4] == "win_2x"
+    and signals_repo.get_signal_for_result(BOT_ID)[5] == 0
     and site_signals.get_by_id_full(SITE_ID)["outcome_status"] == "open",
     str(failed_result),
 )

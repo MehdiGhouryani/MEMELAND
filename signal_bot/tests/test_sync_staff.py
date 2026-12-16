@@ -75,14 +75,14 @@ async def main():
     check("لینک معکوس در سایت ست شد",
           site_signals.get_id_by_bot_signal_id(bot_id) == site_id)
 
-    print("\n=== ۲) نتیجه از وب‌اپ → امتیاز در ربات ===")
+    print("\n=== ۲) نتیجه از وب‌اپ → نتیجه در ربات ===")
     pts_before = users_repo.get_total_pts(ADMIN_ID)
     r = await cli.post(f"/site/signals/{site_id}/result",
                        json={"result": "+240%", "outcome_status": "win"}, headers=H)
     check("ثبت نتیجه = 200", r.status == 200, str(r.status))
     row = signals_repo.get_signal_for_result(bot_id)
     check("نتیجه در ربات ثبت شد", row and row[4] == "win_2x", f"result={row[4] if row else None}")
-    check("امتیاز کاربر در ربات اضافه شد", users_repo.get_total_pts(ADMIN_ID) > pts_before,
+    check("ثبت نتیجه امتیاز کاربر را تغییر نمی‌دهد", users_repo.get_total_pts(ADMIN_ID) == pts_before and row[5] == 0,
           f"{pts_before} → {users_repo.get_total_pts(ADMIN_ID)}")
 
     print("\n=== ۳) نگاشت متن نتیجه → کلید امتیاز ربات ===")
