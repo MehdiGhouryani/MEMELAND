@@ -15,11 +15,11 @@ os.environ.update(BOT_TOKEN=TOKEN, ADMIN_IDS="777", NOWPAYMENTS_IPN_SECRET="fuzz
                   SITE_DB_FILE=os.path.join(TMP, "site.db"), DB_FILE=os.path.join(TMP, "signals.db"),
                   NOTIFY_DB_FILE=os.path.join(TMP, "notify.db"))
 sys.path.insert(0, ".")
+from aiohttp import web
 from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.db import connection as bot_db, users_repo, notify_db
 from signal_bot.site import db as site_db, signals, content, validation as V, auth as site_auth, vip as site_vip, routes as site_routes
 from signal_bot.services import image_upload, worker_monitor
-from signal_bot.web import ipn_server
 bot_db.init_db(); site_db.init_db(); notify_db.init_db(); site_vip.init_db()
 image_upload._UPLOAD_DIR = tempfile.mkdtemp(prefix="p3fz_up_")
 for uid, n in [(555, "rookie"), (556, "guard")]:
@@ -61,7 +61,9 @@ async def main():
         worker_monitor.register_worker(worker_name, interval_sec=1, first_delay_sec=0)
         worker_monitor.record_started(worker_name)
         worker_monitor.record_success(worker_name)
-    app = ipn_server.create_web_app(bot=None)
+    # Exercise the legacy adapter in isolation, never expose it in production.
+    app = web.Application(client_max_size=10 * 1024 * 1024)
+    site_routes.register(app)
     srv = TestServer(app); await srv.start_server(); cli = TestClient(srv); await cli.start_server()
     try:
         H = {"anon": {}}
