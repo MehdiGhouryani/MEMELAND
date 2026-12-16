@@ -107,13 +107,13 @@ async def main():
 
         print("=== IPN: غیرفعال‌بودن قابلیت پرداخت در نسخه فعلی")
         check("پرداخت خودکار در تنظیمات محصول خاموش است",
-              settings.NOWPAYMENTS_IPN_ENABLED is False)
+              not hasattr(settings, "NOWPAYMENTS_IPN_ENABLED"))
         ipn_app = ipn_server.create_web_app(bot=None)
         isrv = TestServer(ipn_app); await isrv.start_server()
         icli = TestClient(isrv); await icli.start_server()
         try:
             r = await icli.post(
-                settings.IPN_WEBHOOK_PATH,
+                "/nowpayments-ipn",
                 json={"payment_id": "must-not-be-processed"},
                 headers={"x-nowpayments-sig": "0" * 128},
             )

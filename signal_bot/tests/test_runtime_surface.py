@@ -18,7 +18,6 @@ with tempfile.TemporaryDirectory(prefix="memeland-runtime-") as tmp:
         NOTIFY_DB_FILE=str(Path(tmp) / "notify.db"),
     )
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from signal_bot.config import settings
     from signal_bot.web.ipn_server import create_web_app
 
     async def check():
@@ -33,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="memeland-runtime-") as tmp:
                 "/site/leaderboard", "/site/content/articles",
                 "/site/staff", "/site/vip", "/site/signals", "/site/session",
                 "/academy", "/static/js/app.js", "/webapp-auth",
-                settings.IPN_WEBHOOK_PATH,
+                "/nowpayments-ipn",
             ):
                 assert (await client.get(path)).status == 404, path
                 assert (await client.post(path, json={})).status == 404, path

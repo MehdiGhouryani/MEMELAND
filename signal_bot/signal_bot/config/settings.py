@@ -196,10 +196,7 @@ VIP_WARN_DAYS = [3]
 VIP_GRACE_HOURS = 6
 VIP_GROUP_ID = os.environ.get("VIP_GROUP_ID", "").strip()
 
-# زیرساخت IPN باقی مانده، اما در فاز حذف پرداخت کاربر عمداً غیرفعال است.
-NOWPAYMENTS_IPN_ENABLED = False
-NOWPAYMENTS_IPN_SECRET = os.environ.get("NOWPAYMENTS_IPN_SECRET", "").strip()
-IPN_CALLBACK_URL = os.environ.get("IPN_CALLBACK_URL", "").strip()
+# Internal HTTP listener; legacy bind-variable names retained for deployment compatibility.
 IPN_WEBHOOK_HOST = os.environ.get("IPN_WEBHOOK_HOST", "0.0.0.0").strip()
 IPN_WEBHOOK_PORT = int(os.environ.get("IPN_WEBHOOK_PORT", "8443"))
 # S8: پروکسی‌هایی که هدر X-Forwarded-For آن‌ها معتبر است (لیست با کاما). پیش‌فرض: فقط loopback
@@ -210,7 +207,6 @@ UPLOAD_MAX_INFLIGHT = int(os.environ.get("UPLOAD_MAX_INFLIGHT", "4"))
 UPLOAD_DAILY_MIN = int(os.environ.get("UPLOAD_DAILY_MIN", "20"))
 # S10: CSP به‌صورت پیش‌فرض Report-Only است؛ بعد از ۳ روز گزارش تمیز، CSP_ENFORCE=1 بگذارید.
 CSP_ENFORCE = os.environ.get("CSP_ENFORCE", "0").strip() == "1"
-IPN_WEBHOOK_PATH = "/nowpayments-ipn"
 WEBAPP_AUTH_PATH = "/webapp-auth"
 
 
@@ -352,5 +348,3 @@ def validate():
 
         _validate_production_storage_paths()
 
-        if NOWPAYMENTS_IPN_ENABLED and not NOWPAYMENTS_IPN_SECRET:
-            sys.exit("❌ IPN فعال است اما NOWPAYMENTS_IPN_SECRET تنظیم نشده است.")

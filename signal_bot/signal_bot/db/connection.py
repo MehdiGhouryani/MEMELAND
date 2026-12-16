@@ -62,37 +62,6 @@ def init_db():
         closed_at     TEXT
     )""")
 
-    c.execute("""CREATE TABLE IF NOT EXISTS prize_pool (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id     INTEGER,
-        amount      REAL,
-        currency    TEXT DEFAULT 'USDT',
-        order_id    TEXT,
-        invoice_id  TEXT,
-        invoice_url TEXT,
-        payment_id  TEXT,
-        status      TEXT DEFAULT 'pending',
-        added_at    TEXT
-    )""")
-
-    c.execute("""CREATE TABLE IF NOT EXISTS prize_seasons (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        name       TEXT,
-        start_date TEXT,
-        end_date   TEXT,
-        status     TEXT DEFAULT 'active',
-        total_prize REAL DEFAULT 0
-    )""")
-
-    c.execute("""CREATE TABLE IF NOT EXISTS prize_winners (
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        season_id INTEGER,
-        user_id   INTEGER,
-        rank      INTEGER,
-        prize_amt REAL,
-        paid_at   TEXT
-    )""")
-
     c.execute("""CREATE TABLE IF NOT EXISTS broadcasts (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         admin_id   INTEGER,
@@ -127,77 +96,6 @@ def init_db():
         role     TEXT DEFAULT 'vip_helper',
         added_by INTEGER,
         added_at TEXT
-    )""")
-
-    # حمایت مالی مستقیم کاربر از یک Alpha Caller مشخص — کاملاً جدا از prize_pool
-    # عمومی (بند ۱۳). donor = کسی که پرداخت می‌کنه، recipient = تحلیلگری که حمایت می‌شه.
-    c.execute("""CREATE TABLE IF NOT EXISTS caller_donations (
-        id                INTEGER PRIMARY KEY AUTOINCREMENT,
-        donor_user_id     INTEGER,
-        recipient_user_id INTEGER,
-        amount            REAL,
-        currency          TEXT DEFAULT 'USDT',
-        order_id          TEXT,
-        invoice_id        TEXT,
-        invoice_url       TEXT,
-        payment_id        TEXT,
-        status            TEXT DEFAULT 'pending',
-        added_at          TEXT
-    )""")
-
-    # دفتر پایدار IPN و صف اعلان‌های پرداخت. وضعیت تجاری و Intent اعلان در
-    # همان تراکنش ثبت می‌شوند؛ هیچ تماس شبکه‌ای درون تراکنش SQLite انجام نمی‌شود.
-    c.execute("""CREATE TABLE IF NOT EXISTS payment_ipn_events(
-        event_key TEXT PRIMARY KEY,
-        order_id TEXT NOT NULL,
-        payment_id TEXT,
-        raw_status TEXT NOT NULL,
-        normalized_status TEXT,
-        payload_json TEXT NOT NULL,
-        received_at REAL NOT NULL,
-        processed_at REAL,
-        outcome TEXT NOT NULL DEFAULT 'received'
-    )""")
-    c.execute("""CREATE INDEX IF NOT EXISTS idx_payment_ipn_order
-                 ON payment_ipn_events(order_id, received_at)""")
-    c.execute("""CREATE INDEX IF NOT EXISTS idx_payment_ipn_review
-                 ON payment_ipn_events(outcome, received_at)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS payment_notification_outbox(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        notification_key TEXT NOT NULL UNIQUE,
-        event_key TEXT NOT NULL,
-        chat_id INTEGER NOT NULL,
-        role TEXT NOT NULL,
-        text TEXT NOT NULL,
-        parse_mode TEXT DEFAULT 'HTML',
-        status TEXT NOT NULL DEFAULT 'pending'
-            CHECK(status IN ('pending','sending','sent','dead')),
-        attempts INTEGER NOT NULL DEFAULT 0,
-        next_try_at REAL NOT NULL DEFAULT 0,
-        lease_until REAL,
-        created_at REAL NOT NULL,
-        updated_at REAL NOT NULL,
-        last_attempt_at REAL,
-        sent_at TEXT,
-        last_error TEXT,
-        UNIQUE(event_key, chat_id, role)
-    )""")
-    c.execute("""CREATE INDEX IF NOT EXISTS idx_payment_notification_due
-                 ON payment_notification_outbox(status, next_try_at)""")
-    c.execute("""CREATE INDEX IF NOT EXISTS idx_payment_notification_lease
-                 ON payment_notification_outbox(status, lease_until)""")
-
-    # دفتر پاداش — عمداً مستقل از prize_pool/prize_seasons (بند ۱۲). فعلاً فقط
-    # ثبت دستی توسط ادمین؛ ساختارش آماده‌ست تا بعداً یه موتور پاداش خودکار
-    # بدون تغییر schema بتونه همین جدول رو پر کنه.
-    c.execute("""CREATE TABLE IF NOT EXISTS rewards (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id     INTEGER,
-        amount      REAL DEFAULT 0,
-        reason      TEXT,
-        granted_by  INTEGER,
-        granted_at  TEXT,
-        status      TEXT DEFAULT 'recorded'
     )""")
 
     # آپدیت ستون‌های قدیمی (برای دیتابیس‌های از نسخه‌های قبلی).
@@ -245,9 +143,6 @@ def init_db():
         ("idx_signals_status_result",  "signals",  "(status, result)"),
         ("idx_signals_created_at",     "signals",  "(created_at)"),
         ("idx_signals_site_id",        "signals",  "(site_signal_id)"),
-        ("idx_prize_pool_order",       "prize_pool", "(order_id)"),
-        ("idx_caller_donations_order", "caller_donations", "(order_id)"),
-        ("idx_rewards_user",           "rewards",  "(user_id)"),
     ]
     for idx_name, table, cols in indexes:
         c.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table}{cols}")

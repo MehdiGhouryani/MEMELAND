@@ -1702,7 +1702,7 @@ async def handle_operations_health(request: web.Request) -> web.Response:
     from signal_bot.config import settings
     from signal_bot.logger import log_stats
     from signal_bot.services import (
-        durable_sync, entry_price_queue, outbox, payment_ipn, worker_monitor,
+        durable_sync, entry_price_queue, outbox, worker_monitor,
     )
 
     database_paths = {
@@ -1754,11 +1754,10 @@ async def handle_operations_health(request: web.Request) -> web.Response:
             "workers": [],
         }
 
-    raw_outbox, raw_durable, raw_entry, raw_payment, raw_logs = await asyncio.gather(
+    raw_outbox, raw_durable, raw_entry, raw_logs = await asyncio.gather(
         _read_operations_component("notification_outbox", outbox.stats),
         _read_operations_component("durable_sync", durable_sync.pending_health),
         _read_operations_component("entry_price", entry_price_queue.stats),
-        _read_operations_component("payment_ipn", payment_ipn.stats),
         _read_operations_component("logs", log_stats),
     )
     queues = {
@@ -1772,11 +1771,6 @@ async def handle_operations_health(request: web.Request) -> web.Response:
             raw_entry,
             ("pending", "processing", "done", "dead", "recovered_24h",
              "recovered_total", "oldest_active_age_sec"),
-        ),
-        "payment_ipn": _project_operations_metrics(
-            raw_payment,
-            ("events", "pending", "sending", "sent", "dead", "review",
-             "oldest_active_age_sec"),
         ),
     }
     durable_ok = isinstance(raw_durable, dict) and all(

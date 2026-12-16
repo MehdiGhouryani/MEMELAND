@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from signal_bot.services import durable_sync, entry_price_queue, outbox, payment_ipn, worker_monitor
+from signal_bot.services import durable_sync, entry_price_queue, outbox, worker_monitor
 from signal_bot.site import routes
 
 
@@ -66,11 +66,6 @@ async def main_async() -> None:
             "recovered_24h": 2, "recovered_total": 5,
             "oldest_active_age_sec": 21, "last_error": "PRIVATE_ENTRY_ERROR",
         }
-        payment_snapshot = {
-            "events": 10, "pending": 1, "sending": 0, "sent": 9, "dead": 0,
-            "review": 0, "review_reasons": {"private_reason": 4},
-            "oldest_active_age_sec": 5, "last_error": "PRIVATE_PAYMENT_ERROR",
-        }
         durable_snapshot = {
             source: {
                 "pending": 2, "processing": 1, "active": 3, "retrying": 1,
@@ -85,7 +80,6 @@ async def main_async() -> None:
             patch.object(routes, "_sqlite_read_check", return_value=True),
             patch.object(outbox, "stats", return_value=outbox_snapshot),
             patch.object(entry_price_queue, "stats", return_value=entry_snapshot),
-            patch.object(payment_ipn, "stats", return_value=payment_snapshot),
             patch.object(durable_sync, "pending_health", return_value=durable_snapshot),
             patch("signal_bot.logger.log_stats", return_value=log_snapshot),
         ):
@@ -105,9 +99,9 @@ async def main_async() -> None:
                   any(row["name"] == "vip_expiry" and row["has_last_error"]
                       for row in body["workers"]["workers"])
                   and "PRIVATE_WORKER_ERROR" not in serialized)
-            check("queue metrics are whitelisted and include all four subsystems",
+            check("queue metrics are whitelisted and include all three remaining subsystems",
                   set(body["queues"]) == {
-                      "notification_outbox", "durable_sync", "entry_price", "payment_ipn"
+                      "notification_outbox", "durable_sync", "entry_price"
                   }
                   and body["queues"]["notification_outbox"]["pending"] == 2
                   and body["queues"]["durable_sync"]["bot"]["retrying"] == 1
@@ -116,7 +110,7 @@ async def main_async() -> None:
                   and "review_reasons" not in serialized)
             check("log counts are present without log file details",
                   body["logs"]["errors"] == 1 and body["logs"]["warnings"] == 2
-                  and "PRIVATE_PAYMENT_ERROR" not in serialized)
+                  and "payment_ipn" not in serialized)
             check("backup automation gap is explicitly reported",
                   body["backups"]["schedule_status"] == "not_configured"
                   and body["backups"]["pre_release_backup"] is True)
@@ -128,7 +122,6 @@ async def main_async() -> None:
             patch.object(routes, "_sqlite_read_check", side_effect=[True, False, True]),
             patch.object(outbox, "stats", return_value=outbox_snapshot),
             patch.object(entry_price_queue, "stats", return_value=entry_snapshot),
-            patch.object(payment_ipn, "stats", return_value=payment_snapshot),
             patch.object(durable_sync, "pending_health", return_value=durable_snapshot),
             patch("signal_bot.logger.log_stats", return_value=log_snapshot),
         ):

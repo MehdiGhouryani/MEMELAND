@@ -5,7 +5,7 @@
 from datetime import datetime, timedelta
 
 from signal_bot.config.settings import SEP, SEP2, LEVELS, RESULT_LABEL, SIGNAL_TYPE_LABELS
-from signal_bot.db import signals_repo, prize_repo, users_repo, rewards_repo
+from signal_bot.db import signals_repo, users_repo
 from signal_bot.services import access, alpha_score
 from signal_bot.utils import esc
 
@@ -98,74 +98,6 @@ def profile_headline_text(user_id):
 
 def user_stats_text(user_id):
     return profile_headline_text(user_id)
-
-
-def prize_pool_text():
-    paid    = prize_repo.get_prize_pool_sum("paid")
-    pending = prize_repo.get_prize_pool_sum("pending")
-    season  = prize_repo.get_active_season()
-
-    season_info = ""
-    if season:
-        end_date = datetime.fromisoformat(season[3])
-        days_left = (end_date - datetime.now()).days
-        season_info = (
-            f"\n{SEP}\n"
-            f"📅  دوره: <b>{season[1]}</b>\n"
-            f"⏰  پایان: <b>{season[3][:10]}</b>"
-            f"  ({max(0,days_left)} روز مانده)\n"
-        )
-
-    return (
-        f"<b>💎  استخر جایزه</b>\n{SEP}\n\n"
-        f"💰  تأییدشده:   <b>{paid:.2f} USDT</b>\n"
-        f"⏳  در انتظار:  <b>{pending:.2f} USDT</b>\n"
-        f"📊  کل استخر:  <b>{(paid+pending):.2f} USDT</b>\n"
-        f"{season_info}\n"
-        f"{SEP}\n"
-        f"🥇  ۵۰٪  نفر اول\n"
-        f"🥈  ۳۰٪  نفر دوم\n"
-        f"🥉  ۲۰٪  نفر سوم\n"
-        f"{SEP}"
-    )
-
-
-def hall_of_fame_text():
-    rows = signals_repo.get_hall_of_fame_top(limit=5)
-    winners = prize_repo.get_recent_winners(limit=6)
-
-    medals = ["🥇","🥈","🥉","🔹","🔸"]
-    lines  = [f"<b>🌟  تابلوی افتخار</b>\n{SEP2}\n\n"]
-    lines.append("<b>👑  برترین‌های همه زمان</b>\n")
-    for i, (uid, name, uname, level, pts, streak, cnt) in enumerate(rows):
-        display = esc(name or (f"@{uname}" if uname else "کاربر"))
-        lines.append(f"{medals[i]} <b>{display}</b> {level}\n"
-                     f"     ⭐️{pts}  🔥استریک:{streak}  📡{cnt}  🎖{alpha_score.get_label(uid)}\n\n")
-
-    if winners:
-        lines.append(f"\n{SEP}\n<b>🏆  برندگان دوره‌های قبل</b>\n\n")
-        for name, uname, rank, prize, season_name in winners:
-            display = esc(name or (f"@{uname}" if uname else "کاربر"))
-            medal   = ["🥇","🥈","🥉"][rank-1] if rank <= 3 else "🔹"
-            lines.append(f"{medal} <b>{display}</b>  —  {prize:.1f}$  —  {esc(season_name)}\n")
-
-    lines.append(f"\n{SEP2}")
-    return "".join(lines)
-
-
-def my_rewards_text(user_id):
-    """تاریخچه پاداش‌های کاربر — کاملاً مستقل از استخر جایزه (بند ۱۲)."""
-    rows = rewards_repo.list_for_user(user_id, limit=15)
-    total = rewards_repo.get_total_for_user(user_id)
-
-    if not rows:
-        return f"<b>🎁  پاداش‌های من</b>\n{SEP}\n\n📭  هنوز پاداشی نگرفتی"
-
-    lines = [f"<b>🎁  پاداش‌های من</b>\n{SEP}\n\n💰  مجموع: <b>{total}</b>\n\n{SEP}\n\n"]
-    for rid, amount, reason, granted_at, status in rows:
-        icon = "✅" if status == "paid" else "📝"
-        lines.append(f"{icon}  <b>{amount}</b>  —  {esc(reason) or '—'}\n     🕐 {granted_at[:16]}\n\n")
-    return "".join(lines)
 
 
 def my_signals_text(user_id, filter_status="approved"):

@@ -21,7 +21,7 @@ from signal_bot.config import settings
 from signal_bot.db import connection as bot_db
 from signal_bot.site import db as site_db, routes as site_routes, auth as site_auth
 from signal_bot.site.kv import kv_set
-from signal_bot.services import webapp_auth, ipn_signature, image_upload
+from signal_bot.services import webapp_auth, image_upload
 from signal_bot.services import watermark as wm
 from signal_bot.services.watermark import apply_watermark, ImageRejected, MAX_IMAGE_PIXELS
 
@@ -140,11 +140,6 @@ def sync_checks():
         check("verify_webapp_data: hash غیر-ASCII ⇒ None", r is None, repr(r))
     except Exception as e:
         check("verify_webapp_data: hash غیر-ASCII ⇒ None", False, type(e).__name__)
-    try:
-        r = ipn_signature.verify_signature({"a": 1}, "é", "secret")
-        check("verify_signature: امضای غیر-ASCII ⇒ False", r is False, repr(r))
-    except Exception as e:
-        check("verify_signature: امضای غیر-ASCII ⇒ False", False, type(e).__name__)
     # Even a correctly signed payload with duplicate user keys is ambiguous:
     # reject it rather than allowing dict() to silently pick the last value.
     duplicate_pairs = [
