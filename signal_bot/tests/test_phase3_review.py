@@ -16,6 +16,7 @@ from aiohttp.test_utils import TestServer, TestClient
 from signal_bot.config import settings
 from signal_bot.db import connection as bot_db, users_repo, signals_repo, notify_db
 from signal_bot.site import db as site_db, routes as site_routes, ratings, signals, validation as V
+from signal_bot.web import runtime_routes
 bot_db.init_db(); site_db.init_db(); notify_db.init_db()
 for uid, n in [(600, "rated"), (601, "rater"), (602, "botonly"), (603, "idle"), (556, "guard")]:
     users_repo.register_user(uid, n, n.title())
@@ -140,7 +141,7 @@ async def main():
 
         async def forbid(request):
             raise web.HTTPForbidden(text="no")
-        happ = web.Application(middlewares=[site_routes._security_headers_mw]); happ.router.add_get("/f", forbid)
+        happ = web.Application(middlewares=[runtime_routes._security_headers_mw]); happ.router.add_get("/f", forbid)
         hsrv = TestServer(happ); await hsrv.start_server(); hc = TestClient(hsrv); await hc.start_server()
         try:
             r = await hc.get("/f")
@@ -150,7 +151,7 @@ async def main():
 
         print("=== ریشه‌ی ایمنی شناسه: بدون پشتیبان هم ۴۰۰ (پشتیبان نباید نقص ریشه را بپوشاند)")
         rapp = web.Application(); site_routes.register(rapp)
-        rapp.middlewares[:] = [m for m in rapp.middlewares if m is not site_routes._error_backstop_mw]
+        rapp.middlewares[:] = [m for m in rapp.middlewares if m is not runtime_routes._error_backstop_mw]
         rsrv = TestServer(rapp); await rsrv.start_server(); rc = TestClient(rsrv); await rc.start_server()
         try:
             r = await rc.get("/site/traders/99999999999999999999999")
@@ -164,7 +165,7 @@ async def main():
 
         print("=== پشتیبان خطا: JSON تمیز، بدون نشت جزئیات داخلی، traceback لاگ می‌شود، خطای HTTP دست‌نخورده")
         from signal_bot.logger import LOG_FILE
-        bapp = web.Application(middlewares=[site_routes._error_backstop_mw])
+        bapp = web.Application(middlewares=[runtime_routes._error_backstop_mw])
 
         async def boom_overflow(request):
             raise OverflowError("Python int too large to convert to SQLite INTEGER")
